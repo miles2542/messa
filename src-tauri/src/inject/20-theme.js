@@ -41,13 +41,18 @@
     windowButtons.at = 0;
     withRoot((root) => {
       let style = document.getElementById(THEME);
-      if (!theme) return style?.remove();
-      if (!style) {
-        style = document.createElement('style');
-        style.id = THEME;
+      if (!theme) style?.remove();
+      else {
+        if (!style) {
+          style = document.createElement('style');
+          style.id = THEME;
+        }
+        style.textContent = (theme.light ? lightColours() : '') + UNDER_EVERY_THEME + theme.css;
+        root.append(style);
       }
-      style.textContent = (theme.light ? lightColours() : '') + UNDER_EVERY_THEME + theme.css;
-      root.append(style);
+      try {
+        scheduleSearchSync?.();
+      } catch {}
     });
   };
   applyTheme(settings.theme);

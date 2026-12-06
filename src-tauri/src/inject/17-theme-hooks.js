@@ -72,6 +72,7 @@
     try {
       localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? '1' : '0');
     } catch {}
+    scheduleSearchSync?.();
   };
   let windowButtons = { at: 0, specs: [] };
   const windowButtonAt = (x, y) => {

@@ -107,6 +107,17 @@
       outline: none !important;
       box-shadow: none !important;
     }
+    ${BAR_HIDDEN} [data-fmess-ui="search-card"] {
+      height: calc(100vh - var(--fmess-search-top, 0px)) !important;
+      min-height: 0 !important;
+      max-height: none !important;
+      box-sizing: border-box !important;
+    }
+    ${BAR_HIDDEN} [data-fmess-ui="search-scroller"] {
+      flex: 1 1 0% !important;
+      min-height: 0 !important;
+      max-height: none !important;
+    }
   `;
   withRoot((root) => root.append(layoutStyle));
 
