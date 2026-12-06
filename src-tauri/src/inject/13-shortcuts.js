@@ -1,7 +1,11 @@
   // Keyboard shortcuts in the spirit of the old desktop app (it showed
   // "Search (⌘K)"). Selectors avoid aria-labels, which Facebook translates.
   const isMac = /Mac/.test(navigator.platform);
-  const isVisible = (el) => el && el.getBoundingClientRect().width > 0;
+  const isVisible = (el) => {
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
   const chatLinks = () =>
     [...document.querySelectorAll('[role="grid"] [role="row"] a[href*="/messages/"]')].filter(isVisible);
   const shortcuts = {
@@ -42,18 +46,68 @@
   };
   // With Ctrl+Shift (Ctrl+Shift+= is Ctrl++ on most keyboards).
   const MENU_SHIFT_KEYS = { KeyH: 'messages', Equal: 'zoom-in' };
-  // Escape cancels a voice clip being recorded or replayed, like its X button
-  // (marked by 09-marks). Pictures and dialogs keep Escape for themselves.
+  // Messenger keeps a 0x0 hidden role="dialog" in the DOM at baseline.
+  const hasVisibleOverlay = () =>
+    [...document.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"]')].some(isVisible);
+  // Escape cancels a voice clip being recorded or replayed, or discards an
+  // active reply from the composer. Pictures, dialogs, menus, and popups keep
+  // Escape for themselves.
   window.addEventListener(
     'keydown',
     (event) => {
-      if (event.key !== 'Escape' || !event.isTrusted || event.isComposing || event.defaultPrevented) return;
-      if (isViewerOpen() || document.querySelector('[role="dialog"], [role="menu"]')) return;
+      if (
+        event.key !== 'Escape' ||
+        !event.isTrusted ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.repeat ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.defaultPrevented
+      )
+        return;
+      if (isViewerOpen() || hasVisibleOverlay()) return;
       const cancel = [...document.querySelectorAll('[data-fmess-ui="record-cancel"]')].find(isVisible);
-      if (!cancel) return;
+      if (cancel) {
+        event.preventDefault();
+        event.stopPropagation();
+        cancel.click();
+        return;
+      }
+      const textbox = document.activeElement?.closest?.('[role="textbox"][contenteditable="true"]');
+      const main = textbox?.closest('[role="main"]');
+      if (!main) return;
+      if (textbox.getAttribute('aria-expanded') === 'true' || textbox.getAttribute('aria-activedescendant')) return;
+      const region = textbox.closest('[role="region"]');
+      const log = main.querySelector('[role="log"]');
+      if (!region || !main.contains(region) || (log && region.contains(log))) return;
+      const bar = region.previousElementSibling;
+      if (!isVisible(bar)) return;
+      const title = bar.querySelector('h3')?.parentElement;
+      if (!title || title === bar || title.parentElement === bar) return;
+      const closeBtn = [...bar.querySelectorAll('[role="button"]')].filter(isVisible).at(-1);
+      if (!closeBtn) return;
       event.preventDefault();
       event.stopPropagation();
-      cancel.click();
+      event.stopImmediatePropagation();
+      closeBtn.click();
+      const keepFocus = () => {
+        if (!textbox.isConnected || document.activeElement === textbox) return;
+        const active = document.activeElement;
+        if (
+          !active ||
+          active === document.body ||
+          active === document.documentElement ||
+          bar.contains(active) ||
+          active.closest?.('[data-scope="messages_table"], [role="row"], [role="grid"], [role="log"]')
+        ) {
+          textbox.focus();
+        }
+      };
+      keepFocus();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(keepFocus);
     },
     true,
   );
