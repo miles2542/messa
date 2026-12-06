@@ -47,12 +47,17 @@
 
   let localPins = emptyAccountPins();
   let localPinsDirty = false;
+  let localPinsLoaded = false;
   let activePinnedAccount = null;
   let serverPinnedThreads = []; // [{ id, lastActivity }] sorted desc by lastActivity
   let pinnedSnapshot = []; // [{ id, source: 'synced' | 'local' }]
   let pinnedIdSet = new Set();
   let serverPinnedIdSet = new Set();
   const pinnedListeners = new Set();
+  let failed = false;
+  let inboxMounted = false;
+  let nonInboxMounted = false;
+  const settledPinCounts = new Map();
 
   const currentPinnedAccount = () => {
     const id = currentUserId();
@@ -107,6 +112,12 @@
     for (const listener of [...pinnedListeners]) listener();
   };
 
+  const syncPinnedSnapshotIfIdle = () => {
+    if (pinnedListeners.size === 0 && currentPinnedAccount() !== activePinnedAccount) {
+      recomputePinnedSnapshot();
+    }
+  };
+
   const pinnedStore = {
     subscribe(listener) {
       pinnedListeners.add(listener);
@@ -115,8 +126,14 @@
       }
       return () => pinnedListeners.delete(listener);
     },
-    getSnapshot: () => pinnedSnapshot,
-    getIds: () => pinnedIdSet,
+    getSnapshot() {
+      syncPinnedSnapshotIfIdle();
+      return pinnedSnapshot;
+    },
+    getIds() {
+      syncPinnedSnapshotIfIdle();
+      return pinnedIdSet;
+    },
   };
 
   const loadLocalPins = async () => {
@@ -125,7 +142,10 @@
       if (localPinsDirty) return;
       localPins = normalizeAccountPins(loaded);
       recomputePinnedSnapshot();
-    } catch {}
+    } catch {
+    } finally {
+      localPinsLoaded = true;
+    }
   };
 
   const persistLocalPins = (next) => {
@@ -206,10 +226,34 @@
     }
   };
 
+  const SYNC_RETRY_DELAYS = [100, 300, 800];
   let serverSyncStarted = false;
+  let serverSyncSettled = false;
   let serverSyncAttempts = 0;
   let serverSyncTimer = 0;
+  let serverSyncRetryTimer = null;
+  let serverReadSeq = 0;
+  const scheduleServerSyncRetry = () => {
+    serverSyncStarted = false;
+    if (serverSyncRetryTimer !== null) {
+      clearTimeout(serverSyncRetryTimer);
+      serverSyncRetryTimer = null;
+    }
+    if (serverSyncAttempts < MAX_SYNC_ATTEMPTS) {
+      const delay = SYNC_RETRY_DELAYS[serverSyncAttempts - 1] ?? SYNC_RETRY_DELAYS.at(-1);
+      serverSyncRetryTimer = setTimeout(() => {
+        serverSyncRetryTimer = null;
+        return startServerPinnedSync();
+      }, delay);
+    } else {
+      serverSyncSettled = true;
+    }
+  };
   const startServerPinnedSync = async () => {
+    if (serverSyncRetryTimer !== null) {
+      clearTimeout(serverSyncRetryTimer);
+      serverSyncRetryTimer = null;
+    }
     if (serverSyncStarted || serverSyncAttempts >= MAX_SYNC_ATTEMPTS) return;
     serverSyncStarted = true;
     serverSyncAttempts += 1;
@@ -217,18 +261,23 @@
       await loadModules(['ReQL', 'LSDatabaseSingleton']);
       const ReQL = window.require('ReQL');
       const db = await window.require('LSDatabaseSingleton').LSDatabaseSingleton;
-      if (!db?.tables?.threads || typeof ReQL?.toArrayAsync !== 'function') return;
+      if (!db?.tables?.threads || typeof ReQL?.toArrayAsync !== 'function') {
+        scheduleServerSyncRetry();
+        return;
+      }
       let nativeIsPinned = null;
       try {
         nativeIsPinned = window.require(PINNED_UTILS_MODULE)?.isPinnedThread ?? null;
       } catch {}
       const readServerPins = async () => {
+        const seq = ++serverReadSeq;
         try {
           const query =
             typeof db.tables.threads.index === 'function' && typeof ReQL.fromTableDescending === 'function'
               ? ReQL.fromTableDescending(db.tables.threads.index('lastActivityTimestampMs')).take(MAX_SERVER_PIN_SCAN)
               : ReQL.fromTableAscending(db.tables.threads).take(MAX_SERVER_PIN_SCAN);
           const rows = await ReQL.toArrayAsync(query);
+          if (seq !== serverReadSeq) return;
           const found = [];
           for (const thread of rows) {
             if (thread.folderName !== 'inbox' || int64(thread.parentThreadKey) !== 0n) continue;
@@ -248,32 +297,46 @@
           } else if (currentPinnedAccount() !== activePinnedAccount) {
             recomputePinnedSnapshot();
           }
-        } catch {}
+          if (rows.length > 0) serverSyncSettled = true;
+        } catch {
+          if (seq === serverReadSeq) serverSyncSettled = true;
+        }
       };
-      await readServerPins();
-      const table = ReQL.fromTableAscending(db.tables.threads);
-      if (typeof table?.subscribe === 'function') {
+      const table = typeof ReQL.fromTableAscending === 'function' ? ReQL.fromTableAscending(db.tables.threads) : null;
+      const canSubscribe = typeof table?.subscribe === 'function';
+      if (canSubscribe) {
         table.subscribe(() => {
           clearTimeout(serverSyncTimer);
+          if (!serverSyncSettled) {
+            serverSyncTimer = 0;
+            readServerPins();
+            return;
+          }
           serverSyncTimer = setTimeout(readServerPins, 1000);
         });
       }
+      await readServerPins();
+      if (!canSubscribe) serverSyncSettled = true;
     } catch {
-      serverSyncStarted = false;
-      if (serverSyncAttempts < MAX_SYNC_ATTEMPTS) {
-        setTimeout(() => startServerPinnedSync(), 1500 * 2 ** (serverSyncAttempts - 1));
-      }
+      scheduleServerSyncRetry();
     }
   };
 
   loadLocalPins();
   window.addEventListener('load', () => {
     recomputePinnedSnapshot();
-    setTimeout(() => startServerPinnedSync(), 1500);
+    if (!serverSyncStarted) startServerPinnedSync();
   });
 
   // Whether a MWThreadList render is the main unfiltered "All chats" inbox.
   const isNonInboxRoute = () => /^\/messages\/(archived|requests|filtered|marketplace|spam)(\/|$)/.test(location.pathname);
+
+  pinnedSplashReady = () => {
+    if (failed || isNonInboxRoute() || String(currentUserId()) === '0' || (nonInboxMounted && !inboxMounted)) {
+      return true;
+    }
+    return localPinsLoaded && serverSyncSettled && pinnedSnapshot.every((p) => (settledPinCounts.get(p.id) || 0) > 0);
+  };
   const isPinnedListView = (props, idToString) => {
     if (!props || typeof props !== 'object') return false;
     if (props.lsEntryPoint !== INBOX_ENTRY_POINT || props.customThreadFilter != null) return false;
@@ -323,7 +386,7 @@
     const ThreadKeyProvider = load('MWThreadKey.react')?.MWThreadKeyProvider;
     const DialogProvider = moduleFunction(load('CometTransientDialogProvider.react'));
     if (
-      !hasMethods(react, ['createElement', 'createContext', 'useContext', 'useSyncExternalStore', 'useMemo']) ||
+      !hasMethods(react, ['createElement', 'createContext', 'useContext', 'useLayoutEffect', 'useSyncExternalStore', 'useMemo']) ||
       !react.Suspense ||
       typeof react.Component !== 'function' ||
       !hasMethods(i64, ['of_string', 'to_string', 'equal']) ||
@@ -338,7 +401,7 @@
     }
 
     const h = react.createElement;
-    const { Suspense, useContext, useMemo, useSyncExternalStore } = react;
+    const { Suspense, useContext, useLayoutEffect, useMemo, useSyncExternalStore } = react;
     let authority = null;
     let intEnum = null;
     try {
@@ -357,7 +420,6 @@
     const router = routerContext?.Provider ? routerContext : react.createContext(null);
     const ListView = react.createContext(false);
 
-    let failed = false;
     const failureListeners = new Set();
     const subscribeFailure = (listener) => {
       failureListeners.add(listener);
@@ -470,6 +532,15 @@
         [db, pin.id],
         'FMessPinnedChats.row',
       );
+      useLayoutEffect(() => {
+        const id = pin.id;
+        settledPinCounts.set(id, (settledPinCounts.get(id) || 0) + 1);
+        return () => {
+          const next = (settledPinCounts.get(id) || 0) - 1;
+          if (next > 0) settledPinCounts.set(id, next);
+          else settledPinCounts.delete(id);
+        };
+      }, [pin.id]);
       if (!thread || !complete(thread)) return h(FallbackRow, { pin });
       // Archived and other folders' threads stay where Messenger lists them.
       if (thread.folderName && thread.folderName !== 'inbox') return null;
@@ -556,6 +627,12 @@
       wrapList(List) {
         return function FMessThreadList(props) {
           const shown = isPinnedListView(props, (value) => i64.to_string(value));
+          if (shown) {
+            inboxMounted = true;
+            nonInboxMounted = false;
+          } else {
+            nonInboxMounted = true;
+          }
           return h(ListView.Provider, { value: shown }, h(List, props));
         };
       },
@@ -564,13 +641,20 @@
 
   wrapPinnedThreadListFactory = function wrapPinnedThreadListFactory(factory) {
     return sameArity(function (...args) {
+      recomputePinnedSnapshot();
+      startServerPinnedSync();
       const req = args[1];
       const load = args[3];
-      if (typeof req !== 'function' || typeof load !== 'function') return Reflect.apply(factory, this, args);
+      if (typeof req !== 'function' || typeof load !== 'function') {
+        failed = true;
+        return Reflect.apply(factory, this, args);
+      }
       let parts = null;
       try {
         parts = createPinnedParts(load);
+        if (!parts) failed = true;
       } catch (error) {
+        failed = true;
         note('pinned', [error]);
       }
       args[1] = sameArity(function (...names) {
@@ -587,7 +671,9 @@
       try {
         const exports = parts && listExports(result, args);
         if (parts && exports) exports.default = parts.wrapList(exports.default);
+        else if (parts) failed = true;
       } catch (error) {
+        failed = true;
         note('pinned', [error]);
       }
       return result;
