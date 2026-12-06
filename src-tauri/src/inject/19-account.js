@@ -34,7 +34,7 @@
     // A theme can show your picture and name (var(--fmess-avatar), attr(data-fmess-name)).
     const root = document.documentElement;
     if (contactPicture) root.style.setProperty('--fmess-avatar', `url("${contactPicture}")`);
-    root.setAttribute('data-fmess-name', window.require('CurrentUserInitialData').NAME || '');
+    setAccountName(window.require('CurrentUserInitialData').NAME || '');
   };
   const currentAccount = () => {
     try {

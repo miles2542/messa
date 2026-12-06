@@ -112,6 +112,7 @@
 
   const REDACT = 'data-fmess-redact';
   const UNREDACT = 'data-fmess-unredact';
+  const REDACT_ITEM = 'data-fmess-redact-item';
   const redactStyle = document.createElement('style');
   redactStyle.textContent = `
     /* Redact colors: light mode default, dark mode adapts to deep black and subdued media/avatars */
@@ -119,18 +120,22 @@
       --fmess-redact-pill: #484a4d;
       --fmess-redact-media: brightness(0.35);
       --fmess-redact-avatar: brightness(0.8);
+      --fmess-avatar: linear-gradient(#666, #666) !important;
     }
     html[${REDACT}]:is([data-fmess-dark], .__fb-dark-mode) {
       --fmess-redact-pill: #000000;
       --fmess-redact-media: brightness(0.12);
       --fmess-redact-avatar: brightness(0.35);
+      --fmess-avatar: linear-gradient(#2d2d2d, #2d2d2d) !important;
     }
-    /* Redact contact names, snippet previews, message bubbles, pinned banners, tooltips, and dialog messages with solid charcoal pills */
+    /* Redact contact names, snippet previews, message bubbles, pinned banners, search results, tooltips, and dialog messages with solid charcoal pills */
     html[${REDACT}] [role="navigation"] [role="row"] [dir="auto"],
+    html[${REDACT}] [role="listbox"] [role="option"] [dir="auto"]:not(:has([dir="auto"])),
     html[${REDACT}] [data-fmess-ui="chat-header"] [dir="auto"]:not([role="button"] *),
     html[${REDACT}] [role="main"] :is([role="banner"], [data-fmess-ui="pinned-banner"]) :is([dir="auto"], span):not(:has([dir="auto"])):not(:has(span)):not([role="button"]):not([role="button"] *),
     html[${REDACT}] [role="main"] [role="log"] [dir="auto"]:not(:has([dir="auto"])),
     html[${REDACT}] [role="main"] [data-fmess-ui="details"] > div:first-child [dir="auto"]:not([role="button"] *):not([role="tab"] *):not([role="listitem"] *):not([${UNREDACT}]),
+    html[${REDACT}] [${REDACT_ITEM}] [dir="auto"]:not(:has([dir="auto"])),
     html[${REDACT}] [role="dialog"] :is([role="article"], [role="listitem"], [dir="auto"], time):not([role="dialog"] h2 *):not([role="dialog"] [role="heading"] *):not([role="button"] *),
     html[${REDACT}] [role="tooltip"] {
       background: var(--fmess-redact-pill) !important;
@@ -146,9 +151,11 @@
     /* Ensure all text descendants inside redacted containers have transparent fill so diacritics/spans never poke out */
     html[${REDACT}] :is(
       [role="navigation"] [role="row"],
+      [role="listbox"] [role="option"],
       [role="main"] :is([role="banner"], [data-fmess-ui="pinned-banner"]),
       [role="main"] [role="log"],
-      [data-fmess-ui="chat-header"]
+      [data-fmess-ui="chat-header"],
+      [${REDACT_ITEM}]
     ) [dir="auto"]:not([${UNREDACT}]) *,
     html[${REDACT}] [role="tooltip"] *,
     html[${REDACT}] [role="main"] [data-fmess-ui="details"] > div:first-child [dir="auto"]:not([role="button"] *):not([role="tab"] *):not([role="listitem"] *):not([${UNREDACT}]) *,
@@ -160,9 +167,11 @@
     /* Hide image emojis inside redacted text spans */
     html[${REDACT}] :is(
       [role="navigation"] [role="row"],
+      [role="listbox"] [role="option"],
       [role="main"] :is([role="banner"], [data-fmess-ui="pinned-banner"]),
       [role="main"] [role="log"],
-      [data-fmess-ui="chat-header"]
+      [data-fmess-ui="chat-header"],
+      [${REDACT_ITEM}]
     ) [dir="auto"]:not([${UNREDACT}]) img,
     html[${REDACT}] [role="main"] [data-fmess-ui="details"] > div:first-child [dir="auto"]:not([role="button"] *):not([role="tab"] *):not([role="listitem"] *):not([${UNREDACT}]) img,
     html[${REDACT}] [role="dialog"] [dir="auto"]:not([role="dialog"] h2 *):not([role="dialog"] [role="heading"] *):not([role="button"] *) img {
@@ -194,24 +203,57 @@
     }
     /* Redact avatars: flat gray circle without entropy (higher specificity overrides general media rule) */
     html[${REDACT}] #fmess-account,
-    html[${REDACT}] :is([role="navigation"] [role="row"], [data-fmess-ui="chat-header"], [role="log"], [data-fmess-ui="details"] > div:first-child, [role="dialog"], [role="complementary"]) :is(img:not([src*="emoji.php"]), svg image, [role="img"]:not([aria-label*="emoji"])) {
+    html[${REDACT}] :is([role="navigation"] [role="row"], [role="listbox"] [role="option"], [data-fmess-ui="chat-header"], [role="log"], [data-fmess-ui="details"] > div:first-child, [${REDACT_ITEM}], [role="dialog"], [role="complementary"]) :is(img:not([src*="emoji.php"]), svg image, [role="img"]:not([aria-label*="emoji"])) {
       filter: grayscale(1) contrast(0) var(--fmess-redact-avatar) !important;
     }
   `;
   // In the page only while redacting: its :has() rules cost WebKit a look at
   // the chat each time Messenger adds messages, even with the mode off.
 
+  let accountName = null;
+  const setAccountName = (name) => {
+    accountName = name;
+    withRoot((root) => root.setAttribute('data-fmess-name', privacy.redactMode ? '' : name));
+  };
+  const syncAccountName = (root) => {
+    if (!root) return;
+    if (privacy.redactMode) {
+      const current = root.getAttribute('data-fmess-name');
+      if (current) {
+        accountName = current;
+        root.setAttribute('data-fmess-name', '');
+      }
+    } else if (accountName !== null) {
+      if (root.hasAttribute('data-fmess-name')) root.setAttribute('data-fmess-name', accountName);
+      accountName = null;
+    }
+  };
+
   const updateRedactions = (root = document) => {
     if (!privacy.redactMode) return;
+    syncAccountName(root.documentElement ?? (typeof document !== 'undefined' ? document.documentElement : null));
+    const details = root.querySelector?.('[data-fmess-ui="details"]');
+    if (details) {
+      const hasSearchInput = Boolean(details.querySelector('input'));
+      for (const btn of details.querySelectorAll('[role="button"]')) {
+        const isSearchResult = hasSearchInput && !btn.hasAttribute('aria-expanded') && Boolean(btn.querySelector('h3[dir="auto"], h3 [dir="auto"]'));
+        if (isSearchResult) {
+          if (!btn.hasAttribute(REDACT_ITEM)) btn.setAttribute(REDACT_ITEM, '');
+        } else if (btn.hasAttribute(REDACT_ITEM)) {
+          btn.removeAttribute(REDACT_ITEM);
+        }
+      }
+    }
     const detailsTop = root.querySelector?.('[data-fmess-ui="details"] > div:first-child');
     if (detailsTop) {
       // Action buttons (Profile, Mute, Search) are icon-only buttons with adjacent text labels in the top header
       for (const btn of detailsTop.querySelectorAll('[role="button"]:not([aria-expanded])')) {
         if (btn.querySelector('[dir="auto"]')) continue;
         const label = btn.parentElement?.querySelector('[dir="auto"]');
-        if (label && !label.hasAttribute(UNREDACT)) label.setAttribute(UNREDACT, '');
+        if (label && !label.closest(`[${REDACT_ITEM}]`) && !label.hasAttribute(UNREDACT)) label.setAttribute(UNREDACT, '');
       }
       for (const span of detailsTop.querySelectorAll('[dir="auto"]')) {
+        if (span.closest(`[${REDACT_ITEM}]`)) continue;
         const text = span.textContent?.trim().toLowerCase();
         if (['profile', 'trang cá nhân', 'notifications', 'thông báo', 'mute', 'tắt thông báo', 'search', 'tìm kiếm'].includes(text) && !span.hasAttribute(UNREDACT)) {
           span.setAttribute(UNREDACT, '');
@@ -255,16 +297,24 @@
   const setRedactMode = (enabled) => {
     if (enabled === privacy.redactMode) return;
     privacy.redactMode = enabled;
-    withRoot((root) => (root.toggleAttribute(REDACT, enabled), enabled ? root.append(redactStyle) : redactStyle.remove()));
+    withRoot((root) => {
+      root.toggleAttribute(REDACT, enabled);
+      syncAccountName(root);
+      if (enabled) root.append(redactStyle);
+      else redactStyle.remove();
+    });
     redactWatcher.disconnect();
     cancelAnimationFrame(redactFrame);
     redactFrame = 0;
     if (enabled) {
-      withRoot((root) => redactWatcher.observe(root, { childList: true, subtree: true, characterData: true }));
+      withRoot((root) => redactWatcher.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-fmess-ui'] }));
       updateRedactions(document);
     } else {
       for (const el of document.querySelectorAll(`[${UNREDACT}]`)) {
         el.removeAttribute(UNREDACT);
+      }
+      for (const el of document.querySelectorAll(`[${REDACT_ITEM}]`)) {
+        el.removeAttribute(REDACT_ITEM);
       }
       for (const el of document.querySelectorAll('[data-fmess-ui="pinned-banner"]')) {
         el.removeAttribute('data-fmess-ui');
