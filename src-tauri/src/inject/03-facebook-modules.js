@@ -15,16 +15,16 @@
   // check changes (FACTORY_REWRITES); patching isMessengerPWA or VisibilityAPI
   // themselves changed far more of the page and made it sluggish.
   // fMess passes its settings in before this script (window.__fmessSettings);
-  // a change to this one reloads the page and comes through localStorage.
+  // a change to this one reloads the page and comes through sessionStorage.
   const settings = window.__fmessSettings ?? {};
   let macCalls = settings.macCalls !== false;
   try {
-    const changed = localStorage.getItem('fmess.macCalls');
+    const changed = sessionStorage.getItem('fmess.macCalls');
     if (changed !== null) macCalls = changed !== '0';
   } catch {}
   let showPinnedChats = Boolean(settings.showPinnedChats);
   try {
-    const changed = localStorage.getItem('fmess.showPinnedChats');
+    const changed = sessionStorage.getItem('fmess.showPinnedChats');
     if (changed !== null) showPinnedChats = changed === '1';
   } catch {}
   const FORCED_GATES = macCalls ? { 16078: true } : {};

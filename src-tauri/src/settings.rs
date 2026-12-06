@@ -325,15 +325,15 @@ pub fn update_settings<R: Runtime>(
         if settings.mac_calls != previous.mac_calls {
             // The call gate is patched as Facebook loads, so reload to apply
             // it; the page's settings from when the window opened are older,
-            // so this one value goes to the reload through localStorage.
+            // so this one value goes to the reload through sessionStorage.
             let _ = window.eval(format!(
-                "try {{ localStorage.setItem('fmess.macCalls', '{}'); }} catch {{}} location.reload();",
+                "try {{ sessionStorage.setItem('fmess.macCalls', '{}'); }} catch {{}} location.reload();",
                 if settings.mac_calls { "1" } else { "0" }
             ));
         }
         if settings.show_pinned_chats != previous.show_pinned_chats {
             let _ = window.eval(format!(
-                "try {{ localStorage.setItem('fmess.showPinnedChats', '{}'); }} catch {{}} location.reload();",
+                "try {{ sessionStorage.setItem('fmess.showPinnedChats', '{}'); }} catch {{}} location.reload();",
                 if settings.show_pinned_chats { "1" } else { "0" }
             ));
         }

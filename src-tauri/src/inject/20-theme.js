@@ -103,6 +103,10 @@
 
   // Called by fMess after every page load and when its settings change.
   window.__fmessApplySettings = (next) => {
+    try {
+      if (typeof next.macCalls === 'boolean') sessionStorage.setItem('fmess.macCalls', next.macCalls ? '1' : '0');
+      if (typeof next.showPinnedChats === 'boolean') sessionStorage.setItem('fmess.showPinnedChats', next.showPinnedChats ? '1' : '0');
+    } catch {}
     privacy.blockTyping = Boolean(next.blockTyping);
     language = next.lang;
     setHideAvatars(Boolean(next.hideAvatars));
