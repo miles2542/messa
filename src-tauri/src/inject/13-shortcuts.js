@@ -49,6 +49,29 @@
   // Messenger keeps a 0x0 hidden role="dialog" in the DOM at baseline.
   const hasVisibleOverlay = () =>
     [...document.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"]')].some(isVisible);
+  const findComposer = (startTextbox) => {
+    const boxes = startTextbox
+      ? [startTextbox]
+      : [...document.querySelectorAll('[role="main"] [role="textbox"][contenteditable="true"]')].filter(isVisible);
+    for (const textbox of boxes) {
+      const main = textbox.closest('[role="main"]');
+      if (!main) continue;
+      const region = textbox.closest('[role="region"]');
+      const log = main.querySelector('[role="log"]');
+      if (region && main.contains(region) && (!log || !region.contains(log))) return { region, textbox };
+    }
+    return null;
+  };
+  const canRestoreFocus = (active, container) =>
+    !active ||
+    active === document.body ||
+    active === document.documentElement ||
+    container?.contains(active) ||
+    Boolean(
+      active.closest?.('[role="main"]') &&
+        active.matches?.('[data-scope="messages_table"], [role="row"], [role="gridcell"], [role="grid"], [role="log"]'),
+    );
+  let stopPickerFocusGuard = null;
   // Escape cancels a voice clip being recorded or replayed, or discards an
   // active reply from the composer. Pictures, dialogs, menus, and popups keep
   // Escape for themselves.
@@ -68,7 +91,75 @@
         event.defaultPrevented
       )
         return;
-      if (isViewerOpen() || hasVisibleOverlay()) return;
+      if (isViewerOpen()) return;
+      if (hasVisibleOverlay()) {
+        const composer = findComposer();
+        const trigger = composer?.region.querySelector('[role="button"][aria-expanded="true"]');
+        if (trigger && typeof requestAnimationFrame === 'function') {
+          const { textbox } = composer;
+          const openActive = document.activeElement;
+          const fromOverlay = Boolean(openActive?.closest?.('[role="dialog"], [role="menu"]'));
+          stopPickerFocusGuard?.();
+          const deadline = Date.now() + 250;
+          let rafId = 0;
+          let timer = 0;
+          let stopped = false;
+          let watchingBounce = false;
+          const stop = () => {
+            if (stopped) return;
+            stopped = true;
+            if (rafId && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+            rafId = 0;
+            clearTimeout(timer);
+            window.removeEventListener('focusin', onFocusIn, true);
+            window.removeEventListener('pointerdown', stop, true);
+            window.removeEventListener('keydown', onKeyDown, true);
+            if (stopPickerFocusGuard === stop) stopPickerFocusGuard = null;
+          };
+          const onKeyDown = (e) => {
+            if (watchingBounce || e.key !== 'Escape') stop();
+          };
+          const onFocusIn = (e) => {
+            if (e.target !== trigger) return;
+            stop();
+            if (!hasVisibleOverlay() && textbox.isConnected && isVisible(textbox)) textbox.focus();
+          };
+          const watchTriggerBounce = () => {
+            watchingBounce = true;
+            window.addEventListener('focusin', onFocusIn, true);
+            timer = setTimeout(stop, 150);
+          };
+          const restoreFocus = () => {
+            rafId = 0;
+            if (stopped) return;
+            if (hasVisibleOverlay() || (trigger.isConnected && trigger.getAttribute('aria-expanded') === 'true')) {
+              if (Date.now() < deadline) rafId = requestAnimationFrame(restoreFocus);
+              else stop();
+              return;
+            }
+            if (!textbox.isConnected || !isVisible(textbox)) {
+              stop();
+              return;
+            }
+            const active = document.activeElement;
+            if (textbox.contains(active)) {
+              watchTriggerBounce();
+              return;
+            }
+            if ((fromOverlay && active === openActive) || !isVisible(active) || canRestoreFocus(active, trigger)) {
+              textbox.focus();
+              watchTriggerBounce();
+            } else {
+              stop();
+            }
+          };
+          stopPickerFocusGuard = stop;
+          window.addEventListener('pointerdown', stop, true);
+          window.addEventListener('keydown', onKeyDown, true);
+          rafId = requestAnimationFrame(restoreFocus);
+        }
+        return;
+      }
       const cancel = [...document.querySelectorAll('[data-fmess-ui="record-cancel"]')].find(isVisible);
       if (cancel) {
         event.preventDefault();
@@ -76,13 +167,11 @@
         cancel.click();
         return;
       }
-      const textbox = document.activeElement?.closest?.('[role="textbox"][contenteditable="true"]');
-      const main = textbox?.closest('[role="main"]');
-      if (!main) return;
+      const activeTextbox = document.activeElement?.closest?.('[role="textbox"][contenteditable="true"]');
+      const composer = activeTextbox && findComposer(activeTextbox);
+      if (!composer) return;
+      const { region, textbox } = composer;
       if (textbox.getAttribute('aria-expanded') === 'true' || textbox.getAttribute('aria-activedescendant')) return;
-      const region = textbox.closest('[role="region"]');
-      const log = main.querySelector('[role="log"]');
-      if (!region || !main.contains(region) || (log && region.contains(log))) return;
       const bar = region.previousElementSibling;
       if (!isVisible(bar)) return;
       const title = bar.querySelector('h3')?.parentElement;
@@ -94,17 +183,8 @@
       event.stopImmediatePropagation();
       closeBtn.click();
       const keepFocus = () => {
-        if (!textbox.isConnected || document.activeElement === textbox) return;
-        const active = document.activeElement;
-        if (
-          !active ||
-          active === document.body ||
-          active === document.documentElement ||
-          bar.contains(active) ||
-          active.closest?.('[data-scope="messages_table"], [role="row"], [role="grid"], [role="log"]')
-        ) {
-          textbox.focus();
-        }
+        if (!textbox.isConnected || textbox.contains(document.activeElement)) return;
+        if (canRestoreFocus(document.activeElement, bar)) textbox.focus();
       };
       keepFocus();
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(keepFocus);
