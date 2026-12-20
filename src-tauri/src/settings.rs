@@ -91,6 +91,15 @@ pub struct AccountPinnedChats {
     pub order: Vec<String>,
 }
 
+/// Account-tagged response for `get_pinned_chats` so the page can distinguish
+/// an unavailable session cookie from genuinely empty saved pins.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum PinnedChatsResponse {
+    Ok { account: String, chats: AccountPinnedChats },
+    Unavailable,
+}
+
 const MAX_PINNED_CHATS: usize = 50;
 const MAX_PINNED_ORDER: usize = 100;
 const MAX_PINNED_ACCOUNTS: usize = 10;
@@ -125,6 +134,23 @@ fn sanitize_pinned_chats(chats: AccountPinnedChats) -> AccountPinnedChats {
         .filter(|id| !hidden_set.contains(id.as_str()))
         .collect();
     AccountPinnedChats { pinned, hidden, order }
+}
+
+fn check_expected_account(account: &str, expected_account: Option<&str>) -> Result<(), String> {
+    if expected_account != Some(account) {
+        return Err("account mismatch".into());
+    }
+    Ok(())
+}
+
+fn update_account_pins_if_expected(
+    map: &mut BTreeMap<String, AccountPinnedChats>,
+    account: String,
+    expected_account: Option<&str>,
+    chats: AccountPinnedChats,
+) -> Result<bool, String> {
+    check_expected_account(&account, expected_account)?;
+    update_account_pins(map, account, chats)
 }
 
 fn update_account_pins(
@@ -381,31 +407,36 @@ pub fn set_pane_widths<R: Runtime>(app: AppHandle<R>, widths: PaneWidths) -> Res
     change(&app, |settings| settings.pane_widths = widths).map(drop)
 }
 
-/// Returns local pinned-chat overrides for the currently logged-in account only.
+/// Returns local pinned-chat overrides for the currently logged-in account only,
+/// tagged with that account so callers can distinguish unavailable cookies from
+/// genuinely empty saved pins.
 #[tauri::command]
 pub async fn get_pinned_chats<R: Runtime>(
     app: AppHandle<R>,
     window: WebviewWindow<R>,
-) -> Result<AccountPinnedChats, String> {
+) -> Result<PinnedChatsResponse, String> {
     if window.label() != MAIN_WINDOW {
         return Err("unauthorized window".into());
     }
     let settings = current(&app);
     if !settings.show_pinned_chats {
-        return Ok(AccountPinnedChats::default());
+        return Ok(PinnedChatsResponse::Unavailable);
     }
     let Some(account) = logged_in_account(&window)? else {
-        return Ok(AccountPinnedChats::default());
+        return Ok(PinnedChatsResponse::Unavailable);
     };
-    Ok(settings.pinned_chats.get(&account).cloned().unwrap_or_default())
+    let chats = settings.pinned_chats.get(&account).cloned().unwrap_or_default();
+    Ok(PinnedChatsResponse::Ok { account, chats })
 }
 
 /// Called by inject.js when local pinned-chat overrides change for the logged-in account.
+/// `expected_account` is strictly a precondition; the storage key always comes from the cookie.
 #[tauri::command]
 pub async fn set_pinned_chats<R: Runtime>(
     app: AppHandle<R>,
     window: WebviewWindow<R>,
     chats: AccountPinnedChats,
+    expected_account: Option<String>,
 ) -> Result<(), String> {
     if window.label() != MAIN_WINDOW {
         return Err("unauthorized window".into());
@@ -422,7 +453,7 @@ pub async fn set_pinned_chats<R: Runtime>(
         return Err("pinned chats disabled".into());
     }
     let mut next = settings.clone();
-    if !update_account_pins(&mut next.pinned_chats, account, chats)? {
+    if !update_account_pins_if_expected(&mut next.pinned_chats, account, expected_account.as_deref(), chats)? {
         return Ok(());
     }
     save(&app, &next)?;
@@ -664,5 +695,79 @@ mod tests {
         assert!(parsed.notifications);
         let parsed_off: Settings = serde_json::from_str(r#"{"macCalls": false}"#).unwrap();
         assert_eq!(parsed_off.zoom, 1.0);
+    }
+
+    #[test]
+    fn pinned_chats_response_serializes_with_status_tag() {
+        let ok_non_empty = serde_json::to_value(PinnedChatsResponse::Ok {
+            account: "10001".into(),
+            chats: AccountPinnedChats { pinned: vec!["123".into()], hidden: vec![], order: vec![] },
+        })
+        .unwrap();
+        assert_eq!(
+            ok_non_empty,
+            serde_json::json!({
+                "status": "ok",
+                "account": "10001",
+                "chats": { "pinned": ["123"] }
+            })
+        );
+
+        let ok_empty = serde_json::to_value(PinnedChatsResponse::Ok {
+            account: "10001".into(),
+            chats: AccountPinnedChats::default(),
+        })
+        .unwrap();
+        assert_eq!(
+            ok_empty,
+            serde_json::json!({
+                "status": "ok",
+                "account": "10001",
+                "chats": {}
+            })
+        );
+
+        let unavailable = serde_json::to_value(PinnedChatsResponse::Unavailable).unwrap();
+        assert_eq!(unavailable, serde_json::json!({ "status": "unavailable" }));
+    }
+
+    #[test]
+    fn expected_account_precondition_rejects_mismatch_and_missing() {
+        let mut accounts = BTreeMap::new();
+        accounts.insert(
+            "20002".into(),
+            AccountPinnedChats { pinned: vec!["999".into()], ..Default::default() },
+        );
+        let original = accounts.clone();
+
+        for bad_expected in [None, Some(""), Some("10001")] {
+            let err = update_account_pins_if_expected(
+                &mut accounts,
+                "20002".into(),
+                bad_expected,
+                AccountPinnedChats { pinned: vec!["111".into()], ..Default::default() },
+            );
+            assert_eq!(err, Err("account mismatch".into()));
+            assert_eq!(accounts, original, "bad expected_account must not mutate storage");
+        }
+
+        let invalid = update_account_pins_if_expected(
+            &mut accounts,
+            "0".into(),
+            Some("0"),
+            AccountPinnedChats { pinned: vec!["111".into()], ..Default::default() },
+        );
+        assert_eq!(invalid, Err("invalid account id".into()));
+        assert_eq!(accounts, original);
+
+        let ok = update_account_pins_if_expected(
+            &mut accounts,
+            "20002".into(),
+            Some("20002"),
+            AccountPinnedChats { pinned: vec!["222".into()], ..Default::default() },
+        );
+        assert_eq!(ok, Ok(true));
+        assert_eq!(accounts.get("20002").unwrap().pinned, vec!["222"]);
+        assert!(!accounts.contains_key("10001"));
     }
 }
