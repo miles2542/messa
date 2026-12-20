@@ -17,6 +17,11 @@ const RESTART_EVERY_SECS: u64 = 30 * 60;
 /// this too recently (or can't tell when it last did).
 #[tauri::command]
 pub fn restart_for_stuck_chats<R: Runtime>(app: AppHandle<R>, reason: String) -> bool {
+    #[cfg(debug_assertions)]
+    if crate::probe::is_probe_mode() {
+        eprintln!("[probe] suppressed restart: {reason}");
+        return false;
+    }
     let Some(file) = app.path().app_data_dir().ok().map(|dir| dir.join("last-chats-restart")) else {
         return false;
     };

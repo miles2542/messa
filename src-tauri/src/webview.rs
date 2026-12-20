@@ -288,11 +288,26 @@ fn configure<'a, R: Runtime, M: Manager<R>>(
     let navigation_app = app.clone();
     let popup_app = app.clone();
     let label = label.to_owned();
-    let builder = builder
+    #[cfg(debug_assertions)]
+    let skip_inject = crate::probe::no_inject();
+    #[cfg(not(debug_assertions))]
+    let skip_inject = false;
+    #[cfg(debug_assertions)]
+    let builder = if label == MAIN_WINDOW && crate::probe::observe_paint() {
+        builder.initialization_script(crate::probe::PAINT_OBSERVER_SCRIPT)
+    } else {
+        builder
+    };
+    let builder = if skip_inject {
+        builder
+    } else {
         // Call popups need the script too: Facebook checks call support again
         // there. (On macOS a popup shares its opener's scripts and skips these.)
-        .initialization_script(initialization_script(app))
-        .initialization_script_for_all_frames(include_str!("audio-idle.js"))
+        builder
+            .initialization_script(initialization_script(app))
+            .initialization_script_for_all_frames(include_str!("audio-idle.js"))
+    };
+    let builder = builder
         .on_navigation(move |url| {
             if is_close_window_url(url) {
                 close_popup(&navigation_app, &label);
@@ -315,7 +330,7 @@ fn configure<'a, R: Runtime, M: Manager<R>>(
     // local proxy that can cut the network. Debug builds only; on macOS also
     // the test-proxy feature.
     #[cfg(debug_assertions)]
-    let builder = match std::env::var("FMESS_PROXY").ok().and_then(|proxy| proxy.parse::<Url>().ok()) {
+    let builder = match crate::probe::proxy_url() {
         Some(proxy) => builder.proxy_url(proxy),
         None => builder,
     };
@@ -349,9 +364,10 @@ pub fn prefer_overlay_scrollbars() {
 fn initialization_script<R: Runtime>(app: &AppHandle<R>) -> String {
     use base64::Engine;
 
-    // Debug builds: FMESS_NO_INJECT=1 leaves the page as WebKit shows it, to
-    // measure what fMess's own script costs.
-    if cfg!(debug_assertions) && std::env::var_os("FMESS_NO_INJECT").is_some() {
+    // Debug builds: MESSA_NO_INJECT=1 / FMESS_NO_INJECT=1 leaves the page as
+    // the webview shows it, to measure what Messa's own script costs.
+    #[cfg(debug_assertions)]
+    if crate::probe::no_inject() {
         return String::new();
     }
 

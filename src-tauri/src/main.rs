@@ -33,6 +33,16 @@ fn main() {
     if !webview2::check() {
         return;
     }
+    // Before creating Tauri or acquiring the single-instance mutex, fail fast
+    // if another Messa instance already holds it during probe runs.
+    #[cfg(debug_assertions)]
+    let probe_mode = probe::is_probe_mode();
+    #[cfg(not(debug_assertions))]
+    let probe_mode = false;
+    #[cfg(debug_assertions)]
+    if probe_mode {
+        probe::preflight_single_instance();
+    }
     // Before any web view exists: WebKit asks AppKit once, when it starts.
     #[cfg(target_os = "macos")]
     webview::prefer_overlay_scrollbars();
@@ -51,7 +61,7 @@ fn main() {
                 // own window events then waited for that lock forever. Labels
                 // start again at popup-1 each run, so every call after the
                 // first one closed hung.
-                .with_filter(|label| !label.starts_with(webview::POPUP_PREFIX))
+                .with_filter(move |label| !probe_mode && !label.starts_with(webview::POPUP_PREFIX))
                 .build(),
         )
         .plugin(
