@@ -77,7 +77,6 @@ declare global {
     __fmessDebug?: boolean;
     __fmessSettings?: FMessSettings;
     __fmessDark?: boolean;
-    __fmessLang?: string;
     __fmessSplashLogo?: string;
     __fmessListenerLog?: FMessListenerLogEntry[];
     __fmessErrors?: string[];

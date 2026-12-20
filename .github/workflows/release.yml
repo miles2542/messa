@@ -63,19 +63,8 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
       - run: pnpm install --frozen-lockfile
-      # On the ARM runner npm ci once skipped Tauri's CLI binary for the
-      # platform (an optional dependency) without failing (#84).
-      - name: Make sure Tauri's CLI binary is there
-        shell: bash
-        run: |
-          node -e "require('@tauri-apps/cli')" 2> /dev/null && exit 0
-          version=$(node -p "require('@tauri-apps/cli/package.json').version")
-          case "$RUNNER_OS-$RUNNER_ARCH" in
-            Linux-ARM64) pnpm add --save-dev --ignore-scripts "@tauri-apps/cli-linux-arm64-gnu@$version" ;;
-            Linux-X64) pnpm add --save-dev --ignore-scripts "@tauri-apps/cli-linux-x64-gnu@$version" ;;
-            *) pnpm install --frozen-lockfile ;;
-          esac
-          node -e "require('@tauri-apps/cli')"
+      - name: Verify Tauri CLI binary
+        run: pnpm exec tauri --version
 
       - uses: tauri-apps/tauri-action@v0
         id: tauri
