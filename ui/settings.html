@@ -636,7 +636,7 @@
   });
 
   async function save() {
-    const { launchAtLogin, platform, messenger, lang: _, ...settings } = current;
+    const { launchAtLogin, messenger, lang: _, ...settings } = current;
     for (const input of inputs) {
       const key = input.dataset.key;
       // The language is "en", "vi" or none (Automatic), the font a name or

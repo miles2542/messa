@@ -235,7 +235,6 @@ pub struct SettingsView {
     #[serde(flatten)]
     settings: Settings,
     launch_at_login: bool,
-    platform: &'static str,
     /// The language the window speaks: the chosen one, or the system's.
     lang: Lang,
     /// None until the page has read them, or when logged out.
@@ -565,7 +564,6 @@ fn view<R: Runtime>(app: &AppHandle<R>, settings: Settings) -> SettingsView {
         lang: Lang::from_setting(settings.language.as_deref()),
         settings,
         launch_at_login: autostart_enabled(app),
-        platform: std::env::consts::OS,
         messenger: app.state::<MessengerPrefsState>().0.lock().unwrap().clone(),
     }
 }
