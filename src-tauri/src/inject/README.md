@@ -28,8 +28,9 @@ tests while `scripts/build-inject.mjs` bundles `index.ts` via `esbuild` into
 | `facebook/account.ts` | Profile button, avatar variable, and account logout helper |
 | `dom/queries.ts` | Shared semantic DOM queries (`chatLinks`, `findComposerTextbox`, `isVisible`, `onChatsPage`) |
 | `dom/surfaces.ts` | Pane geometry snapshot (`main`/`list`/`log`/`details`) and unified marker scheduling |
-| `dom/marks.ts` | Idempotent `data-fmess-ui` marker and search portal tracker |
-| `theme/contract.ts` | Public `data-fmess-*` attribute, ID, and CSS custom property constants |
+| `dom/marks.ts` | Core `data-fmess-ui` markers (`composer`, `composer-bar`, `record-cancel`, `details`, `chat-header`, `reactions`, `search-card`, `search-scroller`), stale composer/reply/edit cleanup, and search portal tracker |
+| `theme/contract.ts` | Typed `UI_MARKS` / `THEME_CONTRACT` manifest, inferred union types, `markAttr`/`unmarkAttr`, debug-only `__fmessPerfStats` helpers, and attribute/ID/CSS-var constants |
+| `theme/marks.ts` | Theme-only `data-fmess-ui` markers (composer icons, reply block, edit panel, header call/info buttons, list menu, reaction picker `more-emojis`) |
 | `theme/hooks.ts` | Theme-requested sidebar/window buttons, search box, and quick reactions |
 | `theme/apply.ts` | Theme and font stylesheet install/teardown |
 | `features/*.ts` | Self-contained feature installers (`splash`, `privacy`, `routes`, `layout`, `panes`, `contextmenu`, `selection`, `scrollbars`, `viewer`, `shortcuts`, `notifications`, `unread-badge`, `read-ahead`, `pinned-chats`, `notification-reply`, `downloads`, `passkeys`, `recover`) |

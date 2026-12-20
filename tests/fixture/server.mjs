@@ -5,6 +5,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
+const BUILT_IN_THEMES = new Map([
+  ['/__fixture/themes/teams.css', path.join(REPO_ROOT, 'src-tauri', 'themes', 'teams.css')],
+  ['/__fixture/themes/whatsapp.css', path.join(REPO_ROOT, 'src-tauri', 'themes', 'whatsapp.css')],
+  ['/__fixture/themes/zalo.css', path.join(REPO_ROOT, 'src-tauri', 'themes', 'zalo.css')],
+]);
 
 const CSP_HEADER =
   "default-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; connect-src 'self' http://ipc.localhost https://ipc.localhost;";
@@ -79,6 +86,12 @@ export async function startFixtureServer({ port = 0, host = '127.0.0.1' } = {}) 
       body: fs.readFileSync(path.join(__dirname, meta.file)),
     });
   }
+  const themeCache = new Map();
+  for (const [route, filePath] of BUILT_IN_THEMES) {
+    if (fs.existsSync(filePath)) {
+      themeCache.set(route, fs.readFileSync(filePath));
+    }
+  }
 
   const stats = {
     requests: 0,
@@ -129,6 +142,11 @@ export async function startFixtureServer({ port = 0, host = '127.0.0.1' } = {}) 
     if (assetCache.has(pathname)) {
       const asset = assetCache.get(pathname);
       send(res, 200, asset.type, asset.body);
+      return;
+    }
+
+    if (themeCache.has(pathname)) {
+      send(res, 200, 'text/css; charset=utf-8', themeCache.get(pathname));
       return;
     }
 

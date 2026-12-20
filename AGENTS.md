@@ -25,8 +25,8 @@ Remotes: `origin` is `miles2542/messa`; `upstream` is `toanbku/fmess` (read-only
 - Windows WebView2 is the sole supported target. Delete macOS/WebKit code aggressively. Keep Linux compiling best-effort only when it costs nothing and does not complicate agent-legible, error-minimizing Windows architecture — drop Linux code whenever it gets in the way.
 - Built-in themes (`teams`, `whatsapp`, `zalo`) remain first-class (must keep working), though secondary in priority. Architecturally decouple theme contracts from core features so routine PRs stay cheap to verify without breaking themes.
 - Keep `settings.json`, `probe-queue/`, single-instance mutex (`io.github.miles2542.messa-sim`), and WebView2 user-data profile scoped to `io.github.miles2542.messa`.
-- Currently `src-tauri/src/inject/` is zero-bundler vanilla JS/CSS joined in filename order (`01-start.js`–`20-theme.js`); format touched Rust code with `cargo fmt` without introducing unrelated diffs.
-- Never rely on localized aria labels or obfuscated Facebook CSS classes for styling; stamp semantic `data-fmess-ui` attributes in `09-marks.js` instead of unanchored `:has()` selectors.
+- Currently `src-tauri/src/inject/` is strict TypeScript ES modules bundled by `scripts/build-inject.mjs` (`esbuild`) into a single IIFE `$OUT_DIR/inject.js`; format touched Rust code with `cargo fmt` without introducing unrelated diffs.
+- Never rely on localized aria labels or obfuscated Facebook CSS classes for styling; stamp semantic `data-fmess-ui` attributes in `src-tauri/src/inject/dom/marks.ts` (core) and `src-tauri/src/inject/theme/marks.ts` (theme-only), declared in `src-tauri/src/inject/theme/contract.ts`, instead of unanchored `:has()` selectors.
 
 ## Ownership, Checkpoints & PR Workflow
 
@@ -66,16 +66,16 @@ Remotes: `origin` is `miles2542/messa`; `upstream` is `toanbku/fmess` (read-only
 
 ## How It Works
 
-- Injection pipeline: `src-tauri/build.rs` concatenates `src-tauri/src/inject/*.js` in filename order into `$OUT_DIR/inject.js` (one IIFE from `01-start.js` to `20-theme.js`). `webview.rs` injects runtime config (`__fmessSettings`, `__fmessTitleBarInset`, splash logo) and `audio-idle.js` before page scripts.
-- Facebook module hooks: `03-facebook-modules.js` intercepts `window.__d` registrations for sounds, error screens, encrypted call transforms, and pinned-chat hydration (`17-pinned-chats.js`).
-- Preferences, themes, fonts: local settings live in `settings.json` (`settings.rs`); Messenger prefs sync via Relay and `LSDatabaseSingleton` IndexedDB (`05-messenger-prefs.js`). `themes.rs` validates CSS via `cssparser`; `fonts.rs` discovers fonts via `fontdb`.
-- Notifications, privacy & recovery: `14-notifications.js` + `18-notification-reply.js` pair with `notify.rs`/`badge.rs`; `04-privacy.js` handles Block Typing, Hide Avatars, and Redact Mode; `19-recover.js` + `recover.rs` handle wake/offline/stuck-chat recovery (restart suppressed in probe/synthetic modes).
+- Injection pipeline: `src-tauri/build.rs` runs `scripts/build-inject.mjs` (`esbuild`) to bundle `src-tauri/src/inject/index.ts` and its ES module DAG into `$OUT_DIR/inject.js`. `webview.rs` injects runtime config (`__fmessSettings`, `__fmessTitleBarInset`, splash logo) and `audio-idle.js` before page scripts.
+- Facebook module hooks: `src-tauri/src/inject/facebook/modules.ts` intercepts `window.__d` registrations for sounds, error screens, encrypted call transforms, and pinned-chat hydration (`features/pinned-chats.ts`).
+- Preferences, themes, fonts: local settings live in `settings.json` (`settings.rs`); Messenger prefs sync via Relay and `LSDatabaseSingleton` IndexedDB (`facebook/prefs.ts`). `themes.rs` validates CSS via `cssparser`; `tests/theme-contract.mjs` validates built-in and starter themes against `theme/contract.ts` via `css-tree`; `fonts.rs` discovers fonts via `fontdb`.
+- Notifications, privacy & recovery: `features/notifications.ts` + `features/notification-reply.ts` pair with `notify.rs`/`badge.rs`; `features/privacy.ts` handles Block Typing, Hide Avatars, and Redact Mode; `features/recover.ts` + `recover.rs` handle wake/offline/stuck-chat recovery (restart suppressed in probe/synthetic modes).
 - Debug probe & synthetic isolation (`src-tauri/src/probe.rs`, `src-tauri/src/test_env.rs`): debug builds only; injects shared `window.__messaTest` helpers (`sleep`, `waitFor`, `input`, `click`, `rightClick`, `drag`, `wheel`, `type`, `key`, `perfMetrics`, `snapshot`, `fnv1a`, `isReadRow`) and serves CDP input (`__fmessInputRequest`), PNG snapshots (`__fmessSnapshotRequest`), and CDP `Performance.getMetrics` (`__messaPerfMetricsRequest`).
 
 ## Where Code Lives
 
 - `src-tauri/src/` — Rust backend (`main.rs`, `webview.rs`, `webview2.rs`, `settings.rs`, `themes.rs`, `fonts.rs`, `notify.rs`, `badge.rs`, `menu.rs`, `downloads.rs`, `links.rs`, `i18n.rs`, `icon.rs`, `about.rs`, `recover.rs`, `probe.rs`, `test_env.rs`, `audio-idle.js`).
-- `src-tauri/src/inject/` — Numbered page-script parts (`01-start.js`–`20-theme.js`).
+- `src-tauri/src/inject/` — Strict TypeScript page-script modules (`index.ts`, `dom/`, `facebook/`, `theme/`, `features/`).
 - `ui/` — Utility windows (`settings.html`, offline fallback `index.html`).
 - `themes/` — Theme sources compiling into `src-tauri/themes/`.
 - `tests/` — `run-all.mjs`, 9 unit suites (`*.mjs`), `fixture/` synthetic app & server, `e2e/` parallel WebView2 runner & specs, `app/` live & utility scripts.
