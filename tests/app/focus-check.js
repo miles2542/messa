@@ -191,14 +191,14 @@ try {
       const x = theirs ? Math.min(log.right - 30, last.right + 260) : Math.max(log.left + 30, last.left - 260);
       await input([{ click: [x, last.top + last.height / 2], count: 2 }]);
       await sleep(1200);
-      const replying = Boolean(document.querySelector('[data-fmess-ui="reply-text"]'));
+      const replying = Boolean(document.querySelector('[data-fmess-ui="composer-bar"] h3'));
       const bar = document.querySelector('[data-fmess-ui="composer-bar"]');
       const close = bar && [...bar.querySelectorAll('[role="button"]')].filter(visible).at(-1);
       if (replying && close) await input([{ click: point(close) }]);
       await sleep(1200);
       checks.reply = { before, replying, after: width() };
       if (!replying) failures.push('reply: a double-click beside a message started no reply');
-      else if (document.querySelector('[data-fmess-ui="reply-text"]')) failures.push("reply: the reply bar's × didn't end the reply");
+      else if (document.querySelector('[data-fmess-ui="composer-bar"] h3')) failures.push("reply: the reply bar's × didn't end the reply");
       else if (width() < before * 0.9) failures.push(`reply: the message box shrank from ${before} to ${width()} px after the reply ended`);
     }
   }

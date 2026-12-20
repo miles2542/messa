@@ -53,7 +53,7 @@ const threadOf = (path) => path?.match(/\/t\/(\d+)/)?.[1] ?? null;
 const openThread = () => threadOf(location.pathname);
 const whitelisted = () => Boolean(CONFIG.sendTo?.[openThread()]);
 const viewerOpen = () => document.documentElement.hasAttribute('data-fmess-media');
-const replying = () => Boolean(document.querySelector('[data-fmess-ui="reply-text"]'));
+const replying = () => Boolean(document.querySelector('[data-fmess-ui="composer-bar"] h3'));
 // Message text, not in a link (dragging a link drags it, it selects nothing).
 // A message that is a URL has its link inside the text, not around it.
 const LINK = 'a[href], [role="link"]';
