@@ -22,6 +22,8 @@
 //
 // Exit codes when auto-exit is active:
 //   0 = ok, 1 = error, 2 = collision, 3 = timeout, 4 = authentication-required
+#![cfg_attr(not(windows), allow(dead_code, unused_variables, unused_mut))]
+
 use std::{
     ffi::OsString,
     fs,
