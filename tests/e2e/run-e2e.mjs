@@ -231,7 +231,9 @@ function buildSpecs(tempRoot) {
     {
       name: 'theme-contract',
       setup() {
-        const shotDir = path.join(REPO_ROOT, '.scratch', 'theme-contract-shots');
+        const shotDir = process.env.MESSA_SAVE_SHOTS_DIR
+          ? path.resolve(process.env.MESSA_SAVE_SHOTS_DIR)
+          : path.join(tempRoot, 'theme-contract-shots');
         fs.mkdirSync(shotDir, { recursive: true });
         const wrapperPath = path.join(tempRoot, 'theme-contract.probe.js');
         const body = fs.readFileSync(path.join(SPECS_DIR, 'theme-contract.js'), 'utf8');

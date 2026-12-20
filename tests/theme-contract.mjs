@@ -171,6 +171,13 @@ function validateThemeCss(css, label) {
                 );
               }
             }
+          } else if (node.matcher) {
+            addViolation(
+              'unsupported-ui-matcher',
+              `${node.matcher}${decoded}`,
+              node.loc,
+              `[data-fmess-ui${node.matcher}"${decoded}"] uses unsupported matcher "${node.matcher}" (use "=" or "~=")`,
+            );
           }
         }
         return;
@@ -325,6 +332,12 @@ const NEGATIVE_CONTROLS = [
     css: 'div { top: var(--fmess-search-top, var(--fmess-fallback-bad)); }',
     kind: 'unknown-var',
     token: '--fmess-fallback-bad',
+  },
+  {
+    name: 'rejects substring/prefix matchers on data-fmess-ui',
+    css: '[data-fmess-ui^="comp"] { color: red; }',
+    kind: 'unsupported-ui-matcher',
+    token: '^=',
   },
 ];
 
