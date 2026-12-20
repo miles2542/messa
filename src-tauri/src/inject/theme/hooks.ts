@@ -14,6 +14,7 @@ import {
   CSS_WINDOW_HOVER_LEFT,
   CSS_WINDOW_HOVER_TOP,
   ID_SEARCH_BOX,
+  bumpPerfStat,
 } from './contract.ts';
 
 export interface ThemeHooksDeps {
@@ -41,6 +42,7 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
 
   const themeButtonAt = (list: Element, x: number, y: number): ThemeButton | null => {
     const box = list.getBoundingClientRect();
+    bumpPerfStat('themeHookStyleReads', win);
     for (const spec of getComputedStyle(list).getPropertyValue(CSS_BUTTONS).split(',')) {
       const [name, left, top, size] = spec.trim().replace(/"/g, '').split(/\s+/);
       if (!name || !(Number(size) > 0)) continue;
@@ -118,6 +120,7 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
   let windowButtons: { at: number; specs: string[][] } = { at: 0, specs: [] };
   const windowButtonAt = (x: number, y: number): ThemeButton | null => {
     if (perf.now() - windowButtons.at > 1000) {
+      bumpPerfStat('themeHookStyleReads', win);
       const value = getComputedStyle(doc.documentElement).getPropertyValue(CSS_WINDOW_BUTTONS);
       windowButtons = {
         at: perf.now(),
@@ -191,6 +194,7 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
 
   rt.setInterval(() => {
     let box = doc.getElementById(ID_SEARCH_BOX);
+    bumpPerfStat('themeHookStyleReads', win);
     if (getComputedStyle(doc.documentElement).getPropertyValue(CSS_SEARCH_BOX).trim() !== '1') {
       box?.remove();
       return;
@@ -236,6 +240,7 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
   let quickReactions: { at: number; list: string[] } = { at: 0, list: [] };
   const quickReactionList = (): string[] => {
     if (perf.now() - quickReactions.at > 1000) {
+      bumpPerfStat('themeHookStyleReads', win);
       const value = getComputedStyle(doc.documentElement).getPropertyValue(CSS_QUICK_REACTIONS);
       const list = value
         .trim()

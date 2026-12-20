@@ -1,4 +1,113 @@
-// Public DOM attribute and CSS custom-property contract shared between core features and themes.
+// Public DOM attribute, UI mark, element hook, and CSS custom-property contract
+// shared between core features and themes.
+import type { FMessPerfStats } from '../globals.ts';
+
+export const UI_MARKS = {
+  core: [
+    'composer',
+    'composer-bar',
+    'chat-header',
+    'details',
+    'reactions',
+    'record-cancel',
+    'search-card',
+    'search-scroller',
+    'pinned-banner',
+    'pinned-chats',
+  ],
+  theme: [
+    'audio-call',
+    'video-call',
+    'info',
+    'list-menu',
+    'voice-clip',
+    'attach',
+    'sticker',
+    'gif',
+    'record-play',
+    'record-stop',
+    'emoji',
+    'like',
+    'send',
+    'more-actions',
+    'reply-text',
+    'reply-title',
+    'reply-quote',
+    'edit-composer',
+    'edit-bar',
+    'edit-cancel',
+    'edit-box',
+    'edit-field',
+    'edit-emoji',
+    'edit-done',
+    'more-emojis',
+  ],
+} as const;
+
+export const THEME_CONTRACT = {
+  attributes: [
+    'data-fmess-chats',
+    'data-fmess-dark',
+    'data-fmess-hover',
+    'data-fmess-list',
+    'data-fmess-media',
+    'data-fmess-name',
+    'data-fmess-reacted',
+    'data-fmess-sidebar-collapsed',
+    'data-fmess-ui',
+    'data-fmess-unread',
+    // Documented external-compatibility attributes supported for custom themes.
+    'data-fmess-window-hover',
+    'data-fmess-logged-out',
+    'data-fmess-main',
+    'data-fmess-overlay-scrollbars',
+    'data-fmess-resizing',
+    'data-fmess-hide-avatars',
+    'data-fmess-redact',
+    'data-fmess-pinned-row',
+  ],
+  // Declared by theme CSS, read by JS.
+  cssConfigVars: [
+    '--fmess-buttons',
+    '--fmess-window-buttons',
+    '--fmess-search-box',
+    '--fmess-quick-reactions',
+  ],
+  // Set by JS (or compatibility fallback), read by theme CSS.
+  cssRuntimeVars: [
+    '--fmess-avatar',
+    '--fmess-title-bar',
+    '--fmess-hover-left',
+    '--fmess-hover-top',
+    '--fmess-window-hover-left',
+    '--fmess-window-hover-top',
+    '--fmess-search-top',
+  ],
+  hookIds: [
+    'fmess-account',
+    'fmess-search-box',
+    'fmess-splash',
+    'fmess-theme',
+    'fmess-font',
+    'fmess-downloaded',
+    'fmess-passkey-note',
+    'fmess-scroll-indicator',
+  ],
+  hookClasses: [
+    'fmess-pane-edge',
+    'fmess-quick-reaction',
+    'fmess-quick-reactions',
+  ],
+} as const;
+
+export type CoreUiMark = (typeof UI_MARKS.core)[number];
+export type ThemeUiMark = (typeof UI_MARKS.theme)[number];
+export type UiMark = CoreUiMark | ThemeUiMark;
+export type PublicThemeAttr = (typeof THEME_CONTRACT.attributes)[number];
+export type CssConfigVar = (typeof THEME_CONTRACT.cssConfigVars)[number];
+export type CssRuntimeVar = (typeof THEME_CONTRACT.cssRuntimeVars)[number];
+export type ElementHookId = (typeof THEME_CONTRACT.hookIds)[number];
+export type ElementHookClass = (typeof THEME_CONTRACT.hookClasses)[number];
 
 export const ATTR_UI = 'data-fmess-ui';
 export const ATTR_CHATS = 'data-fmess-chats';
@@ -50,6 +159,45 @@ export const ID_SCROLL_INDICATOR = 'fmess-scroll-indicator';
 export const ID_PINNED_STYLE = 'fmess-pinned-style';
 export const ID_PINNED_FALLBACK_MENU = 'fmess-pinned-fallback-menu';
 
-export const markAttr = (el: Element | null | undefined, name: string): void => {
-  if (el && el.getAttribute(ATTR_UI) !== name) el.setAttribute(ATTR_UI, name);
+export const createEmptyPerfStats = (): FMessPerfStats => ({
+  markAttempts: 0,
+  markWrites: 0,
+  markRemoves: 0,
+  coreMarkRuns: 0,
+  themeMarkRuns: 0,
+  geometryReads: 0,
+  surfaceSyncs: 0,
+  themeHookStyleReads: 0,
+});
+
+export const ensurePerfStats = (win?: Window): FMessPerfStats | null => {
+  const target = win ?? (typeof window !== 'undefined' ? window : undefined);
+  if (!target?.__fmessDebug) return null;
+  if (!target.__fmessPerfStats) target.__fmessPerfStats = createEmptyPerfStats();
+  return target.__fmessPerfStats;
+};
+
+export const bumpPerfStat = (key: keyof FMessPerfStats, win?: Window): void => {
+  const stats = ensurePerfStats(win);
+  if (stats) stats[key] += 1;
+};
+
+export const markAttr = (el: Element | null | undefined, name: UiMark, win?: Window): void => {
+  if (!el) return;
+  const stats = ensurePerfStats(win);
+  if (stats) stats.markAttempts += 1;
+  if (el.getAttribute(ATTR_UI) !== name) {
+    el.setAttribute(ATTR_UI, name);
+    if (stats) stats.markWrites += 1;
+  }
+};
+
+export const unmarkAttr = (el: Element | null | undefined, expected?: UiMark, win?: Window): boolean => {
+  if (!el) return false;
+  const current = el.getAttribute(ATTR_UI);
+  if (current === null || (expected !== undefined && current !== expected)) return false;
+  el.removeAttribute(ATTR_UI);
+  const stats = ensurePerfStats(win);
+  if (stats) stats.markRemoves += 1;
+  return true;
 };

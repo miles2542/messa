@@ -398,11 +398,21 @@ div[role="banner"] {
 [role="region"].fx-composer {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 10px 12px;
   border-top: 1px solid var(--divider);
   background: var(--surface-background);
   position: relative;
+}
+
+.fx-composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.fx-composer-tools > span {
+  display: inline-flex;
 }
 
 .fx-composer-field {
@@ -425,6 +435,88 @@ div[role="banner"] {
   outline: none;
   padding: 4px 4px;
   color: var(--primary-text);
+}
+
+/* Edit message panel */
+.fx-edit-composer {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--divider);
+  background: var(--surface-background);
+  padding: 8px 12px 10px;
+  gap: 6px;
+}
+
+.fx-edit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.fx-edit-bar h3 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.fx-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fx-edit-row > div:first-child {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.fx-edit-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--secondary-surface);
+  border-radius: 18px;
+  padding: 4px 10px;
+}
+
+.fx-edit-field > div:first-child {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+/* Reactions menu */
+.fx-reactions-menu {
+  position: fixed;
+  right: 360px;
+  bottom: 120px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--surface-background);
+  border: 1px solid var(--divider);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+  z-index: 650;
+}
+
+.fx-reactions-menu [role="menuitemradio"] {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.fx-reactions-menu [role="menuitemradio"]:hover {
+  background: var(--hover-bg);
+}
+
+.fx-reactions-menu [role="menuitemradio"] img {
+  width: 22px;
+  height: 22px;
 }
 
 /* Details sidebar (min-width >= 200 matches 08-panes.js findChatRow) */

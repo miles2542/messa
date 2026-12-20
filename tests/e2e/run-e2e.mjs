@@ -229,6 +229,45 @@ function buildSpecs(tempRoot) {
       },
     },
     {
+      name: 'theme-contract',
+      setup() {
+        const shotDir = process.env.MESSA_SAVE_SHOTS_DIR
+          ? path.resolve(process.env.MESSA_SAVE_SHOTS_DIR)
+          : path.join(tempRoot, 'theme-contract-shots');
+        fs.mkdirSync(shotDir, { recursive: true });
+        const wrapperPath = path.join(tempRoot, 'theme-contract.probe.js');
+        const body = fs.readFileSync(path.join(SPECS_DIR, 'theme-contract.js'), 'utf8');
+        fs.writeFileSync(
+          wrapperPath,
+          `globalThis.__THEME_CONTRACT_SHOT_DIR__ = ${JSON.stringify(shotDir)};\n${body}`,
+          'utf8',
+        );
+        return wrapperPath;
+      },
+      argsFor(wrapperPath) {
+        return [
+          '--probe', wrapperPath,
+          '--ready', 'chats',
+          '--delay', '0.5',
+          '--wait', '60',
+          '--window-size', '1280x800',
+        ];
+      },
+      verify(report) {
+        const r = report.result;
+        if (!r || !r.sendSwapOk || !r.replyLifecycleOk || !r.recordingLifecycleOk || !r.editLifecycleOk || !r.reactionsLifecycleOk || !r.searchPortalOk) {
+          throw new Error(`theme contract lifecycle failed: ${JSON.stringify(r)}`);
+        }
+        if (JSON.stringify(r.appliedThemes) !== JSON.stringify(['teams', 'whatsapp', 'zalo'])) {
+          throw new Error(`unexpected appliedThemes: ${JSON.stringify(r?.appliedThemes)}`);
+        }
+        if (!r.teamsSearchBoxSeen || !r.sidebarCollapseToggled) {
+          throw new Error(`teams hook check failed: ${JSON.stringify(r)}`);
+        }
+        return `baseline=${r.baselineMarks}, themes=[${r.appliedThemes.join(',')}], shots=${r.screenshots?.length ?? 0}, csp=${r.cspViolationCount}`;
+      },
+    },
+    {
       name: 'mutations-and-isolation',
       args: [
         '--probe', path.join(SPECS_DIR, 'mutations-and-isolation.js'),

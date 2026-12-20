@@ -51,6 +51,17 @@ export interface FMessDownloadReport {
   id?: unknown;
 }
 
+export interface FMessPerfStats {
+  markAttempts: number;
+  markWrites: number;
+  markRemoves: number;
+  coreMarkRuns: number;
+  themeMarkRuns: number;
+  geometryReads: number;
+  surfaceSyncs: number;
+  themeHookStyleReads: number;
+}
+
 export interface FMessPinnedApi {
   state: () => {
     account: string | null;
@@ -79,6 +90,7 @@ declare global {
     __fmessDark?: boolean;
     __fmessSplashLogo?: string;
     __fmessListenerLog?: FMessListenerLogEntry[];
+    __fmessPerfStats?: FMessPerfStats;
     __fmessErrors?: string[];
     __fmessSockets?: FMessSocketLogEntry[];
     __fmessSetDarkMode?: (mode: string) => void;

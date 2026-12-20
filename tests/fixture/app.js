@@ -5,6 +5,9 @@
   const fixtureState = {
     activeThreadId: '200001',
     reply: null,
+    editing: false,
+    recording: false,
+    reactionsOpen: false,
     pickerOpen: false,
     viewerSrc: null,
     searchQuery: '',
@@ -970,9 +973,85 @@
   logEl.className = 'fx-log';
 
   // Composer [role="region"] (+ dynamic reply bar inserted right before it!)
+  const ICON_PATHS = {
+    voiceClip: 'M8 .5A3.5 3.5 0 0 0 4.5 4v4a3.5 3.5 0 1 0 7 0V4A3.5 3.5 0 0 0 8 .5Z',
+    attach: 'M7 4.25a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Z',
+    sticker: 'M8.305 1h-.61c-1.368 0-2.5 1.132-2.5 2.5v9c0 1.368 1.132 2.5 2.5 2.5h5c1.368 0 2.5-1.132 2.5-2.5v-5L8.305 1Z',
+    gif: 'M7.695 1h.61c1.367 0 2.5 1.132 2.5 2.5v9c0 1.368-1.132 2.5-2.5 2.5h-5c-1.368 0-2.5-1.132-2.5-2.5v-9C.195 2.132 1.327 1 2.695 1h5Z',
+    moreActions: 'M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM8.001 4a.75.75 0 0 1 .75.75v2.5h2.499a.75.75 0 0 1 0 1.5H8.75v2.5a.75.75 0 0 1-1.5 0v-2.5H4.75a.75.75 0 0 1 0-1.5h2.501v-2.5A.75.75 0 0 1 8.001 4z',
+    recordCancel: 'M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zm2.78 4.72a.75.75 0 0 1 0 1.06L9.06 8l1.72 1.72a.75.75 0 1 1-1.06 1.06L8 9.06l-1.72 1.72a.75.75 0 1 1-1.06-1.06L6.94 8 5.22 6.28a.75.75 0 0 1 1.06-1.06L8 6.94l1.72-1.72a.75.75 0 0 1 1.06 0z',
+    recordPause: 'M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM5.75 5h.5a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1-.75-.75v-4.5A.75.75 0 0 1 5.75 5zm4 0h.5a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1-.75-.75v-4.5A.75.75 0 0 1 9.75 5z',
+    emoji: 'M210.5,405 C209.121,405 208,406.121 208,407.5 C208,408.879 209.121,410 210.5,410 Z',
+    like: 'M16,9.1c0,0.4-0.1,0.8-0.2,1.2L14.3,15c-0.2,0.6-0.8,1-1.4,1H6V8l3.2-5.3C9.6,2.1 10.4,2.4 10.4,3.1V7h4.1C15.3,7 16,7.9 16,9.1Z',
+    send: 'M16.6915026,12.4744748 L3.50612381,13.2599618 C3.19218622,13.2599618 3.03521743,13.4170592 3.03521743,13.5741566 L1.15159189,20.0151496 C0.8376543,20.8006365 0.99,21.89 1.77946707,22.52 C2.41,22.99 3.50612381,23.1 4.13399899,22.8429026 L21.714504,14.0454487 C22.6563168,13.5741566 23.1272231,12.6315722 22.9702544,11.6889879 C22.8132856,11.0605983 22.3423792,10.4322088 21.714504,10.118014 L4.13399899,1.16346272 C3.34915502,0.9 2.40734225,1.00636533 1.77946707,1.4776575 C0.994623095,2.10604706 0.8376543,3.0486314 1.15159189,3.99121575 L3.03521743,10.4322088 C3.03521743,10.5893061 3.34915502,10.7464035 3.50612381,10.7464035 L16.6915026,11.5318905 C16.6915026,11.5318905 17.1624089,11.5318905 17.1624089,12.0031827 C17.1624089,12.4744748 16.6915026,12.4744748 16.6915026,12.4744748 Z',
+    editCancel: 'm98.095 917.155 7.75 7.75-7.75 7.75',
+    editEmoji: 'M458.25 1079.25a1.001 1.001 0 0 1 0-2 1 1 0 0 1 0 2z',
+    editDone: 'm459.3 1078.26-3.718 4-1.882-1.88',
+  };
+
+  const makeSvgIcon = (d, viewBox = '0 0 16 16') => {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', viewBox);
+    svg.setAttribute('width', '20');
+    svg.setAttribute('height', '20');
+    if (d) {
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('d', d);
+      path.setAttribute('fill', 'currentColor');
+      svg.append(path);
+    } else {
+      const rect = document.createElementNS(SVG_NS, 'rect');
+      rect.setAttribute('x', '4');
+      rect.setAttribute('y', '4');
+      rect.setAttribute('width', '8');
+      rect.setAttribute('height', '8');
+      rect.setAttribute('rx', '1.5');
+      rect.setAttribute('fill', 'currentColor');
+      svg.append(rect);
+    }
+    return svg;
+  };
+
+  const makeToolBtn = (label, d, viewBox = '0 0 16 16') => {
+    const wrap = document.createElement('span');
+    const btn = document.createElement('div');
+    btn.setAttribute('role', 'button');
+    btn.setAttribute('tabindex', '0');
+    btn.setAttribute('aria-label', label);
+    btn.className = 'fx-icon-btn';
+    btn.append(makeSvgIcon(d, viewBox));
+    wrap.append(btn);
+    return { wrap, btn };
+  };
+
   const composer = document.createElement('div');
   composer.setAttribute('role', 'region');
   composer.className = 'fx-composer';
+
+  const composerTools = document.createElement('div');
+  composerTools.className = 'fx-composer-tools';
+  const renderComposerTools = () => {
+    composerTools.replaceChildren();
+    if (fixtureState.recording) {
+      const cancelRec = makeToolBtn('Cancel recording', ICON_PATHS.recordCancel);
+      cancelRec.btn.addEventListener('click', () => {
+        fixtureState.recording = false;
+        renderComposerTools();
+      });
+      const playRec = makeToolBtn('Play recording', ICON_PATHS.recordPause);
+      const stopRec = makeToolBtn('Stop recording', null);
+      composerTools.append(cancelRec.wrap, playRec.wrap, stopRec.wrap);
+    } else {
+      composerTools.append(
+        makeToolBtn('Open more actions', ICON_PATHS.moreActions).wrap,
+        makeToolBtn('Send a voice clip', ICON_PATHS.voiceClip).wrap,
+        makeToolBtn('Attach a file', ICON_PATHS.attach).wrap,
+        makeToolBtn('Choose a sticker', ICON_PATHS.sticker).wrap,
+        makeToolBtn('Choose a GIF', ICON_PATHS.gif).wrap,
+      );
+    }
+  };
+  renderComposerTools();
 
   const composerField = document.createElement('div');
   composerField.className = 'fx-composer-field';
@@ -988,20 +1067,30 @@
   pickerTrigger.setAttribute('aria-label', 'Choose an emoji');
   pickerTrigger.setAttribute('aria-expanded', 'false');
   pickerTrigger.className = 'fx-icon-btn';
-  pickerTrigger.textContent = '😊';
+  pickerTrigger.append(makeSvgIcon(ICON_PATHS.emoji, '206 402 16 16'));
   composerField.append(textbox, pickerTrigger);
 
   const sendWrap = document.createElement('span');
   const sendBtn = document.createElement('div');
   sendBtn.setAttribute('role', 'button');
   sendBtn.setAttribute('tabindex', '0');
-  sendBtn.setAttribute('aria-label', 'Send');
+  sendBtn.setAttribute('aria-label', 'Like');
   sendBtn.className = 'fx-icon-btn';
-  sendBtn.textContent = '➤';
+  const syncSendButtonIcon = () => {
+    const hasText = (textbox.textContent || '').trim().length > 0;
+    sendBtn.setAttribute('aria-label', hasText ? 'Send' : 'Like');
+    sendBtn.replaceChildren(
+      makeSvgIcon(hasText ? ICON_PATHS.send : ICON_PATHS.like, hasText ? '0 0 24 24' : '0 0 18 18'),
+    );
+  };
+  syncSendButtonIcon();
   sendWrap.append(sendBtn);
 
-  composer.append(composerField, sendWrap);
-  chatCol.append(chatHeader, logEl, composer);
+  const composerHolder = document.createElement('div');
+  composerHolder.className = 'fx-composer-holder';
+  composer.append(composerTools, composerField, sendWrap);
+  composerHolder.append(composer);
+  chatCol.append(chatHeader, logEl, composerHolder);
 
   // Details sidebar [role="complementary"]
   const detailsEl = document.createElement('div');
@@ -1080,6 +1169,8 @@
   // ---------------------------------------------------------------------------
   let searchOverlayEl = null;
   let replyBarEl = null;
+  let editPanelEl = null;
+  let reactionsMenuEl = null;
   let pickerDialogEl = null;
   let viewerLayerEl = null;
   let contextMenuEl = null;
@@ -1210,8 +1301,137 @@
       textbox.focus();
     });
     bar.append(textWrap, closeBtn);
-    chatCol.insertBefore(bar, composer);
+    composerHolder.insertBefore(bar, composer);
     replyBarEl = bar;
+  }
+
+  function renderEditPanel(initialText = 'Original message') {
+    if (!fixtureState.editing) {
+      editPanelEl?.remove();
+      editPanelEl = null;
+      if (!composer.isConnected) composerHolder.append(composer);
+      renderReplyBar();
+      return;
+    }
+    replyBarEl?.remove();
+    replyBarEl = null;
+    composer.remove();
+    editPanelEl?.remove();
+
+    const cancel = makeToolBtn('Cancel edit', ICON_PATHS.editCancel, '94 913 16 16');
+    cancel.btn.addEventListener('click', () => {
+      fixtureState.editing = false;
+      renderEditPanel();
+    });
+    const barTitleWrap = document.createElement('div');
+    const barH3 = document.createElement('h3');
+    barH3.textContent = 'Edit message';
+    barTitleWrap.append(barH3);
+    const barRight = document.createElement('div');
+    barRight.append(cancel.wrap);
+    const bar = document.createElement('div');
+    bar.className = 'fx-edit-bar';
+    bar.append(barTitleWrap, barRight);
+
+    const editTextbox = document.createElement('div');
+    editTextbox.setAttribute('role', 'textbox');
+    editTextbox.setAttribute('contenteditable', 'true');
+    editTextbox.setAttribute('aria-label', 'Edit message');
+    editTextbox.className = 'fx-textbox';
+    editTextbox.textContent = initialText;
+    const tbWrap = document.createElement('div');
+    tbWrap.append(editTextbox);
+
+    const emojiBtn = document.createElement('div');
+    emojiBtn.setAttribute('role', 'button');
+    emojiBtn.setAttribute('tabindex', '0');
+    emojiBtn.setAttribute('aria-label', 'Emoji');
+    emojiBtn.className = 'fx-icon-btn';
+    emojiBtn.append(makeSvgIcon(ICON_PATHS.editEmoji, '450 1072 16 16'));
+    const emojiInner = document.createElement('div');
+    emojiInner.append(emojiBtn);
+    const emojiSpan = document.createElement('span');
+    emojiSpan.append(emojiInner);
+    const emojiWrap = document.createElement('div');
+    emojiWrap.append(emojiSpan);
+
+    const field = document.createElement('div');
+    field.className = 'fx-edit-field';
+    field.append(tbWrap, emojiWrap);
+    const fieldWrap = document.createElement('div');
+    fieldWrap.append(field);
+
+    const doneBtn = document.createElement('div');
+    doneBtn.setAttribute('role', 'button');
+    doneBtn.setAttribute('tabindex', '0');
+    doneBtn.setAttribute('aria-label', 'Done editing');
+    doneBtn.className = 'fx-icon-btn';
+    doneBtn.append(makeSvgIcon(ICON_PATHS.editDone, '450 1072 16 16'));
+    doneBtn.addEventListener('click', () => {
+      fixtureState.editing = false;
+      renderEditPanel();
+    });
+    const doneInner = document.createElement('div');
+    doneInner.append(doneBtn);
+    const doneSpan = document.createElement('span');
+    doneSpan.append(doneInner);
+    const doneWrap = document.createElement('div');
+    doneWrap.append(doneSpan);
+
+    const row = document.createElement('div');
+    row.className = 'fx-edit-row';
+    row.append(fieldWrap, doneWrap);
+
+    const box = document.createElement('div');
+    box.append(row);
+
+    const panel = document.createElement('div');
+    panel.className = 'fx-edit-composer';
+    panel.append(bar, box);
+
+    composerHolder.append(panel);
+    editPanelEl = panel;
+    editTextbox.focus();
+  }
+
+  function renderReactionsMenu() {
+    if (!fixtureState.reactionsOpen) {
+      reactionsMenuEl?.remove();
+      reactionsMenuEl = null;
+      return;
+    }
+    if (reactionsMenuEl) return;
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    menu.className = 'fx-reactions-menu';
+    const emojis = [
+      ['👍', '#3b82f6'],
+      ['❤️', '#ef4444'],
+      ['😂', '#f59e0b'],
+      ['😮', '#f59e0b'],
+      ['😢', '#3b82f6'],
+      ['😡', '#dc2626'],
+    ];
+    for (const [alt, bg] of emojis) {
+      const opt = document.createElement('div');
+      opt.setAttribute('role', 'menuitemradio');
+      opt.setAttribute('aria-checked', 'false');
+      opt.setAttribute('tabindex', '0');
+      const img = document.createElement('img');
+      img.alt = alt;
+      img.src = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="${bg}"/><text x="12" y="16" font-size="11" text-anchor="middle" fill="#fff">•</text></svg>`)}`;
+      opt.append(img);
+      menu.append(opt);
+    }
+    const moreBtn = document.createElement('div');
+    moreBtn.setAttribute('role', 'button');
+    moreBtn.setAttribute('tabindex', '0');
+    moreBtn.setAttribute('aria-label', 'More reactions');
+    moreBtn.className = 'fx-icon-btn';
+    moreBtn.textContent = '+';
+    menu.append(moreBtn);
+    root.append(menu);
+    reactionsMenuEl = menu;
   }
 
   function openPicker() {
@@ -1418,6 +1638,7 @@
     list.push({ id, sender: 'Me', out: true, text });
     fixtureState.lastSentMessage = { id, text };
     textbox.textContent = '';
+    syncSendButtonIcon();
     if (fixtureState.reply) {
       fixtureState.reply = null;
       renderReplyBar();
@@ -1462,6 +1683,7 @@
     else openPicker();
   });
 
+  textbox.addEventListener('input', syncSendButtonIcon);
   textbox.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
@@ -1533,6 +1755,37 @@
       renderReplyBar();
       textbox.focus();
     },
+    stopReply() {
+      fixtureState.reply = null;
+      renderReplyBar();
+      textbox.focus();
+    },
+    startEdit(initialText = 'Original message') {
+      fixtureState.editing = true;
+      renderEditPanel(initialText);
+    },
+    stopEdit() {
+      fixtureState.editing = false;
+      renderEditPanel();
+      textbox.focus();
+    },
+    startRecording() {
+      fixtureState.recording = true;
+      renderComposerTools();
+    },
+    stopRecording() {
+      fixtureState.recording = false;
+      renderComposerTools();
+    },
+    openReactions() {
+      fixtureState.reactionsOpen = true;
+      renderReactionsMenu();
+    },
+    closeReactions() {
+      fixtureState.reactionsOpen = false;
+      renderReactionsMenu();
+    },
+    syncSendButtonIcon,
     setServerPinned(threadId, pinned) {
       const row = threadRows.find((t) => I64.to_string(t.threadKey) === String(threadId));
       if (!row) return false;

@@ -12,6 +12,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.4",
+    "css-tree": "^3.2.1",
     "esbuild": "^0.28.2",
     "typescript": "^7.1.2"
   }
