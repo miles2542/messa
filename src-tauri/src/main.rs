@@ -15,7 +15,6 @@ mod recover;
 mod probe;
 mod settings;
 mod themes;
-mod update;
 mod webview;
 #[cfg(windows)]
 mod webview2;
@@ -64,7 +63,6 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             notify::notify,
             notify::clear_notifications,
@@ -88,7 +86,6 @@ fn main() {
             fonts::remove_font,
             icon::choose_app_icon,
             icon::reset_app_icon,
-            update::check_for_updates,
             webview::set_viewer_open,
             menu::show_account_menu,
             menu::menu_shortcut,
@@ -105,7 +102,6 @@ fn main() {
             menu::install(handle)?;
             icon::apply(handle);
             notify::route_clicks(handle)?;
-            update::check_in_background(handle);
             #[cfg(debug_assertions)]
             probe::run(handle.clone());
             Ok(())

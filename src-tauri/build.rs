@@ -49,7 +49,6 @@ fn main() {
                 "choose_app_icon",
                 "reset_app_icon",
                 "show_download",
-                "check_for_updates",
                 "restart_for_stuck_chats",
             ])),
     )

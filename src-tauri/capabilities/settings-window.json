@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings-window",
-  "description": "The local Settings window reads and saves fMess's settings, Messenger's preferences through fMess's window, sends a test notification, lists, adds and removes themes and fonts, chooses or resets the app icon, and checks for updates.",
+  "description": "The local Settings window reads and saves Messa's settings, Messenger's preferences through Messa's window, sends a test notification, lists, adds and removes themes and fonts, and chooses or resets the app icon.",
   "windows": [
     "settings"
   ],
@@ -19,7 +19,6 @@
     "allow-remove-font",
     "allow-choose-app-icon",
     "allow-reset-app-icon",
-    "allow-check-for-updates",
     "core:app:allow-version"
   ]
 }

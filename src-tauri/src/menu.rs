@@ -7,7 +7,7 @@ use tauri::{
 use crate::{
     about,
     i18n::{self, pick, Lang},
-    settings, show_main_window, update,
+    settings, show_main_window,
     webview::{self, messages_url},
     MAIN_WINDOW,
 };
@@ -29,7 +29,6 @@ const ZOOM_IN: &str = "zoom-in";
 const ZOOM_OUT: &str = "zoom-out";
 const ZOOM_RESET: &str = "zoom-reset";
 const ABOUT: &str = "about";
-const CHECK_FOR_UPDATES: &str = "check-for-updates";
 const QUIT: &str = "quit";
 const TOGGLE_FULLSCREEN: &str = "toggle-fullscreen";
 
@@ -85,7 +84,6 @@ fn tray_menu<R: Runtime>(app: &AppHandle<R>, lang: Lang) -> tauri::Result<Menu<R
             &MenuItem::with_id(app, MESSAGES, t("Open Chats", "Mở đoạn chat"), true, None::<&str>)?,
             &MenuItem::with_id(app, RELOAD, t("Reload", "Tải lại"), true, None::<&str>)?,
             &MenuItem::with_id(app, SETTINGS, t("Settings…", "Cài đặt…"), true, None::<&str>)?,
-            &MenuItem::with_id(app, CHECK_FOR_UPDATES, t("Check for Updates…", "Kiểm tra cập nhật…"), true, None::<&str>)?,
             &MenuItem::with_id(app, ABOUT, t("About Messa", "Giới thiệu về Messa"), true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, QUIT, t("Quit Messa", "Thoát Messa"), true, None::<&str>)?,
@@ -102,15 +100,14 @@ fn app_menu<R: Runtime>(app: &AppHandle<R>, lang: Lang) -> tauri::Result<Menu<R>
     use tauri::menu::{Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID};
 
     let t = |en, vi| pick(lang, en, vi);
-    // Its About fMess is fMess's own (with credits), followed by Check for
-    // Updates…, a separator and Settings.
+    // Its About Messa is Messa's own (with credits), followed by a separator
+    // and Settings.
     let app_submenu = Submenu::with_items(
         app,
         &app.package_info().name,
         true,
         &[
             &MenuItem::with_id(app, ABOUT, t("About Messa", "Giới thiệu về Messa"), true, None::<&str>)?,
-            &MenuItem::with_id(app, CHECK_FOR_UPDATES, t("Check for Updates…", "Kiểm tra cập nhật…"), true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, SETTINGS, t("Settings…", "Cài đặt…"), true, Some("CmdOrCtrl+,"))?,
             &PredefinedMenuItem::separator(app)?,
@@ -282,7 +279,6 @@ fn run<R: Runtime>(app: &AppHandle<R>, id: &str) {
         }
         SETTINGS => webview::open_settings_window(app),
         ABOUT => about::show(app),
-        CHECK_FOR_UPDATES => update::check_now(app),
         ZOOM_IN => settings::zoom_by(app, 1),
         ZOOM_OUT => settings::zoom_by(app, -1),
         ZOOM_RESET => settings::zoom_by(app, 0),

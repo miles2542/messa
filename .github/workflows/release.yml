@@ -13,9 +13,9 @@ name: Release
 #       Communication Notifications; without them the Mac build is unsigned.
 #   APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID
 #       Optional. Notarize the signed Mac app.
+# Manual only until Messa has its own release pipeline and signing keys.
 on:
-  push:
-    tags: ['v*']
+  workflow_dispatch:
 
 jobs:
   # One draft for every build to upload to. Each build used to find or create
