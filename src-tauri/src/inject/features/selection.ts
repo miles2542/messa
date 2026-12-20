@@ -1,77 +1,92 @@
-  // Only text in the chat (messages, the pinned message, the details), in
-  // dialogs and in the fields can be selected, as in a native app; the chat
-  // list can't. (Only messages could at first, which kept the pinned
-  // message's text, an address say, from being copied.)
-  // And Select All (Ctrl+A) outside a field selected the whole page: the chat
-  // list, the tabs, the header, the details, all in bands.
-  const selectStyle = document.createElement('style');
+import type { FMessSettings } from '../globals.ts';
+import type { Runtime } from '../runtime.ts';
+import { ATTR_CHATS, ATTR_UNCHECKED } from '../theme/contract.ts';
+
+export interface SelectionHandle {
+  setSpellCheck: (on: boolean) => void;
+}
+
+const FIELDS = 'input, textarea, [contenteditable="true"]';
+const REPLY_LABEL = /(?:^|\s|\b)(?:reply|trả lời|répondre|responder|antworten|rispondi|ответить)|返信|답장|回复|回覆/i;
+
+export function installSelection(rt: Runtime, settings: FMessSettings): SelectionHandle {
+  const { win, doc } = rt;
+
+  const selectStyle = doc.createElement('style');
   selectStyle.textContent = `
-    html[${CHATS}] body,
-    html[${CHATS}] body * { -webkit-user-select: none !important; user-select: none !important; }
-    html[${CHATS}] :is([role="main"], [role="dialog"]) [dir="auto"],
-    html[${CHATS}] :is([role="main"], [role="dialog"]) [dir="auto"] *,
-    html[${CHATS}] :is(input, textarea, [contenteditable="true"], [contenteditable="true"] *) {
+    html[${ATTR_CHATS}] body,
+    html[${ATTR_CHATS}] body * { -webkit-user-select: none !important; user-select: none !important; }
+    html[${ATTR_CHATS}] :is([role="main"], [role="dialog"]) [dir="auto"],
+    html[${ATTR_CHATS}] :is([role="main"], [role="dialog"]) [dir="auto"] *,
+    html[${ATTR_CHATS}] :is(input, textarea, [contenteditable="true"], [contenteditable="true"] *) {
       -webkit-user-select: text !important;
       user-select: text !important;
     }
   `;
-  withRoot((root) => root.append(selectStyle));
-  // Select All outside a field would select every bit of that text, from the
-  // header down to the details; there it selects nothing, as in a native app.
-  document.addEventListener(
+  rt.withRoot((root) => root.append(selectStyle));
+
+  doc.addEventListener(
     'keydown',
     (event) => {
       if (event.code !== 'KeyA' || !event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-      if (!document.documentElement.hasAttribute(CHATS)) return;
-      if (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"]')) return;
+      if (!doc.documentElement.hasAttribute(ATTR_CHATS)) return;
+      if (event.target instanceof Element && event.target.closest(FIELDS)) return;
       event.preventDefault();
     },
     true,
   );
-  // Spell check (fMess Settings). It knows only the system's languages, so on
-  // a Windows set up in English nearly every Vietnamese word was underlined
-  // in red; turned off, fields don't check spelling. Fields are turned off as
-  // they take the focus, so a message box Facebook draws again is too.
+
   let spellCheck = settings.spellCheck !== false;
-  const UNCHECKED = 'data-fmess-unchecked';
-  const FIELDS = 'input, textarea, [contenteditable="true"]';
-  const uncheck = (field) => {
-    if (!field?.spellcheck) return;
-    field.spellcheck = false;
-    field.setAttribute(UNCHECKED, '');
+  const uncheck = (field: Element | null | undefined): void => {
+    const htmlField = field as HTMLElement | null | undefined;
+    if (!htmlField?.spellcheck) return;
+    htmlField.spellcheck = false;
+    htmlField.setAttribute(ATTR_UNCHECKED, '');
   };
-  document.addEventListener(
+
+  doc.addEventListener(
     'focusin',
-    (event) => !spellCheck && event.target instanceof Element && uncheck(event.target.closest(FIELDS)),
+    (event) => {
+      if (!spellCheck && event.target instanceof Element) uncheck(event.target.closest(FIELDS));
+    },
     true,
   );
-  function setSpellCheck(on) {
+
+  const setSpellCheck = (on: boolean): void => {
     spellCheck = on;
-    if (!on) return uncheck(document.activeElement?.closest?.(FIELDS));
-    for (const field of document.querySelectorAll(`[${UNCHECKED}]`)) {
-      field.removeAttribute(UNCHECKED);
+    if (!on) {
+      uncheck(doc.activeElement?.closest?.(FIELDS));
+      return;
+    }
+    for (const field of doc.querySelectorAll<HTMLElement>(`[${ATTR_UNCHECKED}]`)) {
+      field.removeAttribute(ATTR_UNCHECKED);
       field.spellcheck = true;
     }
-  }
-  // Copy Image in WebKit's menu leaves the picture along with its address, as
-  // text and as an <img> in HTML, and Messenger's box then took the address
-  // instead of the picture. Such a paste reaches Messenger with the picture
-  // alone, as from Chrome; other pastes are left as they are.
-  const repasted = new WeakSet();
-  const onlyItsAddress = (data) => {
+  };
+
+  const repasted = new WeakSet<Event>();
+  const onlyItsAddress = (data: DataTransfer): boolean => {
     const text = data.getData('text/plain').trim();
     const html = data.getData('text/html');
     if (!text && !html) return false;
     if (text && !/^(https?|blob|data):\S+$/.test(text)) return false;
     if (!html) return true;
     const body = new DOMParser().parseFromString(html, 'text/html').body;
-    return !body.textContent.trim() && body.querySelector('img') !== null;
+    return !body.textContent?.trim() && body.querySelector('img') !== null;
   };
-  document.addEventListener(
+
+  doc.addEventListener(
     'paste',
     (event) => {
       const data = event.clipboardData;
-      if (repasted.has(event) || !data?.files.length || !(event.target instanceof Element) || !event.target.closest(FIELDS)) return;
+      if (
+        repasted.has(event) ||
+        !data?.files.length ||
+        !(event.target instanceof Element) ||
+        !event.target.closest(FIELDS)
+      ) {
+        return;
+      }
       if (![...data.files].every((file) => file.type.startsWith('image/')) || !onlyItsAddress(data)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -83,30 +98,38 @@
     },
     true,
   );
-  // Double-clicking empty space in a message row initiates a reply to that
-  // message, as in Zalo PC. Double-clicking text selects words as usual.
-  const REPLY_LABEL = /(?:^|\s|\b)(?:reply|trả lời|répondre|responder|antworten|rispondi|ответить)|返信|답장|回复|回覆/i;
-  const isReactButton = (button) => {
+
+  const isReactButton = (button: Element): boolean => {
     if (!(button instanceof Element) || button.getAttribute('role') !== 'button') return false;
     const paths = [...button.querySelectorAll('svg path')].map((p) => p.getAttribute('d') ?? '');
     if (paths.some((d) => /^M13\.5 10a1\.5|^M10 \.5a9\.5|^M111 203a9\.5/i.test(d))) return true;
     return /react|cảm xúc/i.test(button.getAttribute('aria-label') ?? '');
   };
-  const isReplyButton = (button) => {
+
+  const isReplyButton = (button: Element): boolean => {
     if (!(button instanceof Element) || button.getAttribute('role') !== 'button') return false;
     if (button.getAttribute('aria-haspopup') === 'menu' || isReactButton(button)) return false;
     const paths = [...button.querySelectorAll('svg path')].map((p) => p.getAttribute('d') ?? '');
-    return paths.some((d) => /^M6\.497 1\.035|^m101 936\.5c/i.test(d)) || REPLY_LABEL.test(button.getAttribute('aria-label') ?? '');
+    return (
+      paths.some((d) => /^M6\.497 1\.035|^m101 936\.5c/i.test(d)) ||
+      REPLY_LABEL.test(button.getAttribute('aria-label') ?? '')
+    );
   };
-  const isMoreIconButton = (button) => {
+
+  const isMoreIconButton = (button: Element): boolean => {
     if (!(button instanceof Element) || button.getAttribute('role') !== 'button') return false;
     if (isReactButton(button) || isReplyButton(button)) return false;
     const paths = [...button.querySelectorAll('svg path')].map((p) => p.getAttribute('d') ?? '');
     return paths.some((d) => /^M8\.25 4a1\.75|^M456[,\s]410/i.test(d));
   };
-  const toolbarButtons = (row) => [...row.querySelectorAll('[role="toolbar"] [role="button"]:not(.fmess-quick-reaction)')];
-  const findReplyButton = (row) => toolbarButtons(row).find(isReplyButton) ?? null;
-  const findMoreButton = (row) => {
+
+  const toolbarButtons = (row: Element): HTMLElement[] => [
+    ...row.querySelectorAll<HTMLElement>('[role="toolbar"] [role="button"]:not(.fmess-quick-reaction)'),
+  ];
+
+  const findReplyButton = (row: Element): HTMLElement | null => toolbarButtons(row).find(isReplyButton) ?? null;
+
+  const findMoreButton = (row: Element): HTMLElement | null => {
     const buttons = toolbarButtons(row);
     if (buttons.length < 2) return null;
     return (
@@ -115,14 +138,16 @@
       null
     );
   };
-  const isVisibleEl = (el) => {
+
+  const isVisibleEl = (el: Element | null | undefined): boolean => {
     const r = el?.getBoundingClientRect?.();
     return Boolean(r && r.width > 0 && r.height > 0);
   };
-  const findMenuReplyItem = (ignoredMenus) => {
-    for (const menu of document.querySelectorAll('[role="menu"]:not([data-fmess-ui="reactions"])')) {
-      if (ignoredMenus?.has(menu) || !isVisibleEl(menu)) continue;
-      for (const item of menu.querySelectorAll('[role="menuitem"]')) {
+
+  const findMenuReplyItem = (ignoredMenus: Set<Element>): HTMLElement | null => {
+    for (const menu of doc.querySelectorAll('[role="menu"]:not([data-fmess-ui="reactions"])')) {
+      if (ignoredMenus.has(menu) || !isVisibleEl(menu)) continue;
+      for (const item of menu.querySelectorAll<HTMLElement>('[role="menuitem"]')) {
         if (!isVisibleEl(item)) continue;
         const label = `${item.getAttribute('aria-label') ?? ''} ${item.textContent ?? ''}`.trim();
         if (REPLY_LABEL.test(label)) return item;
@@ -130,51 +155,60 @@
     }
     return null;
   };
-  const hasNewVisibleMenu = (ignoredMenus) =>
-    [...document.querySelectorAll('[role="menu"]:not([data-fmess-ui="reactions"])')].some(
-      (menu) => !ignoredMenus?.has(menu) && isVisibleEl(menu) && menu.querySelector('[role="menuitem"]'),
+
+  const hasNewVisibleMenu = (ignoredMenus: Set<Element>): boolean =>
+    [...doc.querySelectorAll('[role="menu"]:not([data-fmess-ui="reactions"])')].some(
+      (menu) => !ignoredMenus.has(menu) && isVisibleEl(menu) && Boolean(menu.querySelector('[role="menuitem"]')),
     );
-  const waitForInRow = (root, check, ms = 400) =>
+
+  const waitForInRow = <T>(root: Node, check: () => T | undefined, ms = 400): Promise<T | undefined> =>
     new Promise((resolve) => {
       const immediate = check();
       if (immediate !== undefined) return resolve(immediate);
-      let timer = null;
-      let observer = null;
+      let timer: ReturnType<typeof rt.setTimeout> | undefined;
+      let observer: MutationObserver | null = null;
       if (typeof MutationObserver !== 'undefined') {
         observer = new MutationObserver(() => {
           const found = check();
           if (found !== undefined) {
-            clearTimeout(timer);
-            observer.disconnect();
+            rt.clearTimeout(timer);
+            observer?.disconnect();
             resolve(found);
           }
         });
         observer.observe(root, { childList: true, subtree: true });
       }
-      timer = setTimeout(() => {
-        if (observer) observer.disconnect();
+      timer = rt.setTimeout(() => {
+        observer?.disconnect();
         resolve(check());
       }, ms);
     });
-  const findMessageRow = (target) => {
+
+  const findMessageRow = (target: EventTarget | null): Element | null => {
     if (!(target instanceof Element) || !target.closest('[role="main"]')) return null;
-    if (target.closest('[data-fmess-ui="composer"], [data-fmess-ui="composer-bar"], [data-fmess-ui="details"], [data-fmess-ui="chat-header"], [role="navigation"]')) return null;
+    if (
+      target.closest(
+        '[data-fmess-ui="composer"], [data-fmess-ui="composer-bar"], [data-fmess-ui="details"], [data-fmess-ui="chat-header"], [role="navigation"]',
+      )
+    ) {
+      return null;
+    }
     const row = target.closest('[data-scope="messages_table"], [role="log"] [role="article"], [role="row"]');
     if (!row || row.matches('[data-scope="date_break"]') || row.querySelector('[data-scope="date_break"]')) return null;
     if (!row.matches('[data-message-id]') && !row.querySelector('[data-message-id]')) return null;
     return row;
   };
-  const isContentTarget = (target) =>
+
+  const isContentTarget = (target: EventTarget | null): boolean =>
     target instanceof Element &&
     Boolean(
       target.closest(
         'a[href], button, [role="button"], [role="slider"], [role="progressbar"], img, [role="img"], video, audio, canvas, svg, blockquote, [role="toolbar"], [dir="auto"], [data-scope="date_break"], input, textarea, [contenteditable="true"]',
       ),
     );
-  const isRowChrome = (el, rect, row, rowRect) => {
+
+  const isRowChrome = (el: Element, rect: DOMRect, row: Element, rowRect: DOMRect): boolean => {
     if (el.closest('[role="toolbar"]')) return true;
-    // Messenger places a small overflow:hidden accessibility button ("Enter, Message sent...")
-    // at the far right edge containing a clipped vertical span[dir="auto"].
     const btn = el.closest('[role="button"], button');
     if (btn && btn !== row) {
       const btnRect = btn.getBoundingClientRect();
@@ -184,13 +218,12 @@
       }
     }
     const tag = el.tagName?.toUpperCase?.() ?? '';
-    // Tiny delivery/seen-receipt avatars (e.g. 14x14) at the row edge are not message content.
     if (tag === 'IMG' && rect.width <= 20 && rect.height <= 20 && !el.closest('[dir="auto"]')) return true;
-    // Small SVGs are status icons (checkmarks); larger ones are stickers/thumbs-up.
     if (tag === 'SVG' && rect.width < 28 && rect.height < 28) return true;
     return false;
   };
-  const isEmptySpaceClick = (row, x, y) => {
+
+  const isEmptySpaceClick = (row: Element, x: number, y: number): boolean => {
     const rowRect = row.getBoundingClientRect();
     if (y < rowRect.top || y > rowRect.bottom || x < rowRect.left || x > rowRect.right) return false;
     const interactive = row.querySelectorAll('[role="button"], [role="toolbar"], [role="slider"], [role="progressbar"]');
@@ -199,9 +232,11 @@
       if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return false;
     }
     const messageTargets = (row.matches('[data-message-id]') ? [row] : []).concat([
-      ...row.querySelectorAll('[data-message-id], [dir="auto"], blockquote, img, [role="img"], video, audio, canvas, svg, [role="slider"], [role="progressbar"], a[href]'),
+      ...row.querySelectorAll(
+        '[data-message-id], [dir="auto"], blockquote, img, [role="img"], video, audio, canvas, svg, [role="slider"], [role="progressbar"], a[href]',
+      ),
     ]);
-    const contentRects = [];
+    const contentRects: DOMRect[] = [];
     for (const el of messageTargets) {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0 && rect.width < rowRect.width * 0.95 && !isRowChrome(el, rect, row, rowRect)) {
@@ -222,19 +257,21 @@
     const contentMid = (contentLeft + contentRight) / 2;
     return contentMid > rowMid ? x < contentLeft : x > contentRight;
   };
+
   let replyInFlight = false;
-  const triggerReply = async (row) => {
+  const triggerReply = async (row: Element): Promise<boolean> => {
     if (replyInFlight) return false;
     replyInFlight = true;
     try {
-      const focusComposer = () => row.closest('[role="main"]')?.querySelector('[role="textbox"][contenteditable="true"]')?.focus();
+      const focusComposer = () =>
+        row.closest('[role="main"]')?.querySelector<HTMLElement>('[role="textbox"][contenteditable="true"]')?.focus();
       if (!toolbarButtons(row).length) {
         const target = row.querySelector('[data-message-id]') ?? row;
         if (typeof MouseEvent !== 'undefined') {
-          target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, view: window }));
-          target.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, cancelable: true, view: window }));
+          target.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, view: win }));
+          target.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, cancelable: true, view: win }));
         } else {
-          target.dispatchEvent({ type: 'mouseover' });
+          target.dispatchEvent(new Event('mouseover'));
         }
         await waitForInRow(row, () => (toolbarButtons(row).length > 0 ? true : undefined), 400);
       }
@@ -244,14 +281,14 @@
         focusComposer();
         return true;
       }
-      // Media messages (images, videos, etc.) replace Reply with Forward in the
-      // hover toolbar and move Reply into the "More actions" menu.
       const more = findMoreButton(row);
       if (!more) return false;
-      const existingMenus = new Set([...document.querySelectorAll('[role="menu"]:not([data-fmess-ui="reactions"])')].filter(isVisibleEl));
+      const existingMenus = new Set(
+        [...doc.querySelectorAll('[role="menu"]:not([data-fmess-ui="reactions"])')].filter(isVisibleEl),
+      );
       more.click();
-      const menuRoot = document.body ?? document.documentElement;
-      const item = await waitForInRow(
+      const menuRoot = doc.body ?? doc.documentElement;
+      const item = await waitForInRow<HTMLElement | null>(
         menuRoot,
         () => findMenuReplyItem(existingMenus) ?? (hasNewVisibleMenu(existingMenus) ? null : undefined),
         400,
@@ -262,10 +299,17 @@
         return true;
       }
       if (hasNewVisibleMenu(existingMenus)) {
-        document.dispatchEvent(
+        doc.dispatchEvent(
           typeof KeyboardEvent !== 'undefined'
-            ? new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true })
-            : { type: 'keydown', key: 'Escape' },
+            ? new KeyboardEvent('keydown', {
+                key: 'Escape',
+                code: 'Escape',
+                keyCode: 27,
+                which: 27,
+                bubbles: true,
+                cancelable: true,
+              })
+            : new Event('keydown'),
         );
       }
       return false;
@@ -273,18 +317,20 @@
       replyInFlight = false;
     }
   };
-  document.addEventListener(
+
+  doc.addEventListener(
     'dblclick',
     (event) => {
-      if (!document.documentElement.hasAttribute(CHATS)) return;
+      if (!doc.documentElement.hasAttribute(ATTR_CHATS)) return;
       if (isContentTarget(event.target)) return;
       const row = findMessageRow(event.target);
       if (!row || !isEmptySpaceClick(row, event.clientX, event.clientY)) return;
       event.preventDefault();
-      window.getSelection?.()?.removeAllRanges?.();
+      win.getSelection?.()?.removeAllRanges?.();
       triggerReply(row).catch(() => {});
     },
     true,
   );
 
-
+  return { setSpellCheck };
+}

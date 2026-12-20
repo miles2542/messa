@@ -1,0 +1,171 @@
+import type { Runtime } from '../runtime.ts';
+
+export interface MessageNotificationMeta {
+  thread: string;
+  sent: number;
+}
+
+export interface FacebookModulesDeps {
+  showPinnedChats: boolean;
+  wrapSoundPlayer: (exports: Record<string, unknown>) => boolean;
+  onRecover: (reason: string) => void;
+  readMessageDetails: (db: unknown, message: unknown) => Promise<unknown>;
+  isOldNews: (db: unknown, message: unknown) => Promise<boolean>;
+  messageDetails: Map<string, Promise<unknown>>;
+  pageMessages: Map<string, MessageNotificationMeta>;
+  int64: (value: unknown) => bigint;
+  wrapPinnedThreadListFactory: (factory: (...args: unknown[]) => unknown) => (...args: unknown[]) => unknown;
+}
+
+type ModulePatchFn = (exports: Record<string, unknown>) => boolean;
+type ModuleFactory = (...args: unknown[]) => unknown;
+
+const FACTORY_REWRITES: Record<string, Array<[RegExp, string]>> = {
+  useMWLSChatPopperUpper: [
+    [
+      /(\w+)\("VisibilityAPI"\)\.isVisibilityHidden\(\)===!0/,
+      '($1("VisibilityAPI").isVisibilityHidden()===!0||!document.hasFocus())',
+    ],
+    [/\w+\("isMessengerPWA"\)\(\)&&\w+\("justknobx"\)\._\("1465"\)/, '!0'],
+  ],
+};
+
+export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): void {
+  const { win, doc } = rt;
+
+  const MODULE_PATCHES: Record<string, ModulePatchFn> = {
+    SoundPlayer(exports) {
+      return deps.wrapSoundPlayer(exports);
+    },
+    getMWErrorDefinition(exports) {
+      const define = exports.default;
+      if (typeof define !== 'function') return false;
+      exports.default = function (this: unknown, error: unknown, ...rest: unknown[]) {
+        const definition = define.call(this, error, ...rest) as { action?: unknown } | undefined;
+        try {
+          if (definition?.action) {
+            const name = (error as { name?: unknown } | null | undefined)?.name ?? 'error';
+            rt.pushError(`recover: Messenger's error screen (${String(name)}) @${Date.now()}`);
+            deps.onRecover('chats error');
+          }
+        } catch {}
+        return definition;
+      };
+      return true;
+    },
+    useHideNotificationsToasts(exports) {
+      if (typeof exports.default !== 'function') return false;
+      exports.default = () => true;
+      return true;
+    },
+    MWDesktopNotifications(exports) {
+      const trigger = exports.triggerLocalNotification;
+      if (typeof trigger !== 'function') return false;
+      exports.triggerLocalNotification = function (this: unknown, db: unknown, message: unknown, ...rest: unknown[]) {
+        const notify = () => {
+          const msg = message as { messageId?: unknown; threadKey?: unknown; timestampMs?: unknown } | null | undefined;
+          const id = String(msg?.messageId);
+          const details = deps.readMessageDetails(db, message).catch(() => null);
+          deps.messageDetails.set(id, details);
+          if (deps.messageDetails.size > 50) {
+            const oldest = deps.messageDetails.keys().next().value;
+            if (oldest !== undefined) deps.messageDetails.delete(oldest);
+          }
+          try {
+            deps.pageMessages.set(id, {
+              thread: String(deps.int64(msg?.threadKey)),
+              sent: Number(deps.int64(msg?.timestampMs)),
+            });
+            if (deps.pageMessages.size > 50) {
+              const oldest = deps.pageMessages.keys().next().value;
+              if (oldest !== undefined) deps.pageMessages.delete(oldest);
+            }
+          } catch {}
+          return trigger.call(this, db, message, ...rest);
+        };
+        return deps.isOldNews(db, message).then((old) => (old ? undefined : notify()), notify);
+      };
+      return true;
+    },
+    'makeCometDarkModeStateProvider.react'(exports) {
+      const make = exports.default;
+      if (typeof make !== 'function' || make.length !== 1) return false;
+      exports.default = (options: unknown) => {
+        const Provider = make(options);
+        const React = win.require?.('react');
+        const contextModule = win.require?.('CometDarkModeContext');
+        const context = contextModule?.$$typeof ? contextModule : contextModule?.default;
+        const ReadSetter = () => {
+          win.__fmessSetDarkMode = React.useContext(context).setDarkModeSetting;
+          return null;
+        };
+        return (props: { children?: unknown }) =>
+          React.createElement(Provider, props, React.createElement(ReadSetter), props.children);
+      };
+      return true;
+    },
+  };
+
+  const FACTORY_WRAPPERS: Record<string, (factory: ModuleFactory) => ModuleFactory> = deps.showPinnedChats
+    ? {
+        'MWThreadList.react': (factory) => deps.wrapPinnedThreadListFactory(factory),
+      }
+    : {};
+
+  const rewrittenFactories: Record<string, ModuleFactory> = {};
+  const rewriteFactory = (name: string, factory: ModuleFactory): void => {
+    let source = factory.toString();
+    for (const [pattern, replacement] of FACTORY_REWRITES[name]) {
+      if (source.match(new RegExp(pattern.source, 'g'))?.length !== 1) return;
+      source = source.replace(pattern, replacement);
+    }
+    const key = `fmess:${name}` as const;
+    const script = doc.createElement('script');
+    script.src = URL.createObjectURL(
+      new Blob([`window[${JSON.stringify(key)}] = (${source});`], { type: 'text/javascript' }),
+    );
+    script.onload = () => {
+      rewrittenFactories[name] = win[key] as ModuleFactory;
+      delete win[key];
+      URL.revokeObjectURL(script.src);
+      script.remove();
+    };
+    (doc.head || doc.documentElement).append(script);
+  };
+
+  let defineModule: Window['__d'];
+  Object.defineProperty(win, '__d', {
+    configurable: true,
+    get: () => defineModule,
+    set(loaderDefine: NonNullable<Window['__d']>) {
+      defineModule = function (
+        this: unknown,
+        name: string,
+        depsList: unknown,
+        factory: ModuleFactory,
+        ...rest: unknown[]
+      ) {
+        if (typeof factory === 'function' && Object.hasOwn(FACTORY_REWRITES, name)) {
+          const originalFactory = factory;
+          rewriteFactory(name, originalFactory);
+          factory = function (this: unknown, ...args: unknown[]) {
+            return (rewrittenFactories[name] ?? originalFactory).apply(this, args);
+          };
+        } else if (typeof factory === 'function' && Object.hasOwn(FACTORY_WRAPPERS, name)) {
+          factory = FACTORY_WRAPPERS[name](factory);
+        } else if (typeof factory === 'function' && Object.hasOwn(MODULE_PATCHES, name)) {
+          const patch = MODULE_PATCHES[name];
+          const originalFactory = factory;
+          factory = function (this: unknown, ...args: unknown[]) {
+            const result = originalFactory.apply(this, args);
+            args.some((arg) => arg && typeof arg === 'object' && arg !== win && patch(arg as Record<string, unknown>));
+            return result;
+          };
+          // The loader passes a factory's extra arguments (fbt, for one) only when it declares them.
+          Object.defineProperty(factory, 'length', { value: originalFactory.length });
+        }
+        return loaderDefine.call(this, name, depsList, factory, ...rest);
+      };
+    },
+  });
+}

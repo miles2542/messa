@@ -1,0 +1,256 @@
+// Messa page script: keeps the window on Messenger chats, integrates native
+// desktop features, and applies user themes/settings at document start.
+import { createMarker } from './dom/marks.ts';
+import { createSurfaceTracker } from './dom/surfaces.ts';
+import { installAccount } from './facebook/account.ts';
+import { installFacebookModules, type MessageNotificationMeta } from './facebook/modules.ts';
+import { createSoundController, installMessengerPrefs } from './facebook/prefs.ts';
+import { installContextMenu } from './features/contextmenu.ts';
+import { installDownloads } from './features/downloads.ts';
+import { installNotificationReply } from './features/notification-reply.ts';
+import { installNotifications } from './features/notifications.ts';
+import { installPanes } from './features/panes.ts';
+import { installPasskeys } from './features/passkeys.ts';
+import { createPinnedChatsController } from './features/pinned-chats.ts';
+import { installPrivacy } from './features/privacy.ts';
+import { installReadAhead } from './features/read-ahead.ts';
+import { installRecover } from './features/recover.ts';
+import { installRoutes } from './features/routes.ts';
+import { installScrollbars } from './features/scrollbars.ts';
+import { installSelection } from './features/selection.ts';
+import { installShortcuts } from './features/shortcuts.ts';
+import { installSplash } from './features/splash.ts';
+import { installUnreadBadge } from './features/unread-badge.ts';
+import { createViewer } from './features/viewer.ts';
+import { installLayout } from './features/layout.ts';
+import type { FMessSettings } from './globals.ts';
+import { createRuntime, int64 } from './runtime.ts';
+import { installTheme } from './theme/apply.ts';
+import { installThemeHooks } from './theme/hooks.ts';
+
+function readInitialShowPinned(settings: FMessSettings): boolean {
+  let show = Boolean(settings.showPinnedChats);
+  try {
+    const changed = sessionStorage.getItem('fmess.showPinnedChats');
+    if (changed !== null) show = changed === '1';
+  } catch {}
+  return show;
+}
+
+function boot(): void {
+  if (window.top !== window || window.__fmessInstalled) return;
+  window.__fmessInstalled = true;
+
+  // Capture bound native timers immediately before any Facebook script runs.
+  const rt = createRuntime();
+
+  // SharedWorker breaks in WebView2 across page reloads (Edge issue #4852),
+  // leaving chats on an infinite spinner. Suppressing it forces Messenger's
+  // worker (MAWSetupWorker) into its dedicated Worker fallback.
+  if (/^Win/.test(rt.nav.platform)) {
+    try {
+      Object.defineProperty(rt.win, 'SharedWorker', {
+        value: undefined,
+        configurable: false,
+        writable: false,
+      });
+    } catch {}
+  }
+
+  rt.installDebugInstrumentation();
+
+  const settings: FMessSettings = rt.win.__fmessSettings ?? {};
+  const showPinnedChats = readInitialShowPinned(settings);
+  rt.setLocale(settings.lang);
+
+  // Late-bound cross-feature hooks wired synchronously below (zero circular imports).
+  let pinnedSplashReady: () => boolean = () => true;
+  let wrapPinnedFactory: (factory: (...args: unknown[]) => unknown) => (...args: unknown[]) => unknown = (f) => f;
+  let onRecover: (reason: string) => void = () => {};
+  let isMuted: () => boolean = () => false;
+  let getSoundsOn: () => boolean | undefined = () => undefined;
+  let readMessageDetails: (db: unknown, message: unknown) => Promise<unknown> = async () => null;
+  let isOldNews: (db: unknown, message: unknown) => Promise<boolean> = async () => false;
+  let clearOpenChatNotifications: () => void = () => {};
+  let viewerIsOpen: () => boolean = () => false;
+  let viewerTick: () => void = () => {};
+  let viewerToggle: (open: boolean) => void = () => {};
+
+  const messageDetails = new Map<string, Promise<unknown>>();
+  const pageMessages = new Map<string, MessageNotificationMeta>();
+
+  const soundController = createSoundController({
+    navigatorObj: rt.nav,
+    setTimeoutFn: (fn, ms) => rt.setTimeout(fn, ms),
+    isMuted: () => isMuted(),
+    getSoundsOn: () => getSoundsOn(),
+  });
+
+  // 1. Splash screen
+  installSplash(rt, { isPinnedReady: () => pinnedSplashReady() });
+
+  // 2. Facebook module loader hook (synchronous __d interception)
+  installFacebookModules(rt, {
+    showPinnedChats,
+    wrapSoundPlayer: (exports) => soundController.wrapSoundPlayer(exports),
+    onRecover: (reason) => onRecover(reason),
+    readMessageDetails: (db, message) => readMessageDetails(db, message),
+    isOldNews: (db, message) => isOldNews(db, message),
+    messageDetails,
+    pageMessages,
+    int64,
+    wrapPinnedThreadListFactory: (factory) => wrapPinnedFactory(factory),
+  });
+
+  // 3. Privacy (block typing, hide avatars, redact mode)
+  const privacy = installPrivacy(rt, settings);
+
+  // 4. Messenger preferences & Web Audio sound overrides
+  const prefs = installMessengerPrefs(rt, {
+    soundController,
+    setMutedGetter: (fn) => {
+      isMuted = fn;
+    },
+  });
+  isMuted = prefs.isMuted;
+  getSoundsOn = () => prefs.getPrefs()?.soundsOn;
+
+  // 5. Route tracking & external link handling
+  const routes = installRoutes(rt, {
+    isViewerOpen: () => viewerIsOpen(),
+    onViewerTick: () => viewerTick(),
+    onViewerToggle: (open) => viewerToggle(open),
+    onClearOpenChatNotifications: () => clearOpenChatNotifications(),
+  });
+
+  // 6. Desktop layout CSS
+  installLayout(rt);
+
+  // 7. Panes, DOM markers, and unified surface tracking
+  const panes = installPanes(rt, settings);
+  const marker = createMarker({
+    doc: rt.doc,
+    win: rt.win,
+    requestAnimationFrameFn: rt.requestAnimationFrame,
+  });
+  createSurfaceTracker(rt, {
+    onChatsPage: routes.onChatsPage,
+    onUpdate(snapshot) {
+      panes.attachEdges(snapshot);
+      marker.markUi(snapshot.main, snapshot.list, snapshot.log, snapshot.details);
+    },
+  });
+
+  // 8. Context menus & selection/spellcheck/double-click reply
+  installContextMenu(rt, { onChatsPage: routes.onChatsPage });
+  const selection = installSelection(rt, settings);
+
+  // 9. Overlay scrollbars
+  const scrollbars = installScrollbars(rt);
+
+  // 10. Photo/video viewer & zoom
+  const viewer = createViewer(rt);
+  viewerIsOpen = viewer.isViewerOpen;
+  viewerTick = () => {
+    viewer.placeViewerClose();
+    viewer.dropStaleZoom();
+  };
+  viewerToggle = (open) => {
+    viewer.setViewerOpen(open);
+    if (!open) viewer.resetZoom();
+    viewer.listenForViewerWheel(open);
+  };
+  // Sync once root exists in case the page opened directly on /messenger_media.
+  rt.withRoot(routes.syncRoute);
+
+  // 11. Keyboard shortcuts
+  const shortcuts = installShortcuts(rt, {
+    onChatsPage: routes.onChatsPage,
+    isViewerOpen: viewer.isViewerOpen,
+  });
+
+  // 12. Notifications & fallback notifier
+  const notifications = installNotifications(rt, {
+    isMuted: prefs.isMuted,
+    isHideAvatars: () => privacy.state.hideAvatars,
+    shouldRing: soundController.shouldRing,
+    messageDetails,
+    pageMessages,
+  });
+  readMessageDetails = notifications.readMessageDetails;
+  isOldNews = notifications.isOldNews;
+
+  // 13. Taskbar unread badge
+  installUnreadBadge(rt, {
+    onChatsPage: routes.onChatsPage,
+    getLastScrollAt: scrollbars.getLastScrollAt,
+    unreadChats: notifications.unreadChats,
+    notifyNewestChat: notifications.notifyNewestChat,
+  });
+
+  // 14. Read-ahead preloading
+  installReadAhead(rt, settings, { onChatsPage: routes.onChatsPage });
+
+  // 15. Pinned chats (zero wrappers/reads/timers when disabled)
+  const pinned = createPinnedChatsController(rt, {
+    enabled: showPinnedChats,
+    onChatsPage: routes.onChatsPage,
+  });
+  pinnedSplashReady = pinned.splashReady;
+  wrapPinnedFactory = pinned.wrapFactory;
+
+  // 16. Account button & menu
+  const account = installAccount(rt, {
+    onChatsPage: routes.onChatsPage,
+    setAccountName: privacy.setAccountName,
+  });
+
+  // 17. Theme hooks (buttons, search box, quick reactions)
+  const themeHooks = installThemeHooks(rt, {
+    onSearch: shortcuts.search,
+    getCurrentAccount: account.currentAccount,
+    onScheduleSearchSync: marker.scheduleSearchSync,
+  });
+
+  // 18. Notification clicks & inline reply
+  const reply = installNotificationReply(rt, {
+    shown: notifications.shown,
+    createNotification: notifications.createNotification,
+  });
+  clearOpenChatNotifications = reply.clearOpenChatNotifications;
+
+  // 19. Downloads, passkeys, and auto-recovery
+  installDownloads(rt);
+  installPasskeys(rt);
+  const recoverHandle = installRecover(rt);
+  onRecover = recoverHandle.recover;
+
+  // 20. Theme & font stylesheet application + settings coordinator
+  const themeApply = installTheme(rt, settings, {
+    onResetHooks: themeHooks.resetCaches,
+    onScheduleSearchSync: marker.scheduleSearchSync,
+  });
+
+  rt.win.__fmessApplySettings = (next: FMessSettings) => {
+    try {
+      if (typeof next.showPinnedChats === 'boolean') {
+        sessionStorage.setItem('fmess.showPinnedChats', next.showPinnedChats ? '1' : '0');
+      }
+    } catch {}
+    privacy.setBlockTyping(Boolean(next.blockTyping));
+    rt.setLocale(next.lang);
+    privacy.setHideAvatars(Boolean(next.hideAvatars));
+    privacy.setRedactMode(Boolean(next.redactMode));
+    selection.setSpellCheck(next.spellCheck !== false);
+    const currentTheme = themeApply.getTheme();
+    if (next.theme?.css !== currentTheme?.css || Boolean(next.theme?.light) !== Boolean(currentTheme?.light)) {
+      themeApply.applyTheme(next.theme);
+    }
+    themeApply.applyFont(next.font, next.fontFaces);
+    try {
+      pinned.applySettings();
+    } catch {}
+  };
+}
+
+boot();

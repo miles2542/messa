@@ -1,61 +1,57 @@
-  // Layout, closer to the old desktop app.
-  //
-  // Facebook's top bar is a zero-height role="banner" wrapper around fixed
-  // navigation, and the page leaves room for it through --header-height.
-  // Themed subtrees declare that variable again, so set it on every element.
-  // In the chats the bar is hidden; elsewhere it stays, so there is always a
-  // way back.
-  //
-  // The chats lose the inset, rounded cards Facebook draws, so the panes sit
-  // edge to edge with a divider, as in the old app.
-  const LOGGED_OUT = 'data-fmess-logged-out';
-  const syncLoggedOut = () => {
+import type { Runtime } from '../runtime.ts';
+import { ATTR_CHATS, ATTR_LOGGED_OUT, ATTR_MEDIA } from '../theme/contract.ts';
+
+export function installLayout(rt: Runtime): void {
+  const { win, doc } = rt;
+
+  const syncLoggedOut = (): void => {
     let out = false;
     try {
-      out = String(window.require('CurrentUserInitialData').USER_ID) === '0';
+      out = String(win.require?.('CurrentUserInitialData')?.USER_ID) === '0';
     } catch {}
-    document.documentElement?.toggleAttribute(LOGGED_OUT, out);
+    doc.documentElement?.toggleAttribute(ATTR_LOGGED_OUT, out);
   };
-  setInterval(syncLoggedOut, 1000);
-  const BAR_HIDDEN = `html[${CHATS}]`;
-  const BAR_SHOWN = `html:not([${CHATS}])`;
-  const layoutStyle = document.createElement('style');
+  rt.setInterval(syncLoggedOut, 1000);
+
+  const BAR_HIDDEN = `html[${ATTR_CHATS}]`;
+  const BAR_SHOWN = `html:not([${ATTR_CHATS}])`;
+  const layoutStyle = doc.createElement('style');
   layoutStyle.textContent = `
     ${BAR_HIDDEN} div[role="banner"] { display: none !important; }
     ${BAR_HIDDEN}, ${BAR_HIDDEN} * { --header-height: 0px !important; }
     :is(${BAR_SHOWN}), :is(${BAR_SHOWN}) * { --header-height: 56px !important; }
     /* Logged out, Facebook's pages have no top bar to make room for. */
-    html[${LOGGED_OUT}], html[${LOGGED_OUT}] * { --header-height: 0px !important; }
-    html[${CHATS}], html[${CHATS}] * {
+    html[${ATTR_LOGGED_OUT}], html[${ATTR_LOGGED_OUT}] * { --header-height: 0px !important; }
+    html[${ATTR_CHATS}], html[${ATTR_CHATS}] * {
       --messenger-card-spacing: 0px !important;
       --messenger-card-corner-radius: 0px !important;
       --messenger-card-box-shadow: none !important;
     }
-    html[${CHATS}] [role="main"] { box-shadow: -1px 0 0 var(--divider, var(--card-border-color)); }
-    html[${CHATS}] body { background: var(--surface-background) !important; }
+    html[${ATTR_CHATS}] [role="main"] { box-shadow: -1px 0 0 var(--divider, var(--card-border-color)); }
+    html[${ATTR_CHATS}] body { background: var(--surface-background) !important; }
     /* The same divider before the chat's details (the pane beside the
        messages, with the Search button). */
-    html[${CHATS}] [role="main"] [data-fmess-ui="details"] {
+    html[${ATTR_CHATS}] [role="main"] [data-fmess-ui="details"] {
       box-shadow: -1px 0 0 var(--divider, var(--card-border-color));
     }
     /* The photo/video viewer centres its top bar (close, download, forward)
        in a band --header-height tall, made for Facebook's 56px bar; without
        it the buttons sit off the top. */
-    html[${MEDIA}] [role="dialog"], html[${MEDIA}] [role="dialog"] * { --header-height: 56px !important; }
+    html[${ATTR_MEDIA}] [role="dialog"], html[${ATTR_MEDIA}] [role="dialog"] * { --header-height: 56px !important; }
     /* Facebook shows the viewer's close button and logo in its top bar,
        which fMess hides, and keeps the viewer's own copy transparent. Show
        that copy's close button (placeViewerClose moves it) without the logo. */
-    html[${MEDIA}] [role="dialog"] > div:has(> a[href="/"]) {
+    html[${ATTR_MEDIA}] [role="dialog"] > div:has(> a[href="/"]) {
       opacity: 1 !important;
       /* Above the dark gradient the viewer lays over the photo's top edge,
          which download and forward sit above too; under it, close looked grey. */
       z-index: 2147483000 !important;
     }
-    html[${MEDIA}] [role="dialog"] > div:has(> a[href="/"]) > a[href="/"] { display: none !important; }
+    html[${ATTR_MEDIA}] [role="dialog"] > div:has(> a[href="/"]) > a[href="/"] { display: none !important; }
     /* Its thin X looks out of place beside the solid download and forward
        icons; draw a bold white one instead (the viewer is always dark). */
-    html[${MEDIA}] [role="dialog"] > div:has(> a[href="/"]) [role="button"] svg { display: none !important; }
-    html[${MEDIA}] [role="dialog"] > div:has(> a[href="/"]) [role="button"]::after {
+    html[${ATTR_MEDIA}] [role="dialog"] > div:has(> a[href="/"]) [role="button"] svg { display: none !important; }
+    html[${ATTR_MEDIA}] [role="dialog"] > div:has(> a[href="/"]) [role="button"]::after {
       content: '';
       width: 20px;
       height: 20px;
@@ -63,7 +59,7 @@
     }
     /* Download and forward show their name on hover; so does close, using
        the label Facebook gives it (translated with the rest of the page). */
-    html[${MEDIA}] [role="dialog"] > div:has(> a[href="/"]) [role="button"]::before {
+    html[${ATTR_MEDIA}] [role="dialog"] > div:has(> a[href="/"]) [role="button"]::before {
       content: attr(aria-label);
       position: absolute;
       top: calc(100% + 8px);
@@ -79,11 +75,11 @@
       pointer-events: none;
       transition: opacity 0.15s;
     }
-    html[${MEDIA}] [role="dialog"] > div:has(> a[href="/"]) [role="button"]:hover::before { opacity: 1; }
+    html[${ATTR_MEDIA}] [role="dialog"] > div:has(> a[href="/"]) [role="button"]:hover::before { opacity: 1; }
     /* Pressing Escape in an empty composer focuses a row in Messenger's
        grid, drawing a full-width browser focus ring across the chat pane. */
-    html[${CHATS}] [role="main"] :is([data-scope="messages_table"], [role="row"], [role="gridcell"]):focus,
-    html[${CHATS}] [role="main"] :is([data-scope="messages_table"], [role="row"], [role="gridcell"]):focus-visible {
+    html[${ATTR_CHATS}] [role="main"] :is([data-scope="messages_table"], [role="row"], [role="gridcell"]):focus,
+    html[${ATTR_CHATS}] [role="main"] :is([data-scope="messages_table"], [role="row"], [role="gridcell"]):focus-visible {
       outline: none !important;
       box-shadow: none !important;
     }
@@ -99,5 +95,5 @@
       max-height: none !important;
     }
   `;
-  withRoot((root) => root.append(layoutStyle));
-
+  rt.withRoot((root) => root.append(layoutStyle));
+}
