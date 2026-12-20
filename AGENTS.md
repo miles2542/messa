@@ -1,18 +1,39 @@
 # AGENTS.md — Messa
 
-Messa is Miles's independent, Windows-first Tauri v2 + WebView2 desktop client wrapping `https://www.facebook.com/messages/` under isolated identity `io.github.miles2542.messa`. Forked from `toanbku/fmess` (`MIT`, see `LICENSE`).
+Messa is Miles's independent, Windows-first Tauri v2 + WebView2 desktop client wrapping `https://www.facebook.com/messages/` under isolated identity `io.github.miles2542.messa`. Forked from `toanbku/fmess` (`MIT`, see `LICENSE`), built for Miles and friends (eventually public).
 
-## Identity & Ownership
+Remotes: `origin` is `miles2542/messa`; `upstream` is `toanbku/fmess` (read-only, push disabled). Never mix work with sibling `fMess` checkouts or an installed `fmess.exe`.
 
-- Remotes: `origin` is `miles2542/messa`; `upstream` is `toanbku/fmess` (read-only, push disabled). Do not mix work with sibling `fMess` checkouts or an installed `fmess.exe`.
-- Platform scope: zero upstream PR obligations and zero macOS/WebKit parity obligation (Linux incidental; Windows WebView2 is the active target).
-- **Agent-first ownership:** agents own engineering architecture, framework/language evolution (including upcoming macOS removal and TypeScript modularization), tooling, performance investigation, and end-to-end verification. Miles owns product direction, UX/design taste, privacy/account boundaries, release publication, and human-only checks agents cannot verify.
+## Product Direction, Taste & Priorities
 
-## Constraints & Conventions
+- Unrestrained, UX-first: no obligation to stay faithful to stock Messenger. Reshaping the UI is welcome whenever it improves daily usability or customization. Design for deeply customizable, cleanly swappable UI parts without over-engineering an on-the-fly agent-generated frontend.
+- Top priorities: real and perceived performance (loading speed, smooth interactions, pre-caching/prefetching, snappy typing feel) and high-craft UX — zero half-assed work.
+- Keyboard-only navigation is a priority focus area; close mouse-only dead ends instead of introducing new ones.
+- Voice and video calls are used frequently and must not regress. Active improvements to calls, media/clipboard, and laptop sleep/wake are secondary for now.
+- Defaults and settings: enable safe, high-value improvements ON by default (opt-out) and provide a toggle to turn them off; omit a toggle only when virtually every user would agree. The inherited fMess Settings page is slated for a full redesign.
+- Localization: English (`en`) is first-class and Vietnamese (`vi`) is supported. Keep the i18n architecture extensible for more locales later without investing in them now.
+- Voice and posture: authentic and high-craft — neither stiff corporate OSS theater nor gratuitously quirky personal hacks.
 
+## Account Safety & Distribution Boundary
+
+- Deep client-side and passive-payload interventions are encouraged when safe and high-impact (e.g., reading Facebook's bit 14 from received server payloads for cross-device pinned chats).
+- Hard line: never risk account suspension or ban. Keep `main` safely inside the distributable boundary (client-side DOM, IndexedDB, passive payload work) so Messa can ship Windows installers and auto-updates from `miles2542/messa`.
+- Flag any grey-area or ToS-sensitive feature (e.g., Hush/Morphe-style privacy patches or direct private mutations) to Miles before implementing — it affects whether Messa can distribute public binaries or go public.
+
+## Platform, Themes & Code Architecture
+
+- Windows WebView2 is the sole supported target. Delete macOS/WebKit code aggressively. Keep Linux compiling best-effort only when it costs nothing and does not complicate agent-legible, error-minimizing Windows architecture — drop Linux code whenever it gets in the way.
+- Built-in themes (`teams`, `whatsapp`, `zalo`) remain first-class (must keep working), though secondary in priority. Architecturally decouple theme contracts from core features so routine PRs stay cheap to verify without breaking themes.
 - Keep `settings.json`, `probe-queue/`, single-instance mutex (`io.github.miles2542.messa-sim`), and WebView2 user-data profile scoped to `io.github.miles2542.messa`.
 - Currently `src-tauri/src/inject/` is zero-bundler vanilla JS/CSS joined in filename order (`01-start.js`–`20-theme.js`); format touched Rust code with `cargo fmt` without introducing unrelated diffs.
 - Never rely on localized aria labels or obfuscated Facebook CSS classes for styling; stamp semantic `data-fmess-ui` attributes in `09-marks.js` instead of unanchored `:has()` selectors.
+
+## Ownership, Checkpoints & PR Workflow
+
+- Agents own internal architecture, refactors, framework/language evolution (macOS removal, TypeScript modularization), performance investigation, tooling, and end-to-end verification.
+- Check in with Miles before anything that materially affects the user: UI/design changes, defaults/preferences, UX flows, grey-area/ToS-sensitive behavior, removing user-facing features, or major scope expansions.
+- Flag separate refactors, tech debt, or performance passes to Miles (or the parent orchestrator) as standalone work instead of bundling them into the current change.
+- PR-first workflow on `miles2542/messa`: do not commit directly to `main`. Work on feature branches with atomic commits and open a PR against `main` carrying verification evidence so PRs preserve "why" history. Wait for Miles's green-light to merge, except for clearly minor, non-user-facing fixes whose automated verification covers everything and needs no human confirmation.
 
 ## Two-Environment Verification Architecture
 
@@ -31,7 +52,7 @@ Messa is Miles's independent, Windows-first Tauri v2 + WebView2 desktop client w
 ### Live-Account Safeguards (Env #2)
 
 - Never send messages (no `Enter` in composer, no Send/Like/Reaction clicks); always clear any typed draft (`Ctrl+A` + `Backspace`) and verify empty before exit.
-- Never open unread chats; confirm read state via both DOM checks (`14-notifications.js`) and `MWPIsThreadUnread` when available.
+- Never open unread chats; confirm read state via `window.__messaTest.isReadRow(row)` (combines DOM checks and `MWPIsThreadUnread`).
 - Never click call/video buttons or persist permanent settings/pin changes; test privacy modes in-memory via `window.__fmessApplySettings`.
 - Never log contact names, message text, thread titles, or auth tokens; anonymize thread fingerprints/IDs. Always pass `--redact` for screenshots showing chats, search results, or avatars.
 
@@ -57,7 +78,7 @@ Messa is Miles's independent, Windows-first Tauri v2 + WebView2 desktop client w
 - `src-tauri/src/inject/` — Numbered page-script parts (`01-start.js`–`20-theme.js`).
 - `ui/` — Utility windows (`settings.html`, offline fallback `index.html`).
 - `themes/` — Theme sources compiling into `src-tauri/themes/`.
-- `tests/` — `run-all.mjs`, 8 unit suites (`*.mjs`), `fixture/` synthetic app & server, `e2e/` parallel WebView2 runner & specs, `app/` live & utility scripts.
+- `tests/` — `run-all.mjs`, 9 unit suites (`*.mjs`), `fixture/` synthetic app & server, `e2e/` parallel WebView2 runner & specs, `app/` live & utility scripts.
 
 ## Build Gotchas
 
