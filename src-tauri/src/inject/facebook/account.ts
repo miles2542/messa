@@ -53,14 +53,17 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
   const currentAccount = (): AccountInfo | null => {
     try {
       const user = win.require?.('CurrentUserInitialData');
-      const barPicture = [...doc.querySelectorAll('[role="banner"] svg image')].find(
-        (image) => !image.closest('[role="dialog"]'),
-      );
+      let picture = contactPicture || '';
+      if (!picture) {
+        const barPicture = [...doc.querySelectorAll('[role="banner"] svg image')].find(
+          (image) => !image.closest('[role="dialog"]'),
+        );
+        picture = barPicture?.getAttribute('xlink:href') || barPicture?.getAttribute('href') || '';
+      }
       return {
         name: user.NAME,
         initial: [...(user.SHORT_NAME || user.NAME || '?')][0],
-        picture:
-          contactPicture || barPicture?.getAttribute('xlink:href') || barPicture?.getAttribute('href') || '',
+        picture,
       };
     } catch {
       return null;
@@ -73,20 +76,26 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
   }
 
   let account: AccountInfo | null = null;
+  let cachedButton: HTMLElement | null = null;
   const openAccountMenu = (): void => {
-    const el = doc.getElementById(ID_ACCOUNT);
+    const el = cachedButton?.isConnected ? cachedButton : doc.getElementById(ID_ACCOUNT);
     if (!el || !account) return;
     const box = el.getBoundingClientRect();
     rt.invoke('show_account_menu', { name: account.name, x: box.left, y: box.bottom + 4 }).catch(() => {});
   };
 
   rt.setInterval(() => {
-    if (win.opener || !deps.onChatsPage()) return;
+    if (win.opener || doc.hidden || !deps.onChatsPage()) return;
     account = currentAccount() || account;
-    let header: Element | null = doc.querySelector('a[href="/messages/new/"]');
-    while (header && !header.querySelector('h1')) header = header.parentElement;
-    if (!header || !account) return;
-    let button = doc.getElementById(ID_ACCOUNT);
+    if (!account) return;
+    let button = cachedButton?.isConnected ? cachedButton : doc.getElementById(ID_ACCOUNT);
+    let header: Element | null =
+      button?.isConnected && button.parentElement?.isConnected ? button.parentElement : null;
+    if (!header) {
+      header = doc.querySelector('a[href="/messages/new/"]');
+      while (header && !header.querySelector('h1')) header = header.parentElement;
+    }
+    if (!header) return;
     if (!button) {
       button = doc.createElement('div');
       button.id = ID_ACCOUNT;
@@ -99,6 +108,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
         openAccountMenu();
       });
     }
+    cachedButton = button;
     if (header.firstElementChild !== button) header.prepend(button);
     if (button.title !== account.name) {
       button.title = account.name;
