@@ -1,17 +1,167 @@
-// Pinned chats: opt-in gating, single-account IPC load/save, live merge of
-// server-synced mobile pins (threadTags bit 14) with local desktop overrides,
-// wrapped useFilterPinnedThreads, list-view scoping, and reused menu cleanup.
+// Pinned chats: opt-in gating (verified behaviorally against the real esbuild
+// bundle!), single-account IPC load/save, live merge of server-synced mobile pins
+// (threadTags bit 14) with local desktop overrides, wrapped useFilterPinnedThreads,
+// list-view scoping, and reused menu cleanup.
 // `node tests/pinned-chats.mjs`
-import { readdirSync, readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { buildInject, findCircularImports } from '../scripts/build-inject.mjs';
+import { createPinnedChatsController } from '../src-tauri/src/inject/features/pinned-chats.ts';
 
-const injectDir = new URL('../src-tauri/src/inject/', import.meta.url);
-const script = readdirSync(injectDir)
-  .filter((name) => name.endsWith('.js'))
-  .sort()
-  .map((name) => readFileSync(new URL(name, injectDir), 'utf8').replace(/\r\n/g, '\n'))
-  .join('');
+function runBundleSmoke({ showPinnedChats }) {
+  const invokes = [];
+  const docListeners = [];
+  const winListeners = [];
+  const intervals = [];
+  const timeouts = [];
+  const appended = [];
 
-const pinnedPart = readFileSync(new URL('../src-tauri/src/inject/17-pinned-chats.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  class FakeElement {
+    constructor(tag) {
+      this.tagName = String(tag).toUpperCase();
+      this.style = { setProperty() {}, removeProperty() {} };
+      this.dataset = {};
+      this.classList = { add() {}, remove() {}, contains: () => false };
+      this.attrs = new Map();
+      this.children = [];
+    }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.get(k) ?? null; }
+    hasAttribute(k) { return this.attrs.has(k); }
+    removeAttribute(k) { this.attrs.delete(k); }
+    toggleAttribute(k, force) {
+      const next = force === undefined ? !this.attrs.has(k) : Boolean(force);
+      if (next) this.attrs.set(k, '');
+      else this.attrs.delete(k);
+      return next;
+    }
+    append(...nodes) { appended.push(...nodes); }
+    attachShadow() { return { append() {} }; }
+    remove() {}
+    querySelector() { return null; }
+    querySelectorAll() { return []; }
+    closest() { return null; }
+    addEventListener() {}
+    getBoundingClientRect() { return { width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0 }; }
+  }
+
+  const root = new FakeElement('html');
+  const body = new FakeElement('body');
+  const doc = {
+    documentElement: root,
+    head: new FakeElement('head'),
+    body,
+    styleSheets: [],
+    activeElement: null,
+    createElement: (tag) => new FakeElement(tag),
+    createElementNS: (_ns, tag) => new FakeElement(tag),
+    createDocumentFragment: () => ({ children: [], append() {} }),
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: (type, fn, opts) => docListeners.push({ type, fn, opts }),
+    removeEventListener: () => {},
+    dispatchEvent: () => true,
+    hasFocus: () => true,
+  };
+
+  class FakeSocket extends EventTarget {
+    send() {}
+  }
+  class FakeMediaElement {
+    play() { return Promise.resolve(); }
+    pause() {}
+  }
+  class FakeMessagePort {
+    postMessage() {}
+  }
+  class FakeMutationObserver {
+    observe() {}
+    disconnect() {}
+  }
+
+  const win = {
+    top: null,
+    opener: null,
+    innerWidth: 1200,
+    innerHeight: 800,
+    __fmessDebug: true,
+    __fmessSettings: { showPinnedChats, lang: 'en' },
+    __TAURI_INTERNALS__: {
+      invoke(command, args) {
+        invokes.push({ command, args });
+        if (command === 'get_pinned_chats') return Promise.resolve({ pinned: [], hidden: [], order: [] });
+        return Promise.resolve();
+      },
+    },
+    WebSocket: FakeSocket,
+    setTimeout: (fn, ms) => {
+      const id = timeouts.push({ fn, ms });
+      return id;
+    },
+    clearTimeout: () => {},
+    setInterval: (fn, ms) => {
+      const id = intervals.push({ fn, ms });
+      return id;
+    },
+    clearInterval: () => {},
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    addEventListener: (type, fn, opts) => winListeners.push({ type, fn, opts }),
+    removeEventListener: () => {},
+    getSelection: () => null,
+    getComputedStyle: () => ({ getPropertyValue: () => '', overflowY: 'visible', position: 'static' }),
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    require: () => {
+      throw new Error('not loaded');
+    },
+  };
+  win.top = win;
+
+  const ctx = vm.createContext({
+    window: win,
+    document: doc,
+    location: { pathname: '/messages/', href: 'https://www.facebook.com/messages/', reload() {} },
+    history: { pushState() {}, replaceState() {}, back() {} },
+    navigator: { platform: 'Win32', onLine: true, permissions: { query: async () => ({ state: 'prompt' }) } },
+    performance: { now: () => 1000 },
+    sessionStorage: { getItem: () => null, setItem() {} },
+    localStorage: { getItem: () => null, setItem() {} },
+    Element: FakeElement,
+    Node: FakeElement,
+    HTMLElement: FakeElement,
+    HTMLImageElement: FakeElement,
+    HTMLMediaElement: FakeMediaElement,
+    HTMLAudioElement: FakeMediaElement,
+    AudioContext: class AudioContext {},
+    WebSocket: FakeSocket,
+    MessagePort: FakeMessagePort,
+    NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 },
+    DOMParser: class DOMParser {},
+    DataTransfer: class DataTransfer {},
+    ClipboardEvent: class ClipboardEvent {},
+    EventTarget,
+    Event,
+    KeyboardEvent: class KeyboardEvent {},
+    MouseEvent: class MouseEvent {},
+    PopStateEvent: class PopStateEvent {},
+    MutationObserver: FakeMutationObserver,
+    AbortController,
+    URL,
+    Blob,
+    matchMedia: win.matchMedia,
+    getComputedStyle: win.getComputedStyle,
+    setTimeout: win.setTimeout,
+    clearTimeout: win.clearTimeout,
+    setInterval: win.setInterval,
+    clearInterval: win.clearInterval,
+    requestAnimationFrame: win.requestAnimationFrame,
+    cancelAnimationFrame: win.cancelAnimationFrame,
+    fetch: async () => ({ ok: false }),
+    console,
+  });
+
+  return { win, ctx, invokes, docListeners, winListeners, intervals, timeouts, appended };
+}
 
 function harness({
   showPinnedChats = true,
@@ -142,7 +292,7 @@ function harness({
   }
 
   const body = new FakeElement('body');
-  const document = {
+  const doc = {
     body,
     documentElement: new FakeElement('html'),
     createElement: (tag) => new FakeElement(tag),
@@ -157,7 +307,7 @@ function harness({
     dispatchEvent: () => true,
   };
 
-  const window = {
+  const win = {
     opener: null,
     innerWidth: 1200,
     innerHeight: 800,
@@ -171,91 +321,38 @@ function harness({
     },
   };
 
-  const wrappedFn = new Function(
-    'window',
-    'document',
-    'location',
-    'Element',
-    'Node',
-    'KeyboardEvent',
-    'MutationObserver',
-    'setTimeout',
-    'clearTimeout',
-    'showPinnedChats',
-    'LIST_PANE',
-    'onChatsPage',
-    'currentUserId',
-    'int64',
-    'loadModules',
-    'moduleFunction',
-    'invoke',
-    'withRoot',
-    'say',
-    'note',
-    'initialLang',
-    `let language = initialLang;
-    let __exported = null;
-    ${pinnedPart.replace(
-      '  if (window.__fmessDebug) {',
-      `  __exported = {
-        pinnedStore,
-        computeEffectivePins,
-        normalizeAccountPins,
-        pinThread,
-        unpinThread,
-        movePinnedThread,
-        isPinnedListView,
-        isServerPinnedThread,
-        createPinnedParts,
-        pinMenuSpecFor,
-        noteThreadMenuOpen,
-        injectIntoNativeMenu,
-        clearInjectedMenuItems,
-        setServerPins: (list) => {
-          serverPinnedThreads = list;
-          serverPinnedIdSet = new Set(list.map((e) => e.id));
-          recomputePinnedSnapshot();
-        },
-        setLang: (l) => { language = l; },
-        recompute: (f) => recomputePinnedSnapshot(f),
-      };
-      if (window.__fmessDebug) {`,
-    )}
-    return {
-      ...(__exported ?? {}),
-      applyPinnedSettings,
-      wrapPinnedThreadListFactory,
-      active: Boolean(__exported),
-    };`,
-  );
-
-  const api = wrappedFn(
-    window,
-    document,
-    { get pathname() { return currentPath; } },
-    FakeElement,
-    FakeElement,
-    class KeyboardEvent {},
-    class MutationObserver { observe() {} disconnect() {} },
-    () => 0,
-    () => {},
-    showPinnedChats,
-    'data-fmess-list',
-    () => /^\/messages(\/|$)/.test(currentPath),
-    () => currentUid,
-    (v) => (Array.isArray(v) ? (BigInt(v[0]) << 32n) + BigInt(v[1] >>> 0) : BigInt(v ?? 0)),
-    () => Promise.resolve(),
-    (m) => (typeof m === 'function' ? m : m?.default),
-    (command, args) => {
+  const rt = {
+    win,
+    doc,
+    loc: { get pathname() { return currentPath; } },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    currentUserId: () => currentUid,
+    loadModules: () => Promise.resolve(),
+    invoke: (command, args) => {
       invokes.push({ command, args });
       if (command === 'get_pinned_chats') return Promise.resolve(initialPins);
       return Promise.resolve();
     },
-    (cb) => cb({ append: (el) => rootChildren.push(el) }),
-    (en, vi) => (currentLang === 'vi' ? vi : en),
-    (kind, parts) => notes.push({ kind, parts }),
-    lang,
-  );
+    withRoot: (cb) => cb({ append: (el) => rootChildren.push(el) }),
+    getLocale: () => currentLang,
+    say: (en, vi) => (currentLang === 'vi' ? vi : en),
+    note: (kind, parts) => notes.push({ kind, parts }),
+  };
+
+  const api = createPinnedChatsController(rt, {
+    enabled: showPinnedChats,
+    onChatsPage: () => /^\/messages(\/|$)/.test(currentPath),
+    ElementCtor: FakeElement,
+    NodeCtor: FakeElement,
+    KeyboardEventCtor: class KeyboardEvent {},
+    MutationObserverCtor: class MutationObserver {
+      observe() {}
+      disconnect() {}
+    },
+  });
 
   return {
     api,
@@ -264,12 +361,12 @@ function harness({
     docListeners,
     winListeners,
     rootChildren,
-    document,
+    document: doc,
     body,
     FakeElement,
     setPath: (p) => { currentPath = p; },
     setUser: (u) => { currentUid = u; api.recompute?.(); },
-    setLang: (l) => { currentLang = l; api.setLang?.(l); },
+    setLang: (l) => { currentLang = l; },
     fireDoc: (type, event) => {
       for (const fn of docListeners.get(type) ?? []) fn(event);
     },
@@ -280,26 +377,67 @@ const results = [];
 const check = (name, ok, detail) => results.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : `: ${JSON.stringify(detail)}`}`);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-// 1. Joined inject script syntax & opt-in gating
-check(
-  'joined inject script gates MWThreadList wrapper on showPinnedChats and uses note()',
-  script.includes('const FACTORY_WRAPPERS = showPinnedChats') &&
-    script.includes("note('pinned', [error])") &&
-    !script.includes("window.__fmessErrors?.push(`pinned:"),
-);
+// 1. Real esbuild bundle: acyclic graph + behavioral opt-in gating
+{
+  const { code, metafile } = await buildInject();
+  const cycles = findCircularImports(metafile);
+  check('esbuild inject bundle has zero circular imports', cycles.length === 0, cycles);
 
-// 2. Opt-in off by default: zero listeners, zero styles, zero invokes, untouched factory
+  const off = runBundleSmoke({ showPinnedChats: false });
+  vm.runInContext(code, off.ctx);
+  let offFactoryCalled = false;
+  const origOff = () => { offFactoryCalled = true; return 'orig'; };
+  let capturedOff = null;
+  off.win.__d = (_name, _deps, factory) => { capturedOff = factory; };
+  off.win.__d('MWThreadList.react', [], origOff);
+  check(
+    'full bundle with showPinnedChats=false registers zero pinned wrapper, zero IPC reads, zero styles, and zero __fmessPinned',
+    capturedOff === origOff &&
+      !off.invokes.some((c) => c.command === 'get_pinned_chats') &&
+      !off.appended.some((el) => el?.id === 'fmess-pinned-style') &&
+      off.win.__fmessPinned === undefined,
+    {
+      wrapped: capturedOff !== origOff,
+      invokes: off.invokes,
+      hasPinnedStyle: off.appended.some((el) => el?.id === 'fmess-pinned-style'),
+      hasDebugApi: Boolean(off.win.__fmessPinned),
+    },
+  );
+  capturedOff();
+  check('original MWThreadList factory runs untouched when disabled', offFactoryCalled);
+
+  const on = runBundleSmoke({ showPinnedChats: true });
+  vm.runInContext(code, on.ctx);
+  const origOn = () => 'orig';
+  let capturedOn = null;
+  on.win.__d = (_name, _deps, factory) => { capturedOn = factory; };
+  on.win.__d('MWThreadList.react', [], origOn);
+  check(
+    'full bundle with showPinnedChats=true wraps MWThreadList.react and loads pins',
+    capturedOn !== origOn &&
+      on.invokes.some((c) => c.command === 'get_pinned_chats') &&
+      on.appended.some((el) => el?.id === 'fmess-pinned-style') &&
+      Boolean(on.win.__fmessPinned),
+    {
+      wrapped: capturedOn !== origOn,
+      invokes: on.invokes,
+      hasPinnedStyle: on.appended.some((el) => el?.id === 'fmess-pinned-style'),
+    },
+  );
+}
+
+// 2. Opt-in off directly on controller: zero listeners, zero styles, zero invokes, untouched factory
 {
   const h = harness({ showPinnedChats: false });
   const factory = () => 'orig';
   check(
-    'when showPinnedChats is false, registers nothing and leaves factory untouched',
+    'when showPinnedChats is false, controller registers nothing and leaves factory untouched',
     !h.api.active &&
       h.invokes.length === 0 &&
       h.docListeners.size === 0 &&
       h.winListeners.size === 0 &&
       h.rootChildren.length === 0 &&
-      h.api.wrapPinnedThreadListFactory(factory) === factory,
+      h.api.wrapFactory(factory) === factory,
     { active: h.api.active, invokes: h.invokes.length, doc: h.docListeners.size, win: h.winListeners.size, styles: h.rootChildren.length },
   );
 }
@@ -414,7 +552,6 @@ check(
       filter({ threadKey: '200', excludedByOriginal: false }) === true,
     { originalCalledWith },
   );
-  // If original lacks useFilterPinnedThreads, returns original untouched
   const noHook = { other: 1 };
   check('utils returns original untouched when useFilterPinnedThreads is missing', parts.utils(noHook) === noHook);
 }
@@ -467,17 +604,14 @@ check(
   btnA.setAttribute('aria-haspopup', 'menu');
   rowA.append(btnA);
 
-  // Keyboard Enter on ⋯ button opens menu watch
   h.fireDoc('keydown', { key: 'Enter', target: btnA });
   h.api.injectIntoNativeMenu();
   const itemsA = menu.querySelectorAll('[data-fmess-pin-item]').map((el) => el.textContent);
   check('keyboard Enter on menu trigger injects pin items', same(itemsA, ['Hide pin (this device)', 'Move pin down']), itemsA);
 
-  // Escape strips injected items so a reused menu node is clean
   h.fireDoc('keydown', { key: 'Escape', target: menu });
   check('Escape strips injected pin items from menu', menu.querySelectorAll('[data-fmess-pin-item]').length === 0);
 
-  // Reopen for thread 901 in Vietnamese, then navigate to archived route and open menu -> strips stale items
   h.setLang('vi');
   const rowC = new h.FakeElement('div');
   rowC.setAttribute('data-fmess-thread-id', '901');

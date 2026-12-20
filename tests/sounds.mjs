@@ -1,21 +1,7 @@
-// Runs Messa's handling of Messenger's sounds (SoundPlayer's sounds through Web
-// Audio) against fake media elements and a fake Web Audio, and whether a
-// notification rings on Windows (shouldRing). `node tests/sounds.mjs`
-import { readdirSync, readFileSync } from 'node:fs';
-
-// The page script's parts, joined in file-name order as build.rs does.
-// Windows checkouts may have CRLF line ends.
-const parts = new URL('../src-tauri/src/inject/', import.meta.url);
-const src = readdirSync(parts)
-  .filter((name) => name.endsWith('.js'))
-  .sort()
-  .map((name) => readFileSync(new URL(name, parts), 'utf8'))
-  .join('')
-  .replace(/\r\n/g, '\n');
-const patch = src.match(/    SoundPlayer\(exports\) \{[\s\S]*?\n    \},\n/)[0];
-const sounds = src.match(/  const nativePlay = HTMLMediaElement\.prototype\.play;[\s\S]*?\n  HTMLMediaElement\.prototype\.pause = [\s\S]*?\n  };\n/)[0];
-const within = src.match(/  const within = .*\n/)[0];
-const ring = src.match(/  const ringsHere = [\s\S]*?\n  };\n/)[0];
+// Runs Messa's handling of Messenger's sounds (createSoundController) against
+// fake media elements and a fake Web Audio, and whether a notification rings on
+// Windows (shouldRing). `node tests/sounds.mjs`
+import { createSoundController } from '../src-tauri/src/inject/facebook/prefs.ts';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -66,24 +52,30 @@ function world({ fetchFails = false, fetchDelay = 0, nativeFails = false, platfo
       return source;
     }
   }
-  const fetch = async () => {
+  const fetchFn = async () => {
     await sleep(fetchDelay);
     if (fetchFails) throw new Error('offline');
     return { ok: true, arrayBuffer: async () => 'bytes' };
   };
-  const env = { HTMLMediaElement, HTMLAudioElement, AudioContext, fetch, isMuted: () => w.muted, navigator: { platform }, messengerPrefs: { soundsOn }, window: {} };
-  const run = new Function(...Object.keys(env), `let soundPlayerCalls = 0;\n${sounds}${within}${ring}return ({ ${patch} shouldRing });`);
-  // Messenger's SoundPlayer: play() plays one of its elements, at once.
+  const controller = createSoundController({
+    HTMLMediaElementCtor: HTMLMediaElement,
+    HTMLAudioElementCtor: HTMLAudioElement,
+    AudioContextCtor: AudioContext,
+    fetchFn,
+    navigatorObj: { platform },
+    isMuted: () => w.muted,
+    getSoundsOn: () => soundsOn,
+  });
+  controller.installAudioOverrides();
   const exports = {
     play(element, options = {}) {
       if (options.loop) element.loop = true;
       return element.play();
     },
   };
-  const page = run(...Object.values(env));
-  page.SoundPlayer(exports);
+  controller.wrapSoundPlayer(exports);
   w.soundPlayer = exports;
-  w.shouldRing = (notification = {}) => page.shouldRing({ silent: false, ...notification });
+  w.shouldRing = (notification = {}) => controller.shouldRing({ silent: false, ...notification });
   w.audio = (url = 'https://static.xx.fbcdn.net/rsrc.php/x.ogg') => new HTMLAudioElement(url);
   return w;
 }
@@ -139,8 +131,6 @@ const check = (name, ok, detail) => results.push(`${ok ? 'PASS' : 'FAIL'} ${name
   await w.soundPlayer.play(sound);
   check('if Web Audio fails, the element plays as before', w.sources.length === 0 && sound.nativePlays === 1, sound);
 }
-
-// Windows: Messenger plays its sound just before it notifies.
 {
   const w = world({ platform: 'Win32' });
   w.soundPlayer.play(w.audio()).catch(() => {});

@@ -1,19 +1,16 @@
-// The data-fmess-ui marks themes style (09-marks.js) on a small fake of
-// Messenger's chat, shaped like the real one: the message box, then a
-// message being edited (Facebook's edit box has no region of its own, and
-// the nearest region holds the whole chat), then the message box again.
+// The data-fmess-ui marks themes style (src-tauri/src/inject/dom/marks.ts) on a
+// small fake of Messenger's chat.
 // `node tests/marks.mjs`
-import { readFileSync } from 'node:fs';
+import { createMarker } from '../src-tauri/src/inject/dom/marks.ts';
 
-const part = readFileSync(new URL('../src-tauri/src/inject/09-marks.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-
-// Selectors as the part uses them: tags, [name] and [name="value"],
-// joined by spaces (descendants).
 const compound = (text) => {
   const tag = text.match(/^[a-z0-9]+/i)?.[0]?.toUpperCase() ?? null;
   const attrs = [...text.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)].map(([, name, value]) => [name, value]);
-  return (el) => (!tag || el.tagName === tag) && attrs.every(([name, value]) => (value === undefined ? name in el.attrs : el.attrs[name] === value));
+  return (el) =>
+    (!tag || el.tagName === tag) &&
+    attrs.every(([name, value]) => (value === undefined ? name in el.attrs : el.attrs[name] === value));
 };
+
 class El {
   constructor(tag, attrs = {}, children = []) {
     this.tagName = tag.toUpperCase();
@@ -93,19 +90,21 @@ class El {
     return { top: 0 };
   }
 }
+
 const div = (attrs, ...children) => new El('div', attrs, children);
 const icon = (d) => new El('svg', {}, [new El('path', { d })]);
 const button = (d, attrs = {}) => div({ role: 'button', ...attrs }, icon(d));
 const textbox = () => div({ role: 'textbox', contenteditable: 'true' });
 
-const markUi = new Function(
-  'document',
-  'Element',
-  'requestAnimationFrame',
-  `${part}\nreturn markUi;`,
-)({ querySelectorAll: () => [], addEventListener: () => {} }, El, () => 0);
+const { markUi } = createMarker({
+  doc: { querySelectorAll: () => [], addEventListener: () => {} },
+  win: undefined,
+  ElementCtor: El,
+  MutationObserverCtor: undefined,
+  requestAnimationFrameFn: () => 0,
+  getComputedStyleFn: undefined,
+});
 
-// The chat: a header (calls, info), the messages, and below them the box.
 function chat() {
   const info = button('M1', { 'aria-expanded': 'false' });
   const header = div({}, div({}, button('M2'), button('M3'), info));
@@ -115,7 +114,7 @@ function chat() {
   const main = div({ role: 'main' }, div({}, new El('h3', { id: 'r1' }), div({ role: 'region', 'aria-labelledby': 'r1' }, thread)));
   return { main, log, header, bottom, outer: main.querySelector('[role="region"]') };
 }
-// Messenger's message box: tools, the field (text and emoji), and like.
+
 function composer() {
   const attach = button('M7 4.25a1.25 1.25 0 1 1-2.5 0');
   const emoji = button('M210.5,405 C209.121');
@@ -129,8 +128,7 @@ function composer() {
   );
   return { region, attach, emoji, like, box };
 }
-// Facebook's edit box, as on 2026-11-06: a bar (title, cancel) and the box
-// (the field with the text and emoji, then ✓).
+
 function editBox() {
   const cancel = button('m98.095 917.155 7.75 7.75');
   const emoji = button('M458.25 1079.25a1.001 1.001 0 0 1 0-2');
@@ -156,7 +154,6 @@ check('the message box is the composer', ui(normal.region) === 'composer' && mar
 check('its buttons are marked', ui(normal.attach) === 'attach' && ui(normal.emoji) === 'emoji' && ui(normal.like) === 'like');
 check('the header is marked', ui(c.header) === 'chat-header' && marked(c.main, 'info').length === 1);
 
-// Editing: Facebook swaps the box for its edit box.
 normal.region.parentElement.remove();
 const edit = editBox();
 c.bottom.append(div({}, edit.panel));
@@ -175,8 +172,6 @@ check('editing: cancel, emoji and ✓', ui(edit.cancel) === 'edit-cancel' && ui(
   ui(edit.done),
 ]);
 
-// Done editing: the message box comes back. The edit box's text goes; its
-// shell stays here, as Facebook may keep an element for later.
 edit.field.children[0].remove();
 const again = composer();
 c.bottom.append(div({}, again.region));
@@ -185,8 +180,6 @@ check('after editing: the message box is the composer again', ui(again.region) =
 check('after editing: no edit marks are left', [...c.main.descendants()].every((el) => !String(ui(el)).startsWith('edit-')));
 check('after editing: the edit box left in the chat loses its marks', ui(edit.panel) === null && ui(edit.done) === null);
 
-// Replying: a bar above the box, its block holding the title's row (an h3,
-// "Replying to <name>") and the quoted message, then a close button.
 {
   const r = chat();
   const box = composer();
@@ -203,14 +196,11 @@ check('after editing: the edit box left in the chat loses its marks', ui(edit.pa
     ui(title),
     ui(quote),
   ]);
-  // Sent: Facebook takes the bar away, and the marks go with it even if it
-  // keeps the elements for later.
   bar.remove();
   r.main.append(div({}, bar));
   markUi(r.main, null, r.log, null);
   check('after replying: the old bar loses its marks', [bar, text, title, quote].every((el) => ui(el) === null), [ui(bar), ui(text), ui(title), ui(quote)]);
   check('after replying: the message box is still the composer', ui(box.region) === 'composer');
-  // A link's preview in the bar has no h3: no reply marks.
   const preview = div({}, div({}, div({}, new El('span'))));
   box.region.remove();
   holder.append(preview);
@@ -219,7 +209,6 @@ check('after editing: the edit box left in the chat loses its marks', ui(edit.pa
   check('a link preview is the composer bar, with no reply marks', ui(preview) === 'composer-bar' && [...preview.descendants()].every((el) => ui(el) === null));
 }
 
-// Marks left by fMess 0.1.34, which marked the whole chat while editing.
 {
   const old = chat();
   const box = composer();
@@ -234,9 +223,6 @@ check('after editing: the edit box left in the chat loses its marks', ui(edit.pa
   check('the real message box is still the composer', ui(box.region) === 'composer');
 }
 
-// Filled-circle composer icons share the same outer circle path: "+" ("Open
-// more actions") must stay more-actions, only the X icon is record-cancel, and
-// the pause icon during replay is record-play.
 {
   const m = chat();
   const plus = button('M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM8.001 4a.75.75 0 0 1 .75.75v2.5h2.499', { 'aria-haspopup': 'menu' });
