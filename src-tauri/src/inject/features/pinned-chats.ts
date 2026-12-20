@@ -54,6 +54,7 @@ export interface PinnedChatsController {
   };
   computeEffectivePins?: (serverList: ServerPinnedThread[], local: AccountPins) => EffectivePin[];
   normalizeAccountPins?: (raw: unknown) => AccountPins;
+  mergeVisibleOrder?: (previous: readonly string[], reordered: readonly string[], maxOrder?: number) => string[] | null;
   pinThread?: (threadId: string) => boolean;
   unpinThread?: (threadId: string) => boolean;
   movePinnedThread?: (threadId: string, delta: number) => boolean;
@@ -77,10 +78,15 @@ const PINNED_UTILS_MODULE = 'MWLSPinnedThreadUtils';
 const INBOX_ENTRY_POINT = 'inboxThreadList';
 const PINNED_TAG_BIT = 16384n;
 const MAX_PINNED_CHATS = 50;
+const MAX_PINNED_ORDER = 100;
 const MAX_SERVER_PIN_SCAN = 250;
 const MAX_SYNC_ATTEMPTS = 4;
+const MAX_HYDRATE_ATTEMPTS = 8;
+const MAX_ACCOUNT_RETRY_ATTEMPTS = 8;
 const THREAD_ID_RE = /^\d{1,32}$/;
 const SYNC_RETRY_DELAYS = [100, 300, 800];
+const HYDRATE_RETRY_DELAYS = [200, 500, 1000, 2000, 4000, 4000, 4000];
+const ACCOUNT_RETRY_DELAYS = [200, 500, 1000, 2000, 4000, 4000, 4000];
 const PIN_SVG_PATH =
   'M16 3a1 1 0 0 1 .7 1.7L15 6.4v3.2l2.4 2.4a1 1 0 0 1-.7 1.7H13v5.8a1 1 0 1 1-2 0v-5.8H7.3a1 1 0 0 1-.7-1.7L9 9.6V6.4L7.3 4.7A1 1 0 0 1 8 3h8Z';
 
@@ -107,8 +113,31 @@ export const normalizeAccountPins = (raw: unknown): AccountPins => {
   const hidden = sanitizePinIds(obj.hidden, MAX_PINNED_CHATS);
   const hiddenSet = new Set(hidden);
   const pinned = sanitizePinIds(obj.pinned, MAX_PINNED_CHATS).filter((id) => !hiddenSet.has(id));
-  const order = sanitizePinIds(obj.order, MAX_PINNED_CHATS * 2).filter((id) => !hiddenSet.has(id));
+  const order = sanitizePinIds(obj.order, MAX_PINNED_ORDER).filter((id) => !hiddenSet.has(id));
   return { pinned, hidden, order };
+};
+
+export const mergeVisibleOrder = (
+  previous: readonly string[],
+  reordered: readonly string[],
+  maxOrder = MAX_PINNED_ORDER,
+): string[] | null => {
+  const prevClean = sanitizePinIds(previous, Number.MAX_SAFE_INTEGER);
+  const reorderedClean = sanitizePinIds(reordered, Number.MAX_SAFE_INTEGER);
+  const reorderedSet = new Set(reorderedClean);
+  const merged: string[] = [];
+  let cursor = 0;
+  for (const id of prevClean) {
+    if (reorderedSet.has(id)) {
+      if (cursor < reorderedClean.length) merged.push(reorderedClean[cursor++]);
+    } else {
+      merged.push(id);
+    }
+  }
+  while (cursor < reorderedClean.length) {
+    merged.push(reorderedClean[cursor++]);
+  }
+  return merged.length > maxOrder ? null : merged;
 };
 
 export const computeEffectivePins = (serverList: ServerPinnedThread[], local: AccountPins): EffectivePin[] => {
@@ -208,28 +237,85 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
   const KeyboardEventCtor = deps.KeyboardEventCtor ?? KeyboardEvent;
   const ObserverCtor = deps.MutationObserverCtor ?? MutationObserver;
 
-  let localPins: AccountPins = emptyAccountPins();
-  let localPinsDirty = false;
-  let localPinsLoaded = false;
-  let activePinnedAccount: string | null = null;
-  let serverPinnedThreads: ServerPinnedThread[] = [];
+  interface PinSession {
+    account: string;
+    local: AccountPins | null;
+    server: ServerPinnedThread[];
+    serverIds: Set<string>;
+    serverSettled: boolean;
+    settledRows: Map<string, number>;
+    hydrateInFlight: boolean;
+    persistInFlight: boolean;
+    persistPending: AccountPins | null;
+    hydrateTimer: ReturnType<typeof rt.setTimeout> | 0;
+    hydrateAttempts: number;
+  }
+
+  let currentSession: PinSession | null = null;
   let pinnedSnapshot: EffectivePin[] = [];
   let pinnedIdSet = new Set<string>();
-  let serverPinnedIdSet = new Set<string>();
   const pinnedListeners = new Set<() => void>();
   let failed = false;
   let inboxMounted = false;
   let nonInboxMounted = false;
-  const settledPinCounts = new Map<string, number>();
+  let accountRetryTimer: ReturnType<typeof rt.setTimeout> | 0 = 0;
+  let accountRetryAttempts = 0;
+
+  let serverDb: { tables: { threads: { index?: (name: string) => unknown } } } | null = null;
+  let serverReQL: {
+    fromTableDescending?: (src: unknown) => { take: (n: number) => unknown };
+    fromTableAscending: (src: unknown) => { take: (n: number) => unknown; subscribe?: (cb: () => void) => unknown };
+    toArrayAsync: (query: unknown) => Promise<Array<Record<string, unknown>>>;
+  } | null = null;
+  let serverNativeIsPinned: unknown = null;
+  let serverSyncSubscribed = false;
+  let serverSyncConnecting = false;
+  let serverSyncAttempts = 0;
+  let serverSyncTimer: ReturnType<typeof rt.setTimeout> | 0 = 0;
+  let serverSyncRetryTimer: ReturnType<typeof rt.setTimeout> | null = null;
+  let serverReadInFlight: PinSession | null = null;
+  let serverReadPending = false;
+  let serverReadGen = 0;
+
+  const isExplicitlyLoggedOut = (): boolean => String(rt.currentUserId()) === '0';
 
   const currentPinnedAccount = (): string | null => {
     const id = rt.currentUserId();
-    return id && THREAD_ID_RE.test(String(id)) && String(id) !== '0' ? String(id) : null;
+    if (id == null) return null;
+    const text = String(id);
+    return THREAD_ID_RE.test(text) && text !== '0' ? text : null;
   };
 
-  const recomputePinnedSnapshot = (forceEmit = false): void => {
-    activePinnedAccount = currentPinnedAccount();
-    const next = activePinnedAccount ? computeEffectivePins(serverPinnedThreads, localPins) : [];
+  const clearHydrateTimer = (session: PinSession | null): void => {
+    if (!session || !session.hydrateTimer) return;
+    rt.clearTimeout(session.hydrateTimer);
+    session.hydrateTimer = 0;
+  };
+
+  const clearAccountRetryTimer = (): void => {
+    if (accountRetryTimer) {
+      rt.clearTimeout(accountRetryTimer);
+      accountRetryTimer = 0;
+    }
+    accountRetryAttempts = 0;
+  };
+
+  const clearServerSyncDebounce = (): void => {
+    if (serverSyncTimer) {
+      rt.clearTimeout(serverSyncTimer);
+      serverSyncTimer = 0;
+    }
+  };
+
+  const resetServerReadState = (): void => {
+    serverReadGen += 1;
+    serverReadInFlight = null;
+    serverReadPending = false;
+  };
+
+  const emitSnapshot = (forceEmit = false): void => {
+    const session = currentSession;
+    const next = session && session.local !== null ? computeEffectivePins(session.server, session.local) : [];
     const same =
       !forceEmit &&
       next.length === pinnedSnapshot.length &&
@@ -240,17 +326,193 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
     for (const listener of [...pinnedListeners]) listener();
   };
 
+  let refreshOpenMenuIfNeeded = (): void => {};
+  let resetMenuUi = (): void => {};
+
+  const scheduleAccountRetry = (): void => {
+    if (accountRetryTimer || accountRetryAttempts >= MAX_ACCOUNT_RETRY_ATTEMPTS || isExplicitlyLoggedOut()) return;
+    const delay = ACCOUNT_RETRY_DELAYS[accountRetryAttempts] ?? ACCOUNT_RETRY_DELAYS.at(-1)!;
+    accountRetryAttempts += 1;
+    accountRetryTimer = rt.setTimeout(() => {
+      accountRetryTimer = 0;
+      reconcileAccount();
+    }, delay);
+  };
+
+  const scheduleHydrateRetry = (session: PinSession): void => {
+    if (session !== currentSession || session.local !== null) return;
+    clearHydrateTimer(session);
+    if (session.hydrateAttempts >= MAX_HYDRATE_ATTEMPTS) return;
+    const delay = HYDRATE_RETRY_DELAYS[session.hydrateAttempts - 1] ?? HYDRATE_RETRY_DELAYS.at(-1)!;
+    session.hydrateTimer = rt.setTimeout(() => {
+      session.hydrateTimer = 0;
+      void loadLocalPins(session);
+    }, delay);
+  };
+
+  const loadLocalPins = async (session: PinSession): Promise<void> => {
+    if (session !== currentSession || session.local !== null || session.hydrateInFlight) return;
+    if (session.hydrateAttempts >= MAX_HYDRATE_ATTEMPTS) return;
+    clearHydrateTimer(session);
+    session.hydrateInFlight = true;
+    session.hydrateAttempts += 1;
+    try {
+      const raw = await rt.invoke('get_pinned_chats');
+      if (session !== currentSession || session.local !== null) return;
+      if (currentPinnedAccount() !== session.account) {
+        reconcileAccount();
+        return;
+      }
+      if (raw && typeof raw === 'object' && 'status' in raw) {
+        const resp = raw as { status?: unknown; account?: unknown; chats?: unknown };
+        if (resp.status === 'ok' && typeof resp.account === 'string' && resp.account === session.account) {
+          session.local = normalizeAccountPins(resp.chats);
+          emitSnapshot(false);
+          refreshOpenMenuIfNeeded();
+          return;
+        }
+      }
+      scheduleHydrateRetry(session);
+    } catch {
+      if (session !== currentSession || session.local !== null) return;
+      if (currentPinnedAccount() !== session.account) {
+        reconcileAccount();
+        return;
+      }
+      scheduleHydrateRetry(session);
+    } finally {
+      session.hydrateInFlight = false;
+    }
+  };
+
+  const runServerRead = async (session: PinSession): Promise<void> => {
+    if (session !== currentSession || !serverDb || !serverReQL) return;
+    const gen = ++serverReadGen;
+    serverReadInFlight = session;
+    serverReadPending = false;
+    let runAgain = false;
+    try {
+      const query =
+        typeof serverDb.tables.threads.index === 'function' && typeof serverReQL.fromTableDescending === 'function'
+          ? serverReQL.fromTableDescending(serverDb.tables.threads.index('lastActivityTimestampMs')).take(MAX_SERVER_PIN_SCAN)
+          : serverReQL.fromTableAscending(serverDb.tables.threads).take(MAX_SERVER_PIN_SCAN);
+      const rows = await serverReQL.toArrayAsync(query);
+      if (gen !== serverReadGen || session !== currentSession) return;
+      const found: ServerPinnedThread[] = [];
+      for (const thread of rows) {
+        if (thread.folderName !== 'inbox' || int64(thread.parentThreadKey) !== 0n) continue;
+        if (!isServerPinnedThread(thread, serverNativeIsPinned)) continue;
+        const id = String(int64(thread.threadKey));
+        if (!THREAD_ID_RE.test(id)) continue;
+        found.push({ id, lastActivity: Number(int64(thread.lastActivityTimestampMs)) });
+      }
+      found.sort((a, b) => b.lastActivity - a.lastActivity || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const same =
+        found.length === session.server.length &&
+        found.every((entry, i) => entry.id === session.server[i]?.id && entry.lastActivity === session.server[i]?.lastActivity);
+      if (!same) {
+        session.server = found;
+        session.serverIds = new Set(found.map((entry) => entry.id));
+        emitSnapshot(false);
+        refreshOpenMenuIfNeeded();
+      }
+      if (rows.length > 0 || !serverSyncSubscribed) {
+        session.serverSettled = true;
+      }
+    } catch {
+      if (gen === serverReadGen && session === currentSession) {
+        session.serverSettled = true;
+      }
+    } finally {
+      if (gen === serverReadGen) {
+        runAgain = serverReadPending && session === currentSession;
+        serverReadInFlight = null;
+        serverReadPending = false;
+      }
+    }
+    if (runAgain && session === currentSession) {
+      void runServerRead(session);
+    }
+  };
+
+  const requestServerRead = (session: PinSession): void => {
+    if (session !== currentSession) return;
+    if (!serverDb || !serverReQL) {
+      void startServerPinnedSync();
+      return;
+    }
+    if (serverReadInFlight === session) {
+      serverReadPending = true;
+      return;
+    }
+    void runServerRead(session);
+  };
+
+  const reconcileAccount = (): PinSession | null => {
+    const account = currentPinnedAccount();
+    if (account === (currentSession?.account ?? null)) {
+      if (account === null) {
+        if (isExplicitlyLoggedOut()) clearAccountRetryTimer();
+        else scheduleAccountRetry();
+      }
+      return currentSession;
+    }
+
+    const prev = currentSession;
+    currentSession = null;
+    if (prev) {
+      clearHydrateTimer(prev);
+      prev.persistPending = null;
+    }
+    clearServerSyncDebounce();
+    resetServerReadState();
+    resetMenuUi();
+
+    if (account === null) {
+      emitSnapshot(false);
+      if (isExplicitlyLoggedOut()) clearAccountRetryTimer();
+      else scheduleAccountRetry();
+      return null;
+    }
+
+    clearAccountRetryTimer();
+    const next: PinSession = {
+      account,
+      local: null,
+      server: [],
+      serverIds: new Set(),
+      serverSettled: false,
+      settledRows: new Map(),
+      hydrateInFlight: false,
+      persistInFlight: false,
+      persistPending: null,
+      hydrateTimer: 0,
+      hydrateAttempts: 0,
+    };
+    currentSession = next;
+    emitSnapshot(false);
+    void loadLocalPins(next);
+    requestServerRead(next);
+    return next;
+  };
+
+  const recomputePinnedSnapshot = (forceEmit = false): void => {
+    reconcileAccount();
+    emitSnapshot(forceEmit);
+    refreshOpenMenuIfNeeded();
+  };
+
   const syncPinnedSnapshotIfIdle = (): void => {
-    if (pinnedListeners.size === 0 && currentPinnedAccount() !== activePinnedAccount) {
-      recomputePinnedSnapshot();
+    if (pinnedListeners.size === 0 && currentPinnedAccount() !== (currentSession?.account ?? null)) {
+      reconcileAccount();
     }
   };
 
   const pinnedStore = {
     subscribe(listener: () => void) {
       pinnedListeners.add(listener);
-      if (currentPinnedAccount() !== activePinnedAccount) {
-        Promise.resolve().then(() => recomputePinnedSnapshot());
+      if (currentPinnedAccount() !== (currentSession?.account ?? null)) {
+        Promise.resolve().then(() => reconcileAccount());
       }
       return () => pinnedListeners.delete(listener);
     },
@@ -264,31 +526,43 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
     },
   };
 
-  const loadLocalPins = async (): Promise<void> => {
-    try {
-      const loaded = await rt.invoke('get_pinned_chats');
-      if (localPinsDirty) return;
-      localPins = normalizeAccountPins(loaded);
-      recomputePinnedSnapshot();
-    } catch {
-    } finally {
-      localPinsLoaded = true;
-    }
+  const flushPersist = (session: PinSession): void => {
+    if (session !== currentSession || session.persistInFlight || !session.persistPending) return;
+    const next = session.persistPending;
+    session.persistPending = null;
+    session.persistInFlight = true;
+    const expectedAccount = session.account;
+    void rt
+      .invoke('set_pinned_chats', { chats: next, expectedAccount })
+      .catch(() => {})
+      .finally(() => {
+        if (session !== currentSession) return;
+        session.persistInFlight = false;
+        if (session.persistPending) flushPersist(session);
+      });
   };
 
-  const persistLocalPins = (next: AccountPins): void => {
+  const persistLocalPins = (session: PinSession, next: AccountPins): void => {
+    if (session !== currentSession || session.local === null) return;
     const clean = normalizeAccountPins(next);
-    localPins = clean;
-    localPinsDirty = true;
-    recomputePinnedSnapshot();
-    rt.invoke('set_pinned_chats', { chats: clean }).catch(() => {});
+    session.local = clean;
+    emitSnapshot(false);
+    session.persistPending = clean;
+    flushPersist(session);
+  };
+
+  const getWritableSession = (): PinSession | null => {
+    const session = reconcileAccount();
+    if (!session || session.local === null) return null;
+    return session;
   };
 
   const pinThread = (threadId: string): boolean => {
-    if (!currentPinnedAccount() || !THREAD_ID_RE.test(threadId)) return false;
-    const cur = localPins;
-    if (cur.hidden.includes(threadId) && serverPinnedIdSet.has(threadId)) {
-      persistLocalPins({
+    const session = getWritableSession();
+    if (!session || !session.local || !THREAD_ID_RE.test(threadId)) return false;
+    const cur = session.local;
+    if (cur.hidden.includes(threadId) && session.serverIds.has(threadId)) {
+      persistLocalPins(session, {
         pinned: cur.pinned,
         hidden: cur.hidden.filter((id) => id !== threadId),
         order: cur.order,
@@ -296,7 +570,7 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
       return true;
     }
     if (pinnedIdSet.has(threadId) || cur.pinned.length >= MAX_PINNED_CHATS) return false;
-    persistLocalPins({
+    persistLocalPins(session, {
       pinned: [...cur.pinned, threadId],
       hidden: cur.hidden.filter((id) => id !== threadId),
       order: cur.order.length ? [...cur.order, threadId] : [],
@@ -305,9 +579,10 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
   };
 
   const unpinThread = (threadId: string): boolean => {
-    if (!currentPinnedAccount() || !THREAD_ID_RE.test(threadId)) return false;
-    const cur = localPins;
-    const isServer = serverPinnedIdSet.has(threadId);
+    const session = getWritableSession();
+    if (!session || !session.local || !THREAD_ID_RE.test(threadId)) return false;
+    const cur = session.local;
+    const isServer = session.serverIds.has(threadId);
     const nextPinned = cur.pinned.filter((id) => id !== threadId);
     const nextHidden = isServer && !cur.hidden.includes(threadId) ? [...cur.hidden, threadId] : cur.hidden;
     const nextOrder = cur.order.filter((id) => id !== threadId);
@@ -318,19 +593,22 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
     ) {
       return false;
     }
-    persistLocalPins({ pinned: nextPinned, hidden: nextHidden, order: nextOrder });
+    persistLocalPins(session, { pinned: nextPinned, hidden: nextHidden, order: nextOrder });
     return true;
   };
 
   const movePinnedThread = (threadId: string, delta: number): boolean => {
-    if (!currentPinnedAccount() || !delta) return false;
+    const session = getWritableSession();
+    if (!session || !session.local || !delta) return false;
     const ids = pinnedSnapshot.map((item) => item.id);
     const index = ids.indexOf(threadId);
     const target = index + delta;
     if (index < 0 || target < 0 || target >= ids.length) return false;
-    const nextOrder = [...ids];
-    [nextOrder[index], nextOrder[target]] = [nextOrder[target], nextOrder[index]];
-    persistLocalPins({ pinned: localPins.pinned, hidden: localPins.hidden, order: nextOrder });
+    const reordered = [...ids];
+    [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+    const merged = mergeVisibleOrder(session.local.order, reordered, MAX_PINNED_ORDER);
+    if (!merged) return false;
+    persistLocalPins(session, { pinned: session.local.pinned, hidden: session.local.hidden, order: merged });
     return true;
   };
 
@@ -338,15 +616,8 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
     recomputePinnedSnapshot(true);
   };
 
-  let serverSyncStarted = false;
-  let serverSyncSettled = false;
-  let serverSyncAttempts = 0;
-  let serverSyncTimer: ReturnType<typeof rt.setTimeout> | 0 = 0;
-  let serverSyncRetryTimer: ReturnType<typeof rt.setTimeout> | null = null;
-  let serverReadSeq = 0;
-
   const scheduleServerSyncRetry = (): void => {
-    serverSyncStarted = false;
+    serverSyncConnecting = false;
     if (serverSyncRetryTimer !== null) {
       rt.clearTimeout(serverSyncRetryTimer);
       serverSyncRetryTimer = null;
@@ -355,20 +626,25 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
       const delay = SYNC_RETRY_DELAYS[serverSyncAttempts - 1] ?? SYNC_RETRY_DELAYS.at(-1)!;
       serverSyncRetryTimer = rt.setTimeout(() => {
         serverSyncRetryTimer = null;
-        startServerPinnedSync();
+        void startServerPinnedSync();
       }, delay);
-    } else {
-      serverSyncSettled = true;
+    } else if (currentSession && !currentSession.serverSettled) {
+      currentSession.serverSettled = true;
     }
   };
 
-  const startServerPinnedSync = async (): Promise<void> => {
+  async function startServerPinnedSync(): Promise<void> {
     if (serverSyncRetryTimer !== null) {
       rt.clearTimeout(serverSyncRetryTimer);
       serverSyncRetryTimer = null;
     }
-    if (serverSyncStarted || serverSyncAttempts >= MAX_SYNC_ATTEMPTS) return;
-    serverSyncStarted = true;
+    if (serverDb && serverReQL) {
+      const session = reconcileAccount();
+      if (session) requestServerRead(session);
+      return;
+    }
+    if (serverSyncConnecting || serverSyncAttempts >= MAX_SYNC_ATTEMPTS) return;
+    serverSyncConnecting = true;
     serverSyncAttempts += 1;
     try {
       await rt.loadModules(['ReQL', 'LSDatabaseSingleton']);
@@ -378,77 +654,53 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
         scheduleServerSyncRetry();
         return;
       }
-      let nativeIsPinned: unknown = null;
+      serverReQL = ReQL;
+      serverDb = db;
+      serverSyncConnecting = false;
       try {
-        nativeIsPinned = win.require?.(PINNED_UTILS_MODULE)?.isPinnedThread ?? null;
+        serverNativeIsPinned = win.require?.(PINNED_UTILS_MODULE)?.isPinnedThread ?? null;
       } catch {}
-      const readServerPins = async (): Promise<void> => {
-        const seq = ++serverReadSeq;
-        try {
-          const query =
-            typeof db.tables.threads.index === 'function' && typeof ReQL.fromTableDescending === 'function'
-              ? ReQL.fromTableDescending(db.tables.threads.index('lastActivityTimestampMs')).take(MAX_SERVER_PIN_SCAN)
-              : ReQL.fromTableAscending(db.tables.threads).take(MAX_SERVER_PIN_SCAN);
-          const rows = (await ReQL.toArrayAsync(query)) as Array<Record<string, unknown>>;
-          if (seq !== serverReadSeq) return;
-          const found: ServerPinnedThread[] = [];
-          for (const thread of rows) {
-            if (thread.folderName !== 'inbox' || int64(thread.parentThreadKey) !== 0n) continue;
-            if (!isServerPinnedThread(thread, nativeIsPinned)) continue;
-            const id = String(int64(thread.threadKey));
-            if (!THREAD_ID_RE.test(id)) continue;
-            found.push({ id, lastActivity: Number(int64(thread.lastActivityTimestampMs)) });
-          }
-          found.sort((a, b) => b.lastActivity - a.lastActivity || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-          const same =
-            found.length === serverPinnedThreads.length &&
-            found.every((entry, i) => entry.id === serverPinnedThreads[i]?.id && entry.lastActivity === serverPinnedThreads[i]?.lastActivity);
-          if (!same) {
-            serverPinnedThreads = found;
-            serverPinnedIdSet = new Set(found.map((entry) => entry.id));
-            recomputePinnedSnapshot();
-          } else if (currentPinnedAccount() !== activePinnedAccount) {
-            recomputePinnedSnapshot();
-          }
-          if (rows.length > 0) serverSyncSettled = true;
-        } catch {
-          if (seq === serverReadSeq) serverSyncSettled = true;
-        }
-      };
       const table = typeof ReQL.fromTableAscending === 'function' ? ReQL.fromTableAscending(db.tables.threads) : null;
-      const canSubscribe = typeof table?.subscribe === 'function';
-      if (canSubscribe) {
+      if (typeof table?.subscribe === 'function' && !serverSyncSubscribed) {
+        serverSyncSubscribed = true;
         table.subscribe(() => {
-          rt.clearTimeout(serverSyncTimer);
-          if (!serverSyncSettled) {
-            serverSyncTimer = 0;
-            readServerPins();
+          clearServerSyncDebounce();
+          const session = reconcileAccount();
+          if (!session) return;
+          if (!session.serverSettled) {
+            requestServerRead(session);
             return;
           }
-          serverSyncTimer = rt.setTimeout(readServerPins, 1000);
+          serverSyncTimer = rt.setTimeout(() => {
+            serverSyncTimer = 0;
+            const active = reconcileAccount();
+            if (active) requestServerRead(active);
+          }, 1000);
         });
       }
-      await readServerPins();
-      if (!canSubscribe) serverSyncSettled = true;
+      const session = reconcileAccount();
+      if (session) requestServerRead(session);
     } catch {
       scheduleServerSyncRetry();
     }
-  };
+  }
 
-  loadLocalPins();
   win.addEventListener('load', () => {
-    recomputePinnedSnapshot();
-    if (!serverSyncStarted) startServerPinnedSync();
+    reconcileAccount();
+    void startServerPinnedSync();
   });
 
   const isNonInboxRoute = (): boolean =>
     /^\/messages\/(archived|requests|filtered|marketplace|spam)(\/|$)/.test(loc.pathname);
 
   const splashReady = (): boolean => {
-    if (failed || isNonInboxRoute() || String(rt.currentUserId()) === '0' || (nonInboxMounted && !inboxMounted)) {
+    if (failed || isNonInboxRoute() || isExplicitlyLoggedOut() || (nonInboxMounted && !inboxMounted)) {
       return true;
     }
-    return localPinsLoaded && serverSyncSettled && pinnedSnapshot.every((p) => (settledPinCounts.get(p.id) || 0) > 0);
+    const session = reconcileAccount();
+    if (!session || session.account !== currentPinnedAccount()) return false;
+    if (!session.local || !session.serverSettled) return false;
+    return pinnedSnapshot.every((p) => (session.settledRows.get(p.id) ?? 0) > 0);
   };
 
   const isPinnedListView = (props: Record<string, unknown> | null | undefined, idToString: (v: unknown) => string): boolean => {
@@ -632,15 +884,17 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
         [db, pin.id],
         'FMessPinnedChats.row',
       );
+      const renderSession = currentSession;
       useLayoutEffect(() => {
+        if (!renderSession) return;
         const id = pin.id;
-        settledPinCounts.set(id, (settledPinCounts.get(id) || 0) + 1);
+        renderSession.settledRows.set(id, (renderSession.settledRows.get(id) ?? 0) + 1);
         return () => {
-          const next = (settledPinCounts.get(id) || 0) - 1;
-          if (next > 0) settledPinCounts.set(id, next);
-          else settledPinCounts.delete(id);
+          const next = (renderSession.settledRows.get(id) ?? 0) - 1;
+          if (next > 0) renderSession.settledRows.set(id, next);
+          else renderSession.settledRows.delete(id);
         };
-      }, [pin.id]);
+      }, [pin.id, renderSession]);
       if (!thread || !complete(thread)) return h(FallbackRow, { pin });
       if (thread.folderName && thread.folderName !== 'inbox') return null;
       if (list.parentThreadKey != null && !i64.equal(thread.parentThreadKey, list.parentThreadKey)) return null;
@@ -803,8 +1057,9 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
   };
 
   const pinMenuSpecFor = (threadId: string): PinnedMenuSpec[] => {
-    if (!currentPinnedAccount() || !THREAD_ID_RE.test(threadId)) return [];
-    const cur = localPins;
+    const session = reconcileAccount();
+    if (!session || !session.local || !THREAD_ID_RE.test(threadId)) return [];
+    const cur = session.local;
     const entry = pinnedSnapshot.find((item) => item.id === threadId);
     const items: PinnedMenuSpec[] = [];
     if (entry) {
@@ -840,7 +1095,7 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
           run: () => movePinnedThread(threadId, 1),
         });
       }
-    } else if (cur.hidden.includes(threadId) && serverPinnedIdSet.has(threadId)) {
+    } else if (cur.hidden.includes(threadId) && session.serverIds.has(threadId)) {
       items.push({
         action: 'restore',
         label: rt.say('Restore synced pin', 'Khôi phục ghim đồng bộ'),
@@ -947,6 +1202,7 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
       .at(-1) ?? null;
 
   let activeNativeMenu: Element | null = null;
+  let openMenuContext: { menu: Element; threadId: string } | null = null;
   let menuCloseObserver: MutationObserver | null = null;
   let menuCloseFrame = 0;
 
@@ -956,6 +1212,7 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
     menuCloseObserver?.disconnect();
     menuCloseObserver = null;
     activeNativeMenu = null;
+    openMenuContext = null;
   };
 
   const clearInjectedMenuItems = (root: ParentNode = doc): void => {
@@ -988,15 +1245,7 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
     }
   };
 
-  const injectIntoNativeMenu = (): boolean => {
-    if (!pendingMenu) return false;
-    if (Date.now() > pendingMenu.expiresAt) {
-      stopMenuWatch();
-      return false;
-    }
-    const menu = visibleThreadMenu();
-    if (!menu) return false;
-    const { threadId, previousMenu } = pendingMenu;
+  const renderMenuItems = (menu: Element, threadId: string): boolean => {
     const specs = pinMenuSpecFor(threadId);
     const signature = `${threadId}|${rt.getLocale()}|${specs.map((s) => `${s.action}:${s.label}`).join(',')}`;
     const existing = [...menu.querySelectorAll<HTMLElement>(`[${ATTR_PIN_ITEM}]`)];
@@ -1013,10 +1262,42 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
         container.insertBefore(fragment, firstNative ?? container.firstChild);
       }
     }
-    if (specs.length) watchMenuClose(menu);
-    else stopMenuCloseWatch();
+    return specs.length > 0;
+  };
+
+  const injectIntoNativeMenu = (): boolean => {
+    if (!pendingMenu) return false;
+    if (Date.now() > pendingMenu.expiresAt) {
+      stopMenuWatch();
+      return false;
+    }
+    const menu = visibleThreadMenu();
+    if (!menu) return false;
+    const { threadId, previousMenu } = pendingMenu;
+    const hasItems = renderMenuItems(menu, threadId);
+    if (hasItems || (currentSession && currentSession.local === null)) {
+      watchMenuClose(menu);
+      openMenuContext = { menu, threadId };
+    } else {
+      stopMenuCloseWatch();
+    }
     if (menu !== previousMenu) stopMenuWatch();
     return true;
+  };
+
+  refreshOpenMenuIfNeeded = (): void => {
+    if (!openMenuContext) return;
+    const { menu, threadId } = openMenuContext;
+    if (!menu.isConnected || isNonInboxRoute() || !deps.onChatsPage()) {
+      clearInjectedMenuItems(menu);
+      return;
+    }
+    const box = menu.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) {
+      clearInjectedMenuItems(menu);
+      return;
+    }
+    renderMenuItems(menu, threadId);
   };
 
   const noteThreadMenuOpen = (row: Element): void => {
@@ -1237,14 +1518,20 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
     }
   `;
+  resetMenuUi = (): void => {
+    stopMenuWatch();
+    clearInjectedMenuItems();
+    closeFallbackMenu();
+  };
+
   rt.withRoot((root) => root.append(pinnedStyle));
 
   if (win.__fmessDebug) {
     win.__fmessPinned = {
       state: () => ({
-        account: activePinnedAccount ?? currentPinnedAccount(),
-        serverPinned: serverPinnedThreads,
-        local: localPins,
+        account: currentSession?.account ?? currentPinnedAccount(),
+        serverPinned: currentSession?.server ?? [],
+        local: currentSession?.local ?? emptyAccountPins(),
         effective: pinnedSnapshot,
       }),
       pin: pinThread,
@@ -1252,6 +1539,8 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
       move: movePinnedThread,
     };
   }
+
+  reconcileAccount();
 
   return {
     active: true,
@@ -1261,6 +1550,7 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
     pinnedStore,
     computeEffectivePins,
     normalizeAccountPins,
+    mergeVisibleOrder,
     pinThread,
     unpinThread,
     movePinnedThread,
@@ -1272,9 +1562,12 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
     injectIntoNativeMenu,
     clearInjectedMenuItems,
     setServerPins(list) {
-      serverPinnedThreads = list;
-      serverPinnedIdSet = new Set(list.map((e) => e.id));
-      recomputePinnedSnapshot();
+      const session = reconcileAccount();
+      if (!session) return;
+      session.server = list;
+      session.serverIds = new Set(list.map((e) => e.id));
+      emitSnapshot(false);
+      refreshOpenMenuIfNeeded();
     },
     recompute: recomputePinnedSnapshot,
   };
