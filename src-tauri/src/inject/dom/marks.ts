@@ -1,57 +1,28 @@
-import { ATTR_LIST_PANE, ATTR_UI, CSS_SEARCH_TOP, markAttr } from '../theme/contract.ts';
+import {
+  ATTR_LIST_PANE,
+  ATTR_UI,
+  CSS_SEARCH_TOP,
+  bumpPerfStat,
+  markAttr,
+  unmarkAttr,
+} from '../theme/contract.ts';
+import {
+  THEME_COMPOSER_MARKS,
+  THEME_EDIT_MARKS,
+  THEME_REPLY_MARKS,
+  markThemeComposer,
+  markThemeEdit,
+  markThemeHeader,
+  markThemeListMenu,
+  markThemeReactions,
+} from '../theme/marks.ts';
 
 // Facebook's 16x16 filled-circle icons (cross, plus, pause) share the same
 // outer circle path, so match into the inner X subpath for record-cancel.
 const RECORD_CANCEL = 'M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zm2.78 4.72';
 
-const COMPOSER_ICONS: ReadonlyArray<readonly [string, string]> = [
-  ['M102 926.75 102 929', 'voice-clip'],
-  ['M8 .5A3.5 3.5 0 0 0 4.5 4', 'voice-clip'],
-  ['M7 4.25a1.25 1.25 0 1 1-2.5 0', 'attach'],
-  ['M8.305 1h-.61c-1.368', 'sticker'],
-  ['M7.695 1h.61c1.367', 'gif'],
-  [RECORD_CANCEL, 'record-cancel'],
-  ['M16.6915026,12.4744748', 'send'],
-  ['M10 25.5v-15a1.5 1.5 0 012.17-1.34l15 7.5a1.5', 'record-play'],
-  ['M99.825 918.322', 'attach'],
-  ['M106.617 923.049', 'sticker'],
-  ['M460.25 1079a', 'gif'],
-  ['M210.5,405 C209.121', 'emoji'],
-];
-
-const THUMBS_UP = 'M16,9.1c';
-
-const COMPOSER_MARKS = new Set([
-  'composer',
-  'composer-bar',
-  ...COMPOSER_ICONS.map(([, name]) => name),
-  'record-stop',
-  'like',
-  'send',
-  'more-actions',
-]);
-
-const REPLY_MARKS = new Set(['reply-text', 'reply-title', 'reply-quote']);
-const EDIT_MARKS = new Set([
-  'edit-composer',
-  'edit-bar',
-  'edit-cancel',
-  'edit-box',
-  'edit-field',
-  'edit-emoji',
-  'edit-done',
-]);
-
-const mark = markAttr;
-
-const aroundWithButton = (el: Element, log: Element): Element | null => {
-  for (let box = el.parentElement; box && !box.contains(log); box = box.parentElement) {
-    for (const button of box.querySelectorAll('[role="button"]')) {
-      if (!el.contains(button)) return box;
-    }
-  }
-  return null;
-};
+const isComposerChildMark = (name: string): boolean =>
+  name === 'record-cancel' || THEME_COMPOSER_MARKS.has(name);
 
 export interface MarkerEnv {
   doc?: Document;
@@ -86,48 +57,21 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
   const getInnerHeight = env.getInnerHeight ?? (() => (typeof innerHeight === 'number' ? innerHeight : 800));
 
   const markComposer = (composer: Element): void => {
-    mark(composer, 'composer');
-    const bar = composer.previousElementSibling;
-    mark(bar, 'composer-bar');
-    const title = bar?.querySelector('h3')?.parentElement;
-    if (title && title !== bar && title.parentElement !== bar) {
-      mark(title.parentElement, 'reply-text');
-      mark(title, 'reply-title');
-      mark(title.nextElementSibling, 'reply-quote');
+    markAttr(composer, 'composer', win);
+    markAttr(composer.previousElementSibling, 'composer-bar', win);
+    const recordCancelButtons = new Set<Element>();
+    for (const button of composer.querySelectorAll('[role="button"]')) {
+      const path = button.querySelector('svg path')?.getAttribute('d') ?? '';
+      if (path.startsWith(RECORD_CANCEL)) {
+        recordCancelButtons.add(button);
+        markAttr(button, 'record-cancel', win);
+      }
     }
-    const field = [...composer.children].find((child) => child.querySelector('[role="textbox"]'));
-    const buttons = [...composer.querySelectorAll('[role="button"]')];
-    const pathOf = (button: Element): string => button.querySelector('svg path')?.getAttribute('d') ?? '';
-    const recording = buttons.some((button) => pathOf(button).startsWith(RECORD_CANCEL));
-    for (const button of buttons) {
-      const path = pathOf(button);
-      const icon = COMPOSER_ICONS.find(([start]) => path.startsWith(start))?.[1];
-      const end = composer.lastElementChild?.tagName === 'SPAN' && composer.lastElementChild.contains(button);
-      const like = button.querySelector('img') || path.startsWith(THUMBS_UP);
-      if (icon) mark(button, icon);
-      else if (!path && button.querySelector('svg')) mark(button, 'record-stop');
-      else if (end) mark(button, like ? 'like' : 'send');
-      else if (recording && !field?.contains(button)) mark(button, 'record-play');
-      else if (!field?.contains(button)) mark(button, 'more-actions');
-    }
-  };
-
-  const markEdit = (textbox: Element, log: Element | null | undefined): Element | null => {
-    if (!log) return null;
-    const field = aroundWithButton(textbox, log);
-    const row = field && aroundWithButton(field, log);
-    const panel = row && aroundWithButton(row, log);
-    if (!panel || panel.children.length !== 2) return null;
-    const box = [...panel.children].find((child) => child.contains(row));
-    const bar = [...panel.children].find((child) => child !== box);
-    mark(panel, 'edit-composer');
-    mark(bar, 'edit-bar');
-    mark(box, 'edit-box');
-    mark(field, 'edit-field');
-    for (const button of panel.querySelectorAll('[role="button"]')) {
-      mark(button, field.contains(button) ? 'edit-emoji' : box?.contains(button) ? 'edit-done' : 'edit-cancel');
-    }
-    return panel;
+    markThemeComposer(composer, {
+      isRecording: recordCancelButtons.size > 0,
+      isRecordCancel: (button) => recordCancelButtons.has(button),
+      win,
+    });
   };
 
   const unmarkOldComposer = (
@@ -139,12 +83,12 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
       const name = el.getAttribute(ATTR_UI);
       if (!name) continue;
       let kept = true;
-      if (EDIT_MARKS.has(name)) kept = Boolean(edit?.contains(el));
+      if (THEME_EDIT_MARKS.has(name)) kept = Boolean(edit?.contains(el));
       else if (name === 'composer') kept = el === composer;
       else if (name === 'composer-bar') kept = el === composer?.previousElementSibling;
-      else if (REPLY_MARKS.has(name)) kept = Boolean(composer?.previousElementSibling?.contains(el));
-      else if (COMPOSER_MARKS.has(name)) kept = Boolean(composer?.contains(el));
-      if (!kept) el.removeAttribute(ATTR_UI);
+      else if (THEME_REPLY_MARKS.has(name)) kept = Boolean(composer?.previousElementSibling?.contains(el));
+      else if (isComposerChildMark(name)) kept = Boolean(composer?.contains(el));
+      if (!kept) unmarkAttr(el, undefined, win);
     }
   };
 
@@ -175,11 +119,9 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
     Boolean(findSearchList()?.contains?.(el));
 
   const clearSearchMarks = (keepOverlay = false): void => {
-    if (markedSearchCard?.getAttribute(ATTR_UI) === 'search-card') markedSearchCard.removeAttribute(ATTR_UI);
+    unmarkAttr(markedSearchCard, 'search-card', win);
     markedSearchCard?.style?.removeProperty(CSS_SEARCH_TOP);
-    if (markedSearchScroller?.getAttribute(ATTR_UI) === 'search-scroller') {
-      markedSearchScroller.removeAttribute(ATTR_UI);
-    }
+    unmarkAttr(markedSearchScroller, 'search-scroller', win);
     markedSearchCard = null;
     markedSearchScroller = null;
     searchTopValue = '';
@@ -205,6 +147,7 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
       el && depth < 16 && el !== doc.body && el !== doc.documentElement;
       el = el.parentElement, depth++
     ) {
+      bumpPerfStat('geometryReads', win);
       if (/^(?:auto|scroll)$/.test(getStyle(el).overflowY)) {
         scroller = el;
         break;
@@ -213,6 +156,7 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
     const card = scroller?.parentElement ?? null;
     const overlay = card?.parentElement ?? null;
     if (!card || !overlay || overlay === doc.body || overlay === doc.documentElement) return null;
+    bumpPerfStat('geometryReads', win);
     return /^(?:absolute|fixed)$/.test(getStyle(overlay).position) ? { scroller: scroller!, card, overlay } : null;
   };
 
@@ -256,6 +200,7 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
       return;
     }
     const { scroller, card, overlay } = portal;
+    bumpPerfStat('geometryReads', win);
     const rect = card.getBoundingClientRect();
     if (!(rect.width > 0 && rect.top >= 0 && rect.top < getInnerHeight() - 60)) {
       clearSearchMarks(overlay === markedSearchOverlay);
@@ -285,15 +230,15 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
     }
     const top = `${Math.round(rect.top * 100) / 100}px`;
     if (top !== searchTopValue) card.style?.setProperty(CSS_SEARCH_TOP, (searchTopValue = top));
-    mark(card, 'search-card');
-    mark(scroller, 'search-scroller');
+    markAttr(card, 'search-card', win);
+    markAttr(scroller, 'search-scroller', win);
   };
 
   const markReactions = (): void => {
     for (const menu of doc.querySelectorAll('[role="menu"]')) {
       if (!menu.querySelector('[role="menuitemradio"] img[alt]')) continue;
-      mark(menu, 'reactions');
-      mark(menu.querySelector('[role="button"]'), 'more-emojis');
+      markAttr(menu, 'reactions', win);
+      markThemeReactions(menu, win);
     }
   };
 
@@ -303,34 +248,25 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
     log: Element | null | undefined,
     details: Element | null | undefined,
   ): void => {
+    bumpPerfStat('coreMarkRuns', win);
     const textbox = main?.querySelector('[role="textbox"][contenteditable="true"]');
     const region = textbox?.closest('[role="region"]');
     const composer = region && !region.contains(log ?? null) ? region : null;
     if (composer) markComposer(composer);
-    const edit = textbox && !composer ? markEdit(textbox, log) : null;
+    const edit = textbox && !composer ? markThemeEdit(textbox, log, win) : null;
     unmarkOldComposer(main, composer, edit);
-    mark(details, 'details');
-    mark(list?.querySelector('[role="button"][aria-haspopup="menu"]:not([role="grid"] *)'), 'list-menu');
+    markAttr(details, 'details', win);
+    markThemeListMenu(list, win);
     if (log && main && !(markedInfo?.isConnected && main.contains(markedInfo))) {
       const info = [...main.querySelectorAll('[role="button"][aria-expanded]')].find(
         (button) => !log.contains(button) && !composer?.contains(button) && !details?.contains(button),
       );
       if (info) {
         markedInfo = info;
-        mark(info, 'info');
         let header: Element = info;
         while (header.parentElement && !header.parentElement.contains(log)) header = header.parentElement;
-        mark(header, 'chat-header');
-        const buttons = [...header.querySelectorAll('[role="button"]')];
-        const top = info.getBoundingClientRect().top;
-        const calls = buttons
-          .slice(0, buttons.indexOf(info))
-          .filter((button) => button.querySelector('svg') && Math.abs(button.getBoundingClientRect().top - top) < 8)
-          .slice(-2);
-        if (calls.length === 2) {
-          mark(calls[0], 'audio-call');
-          mark(calls[1], 'video-call');
-        }
+        markAttr(header, 'chat-header', win);
+        markThemeHeader(header, info, win);
       }
     }
     markReactions();

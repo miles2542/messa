@@ -9,6 +9,8 @@ import {
   ATTR_REDACT_ITEM,
   ATTR_UI,
   ATTR_UNREDACT,
+  markAttr,
+  unmarkAttr,
 } from '../theme/contract.ts';
 
 export interface PrivacyState {
@@ -329,7 +331,7 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
           let prev: Element | null = curr.previousElementSibling;
           while (prev) {
             if (!prev.contains(header) && prev !== header && !prev.hasAttribute(ATTR_UI)) {
-              prev.setAttribute(ATTR_UI, 'pinned-banner');
+              markAttr(prev, 'pinned-banner', rt.win);
             }
             prev = prev.previousElementSibling;
           }
@@ -337,7 +339,7 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
         }
         let next = header.nextElementSibling;
         while (next && !next.contains(log)) {
-          if (!next.hasAttribute(ATTR_UI)) next.setAttribute(ATTR_UI, 'pinned-banner');
+          if (!next.hasAttribute(ATTR_UI)) markAttr(next, 'pinned-banner', rt.win);
           next = next.nextElementSibling;
         }
       }
@@ -380,7 +382,9 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
     } else {
       for (const el of doc.querySelectorAll(`[${ATTR_UNREDACT}]`)) el.removeAttribute(ATTR_UNREDACT);
       for (const el of doc.querySelectorAll(`[${ATTR_REDACT_ITEM}]`)) el.removeAttribute(ATTR_REDACT_ITEM);
-      for (const el of doc.querySelectorAll(`[${ATTR_UI}="pinned-banner"]`)) el.removeAttribute(ATTR_UI);
+      for (const el of doc.querySelectorAll(`[${ATTR_UI}="pinned-banner"]`)) {
+        unmarkAttr(el, 'pinned-banner', rt.win);
+      }
     }
   };
   setRedactMode(Boolean(settings.redactMode));

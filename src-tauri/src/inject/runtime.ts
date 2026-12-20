@@ -1,4 +1,5 @@
 import type { FMessListenerLogEntry, FMessSocketLogEntry } from './globals.ts';
+import { createEmptyPerfStats } from './theme/contract.ts';
 
 export const LATE_MS = 2 * 60 * 1000;
 
@@ -123,6 +124,7 @@ export function createRuntime(env: RuntimeEnv = {}): Runtime {
   const installDebugInstrumentation = (): void => {
     if (!win.__fmessDebug) return;
 
+    win.__fmessPerfStats = createEmptyPerfStats();
     const listenerLog: FMessListenerLogEntry[] = (win.__fmessListenerLog = []);
     const WATCHED = new Set(['wheel', 'mousewheel', 'touchstart', 'touchmove', 'scroll']);
     const describe = (target: EventTarget): string => {

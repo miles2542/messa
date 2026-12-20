@@ -1,5 +1,5 @@
 import type { Runtime } from '../runtime.ts';
-import { ATTR_CHAT_ROW, ATTR_LIST_PANE } from '../theme/contract.ts';
+import { ATTR_CHAT_ROW, ATTR_LIST_PANE, bumpPerfStat } from '../theme/contract.ts';
 
 export interface SurfaceSnapshot {
   main: Element | null;
@@ -31,13 +31,13 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
       if (!row || row.children.length < 2 || row.firstElementChild !== el) continue;
       const details = el.nextElementSibling;
       if (!details) continue;
+      bumpPerfStat('geometryReads', win);
       const style = getComputedStyle(row);
-      if (
-        style.display === 'flex' &&
-        style.flexDirection === 'row' &&
-        parseFloat(getComputedStyle(details).minWidth) >= 200
-      ) {
-        return row;
+      if (style.display === 'flex' && style.flexDirection === 'row') {
+        bumpPerfStat('geometryReads', win);
+        if (parseFloat(getComputedStyle(details).minWidth) >= 200) {
+          return row;
+        }
       }
     }
     return null;
@@ -47,6 +47,7 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
 
   const sync = (): void => {
     if (win.opener || !deps.onChatsPage()) return;
+    bumpPerfStat('surfaceSyncs', win);
     const main = doc.querySelector('[role="main"]');
     const list = main?.parentElement?.querySelector(':scope > [role="navigation"]') ?? null;
     if (list && !list.hasAttribute(ATTR_LIST_PANE)) {

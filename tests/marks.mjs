@@ -252,5 +252,54 @@ check('after editing: the edit box left in the chat loses its marks', ui(edit.pa
   check('voice-clip X is record-cancel and circle pause is record-play', ui(cancel) === 'record-cancel' && ui(pause) === 'record-play', [ui(cancel), ui(pause)]);
 }
 
+{
+  const offWin = { __fmessDebug: false };
+  const offMarker = createMarker({
+    doc: { querySelectorAll: () => [], addEventListener: () => {} },
+    win: offWin,
+    ElementCtor: El,
+    MutationObserverCtor: undefined,
+    requestAnimationFrameFn: () => 0,
+    getComputedStyleFn: undefined,
+  });
+  const offChat = chat();
+  offChat.bottom.append(div({}, composer().region));
+  offMarker.markUi(offChat.main, null, offChat.log, null);
+  check('debug off: __fmessPerfStats is not initialized', offWin.__fmessPerfStats === undefined, offWin.__fmessPerfStats);
+
+  const onWin = { __fmessDebug: true };
+  const onMarker = createMarker({
+    doc: { querySelectorAll: () => [], addEventListener: () => {} },
+    win: onWin,
+    ElementCtor: El,
+    MutationObserverCtor: undefined,
+    requestAnimationFrameFn: () => 0,
+    getComputedStyleFn: undefined,
+  });
+  const onChat = chat();
+  const onComp = composer();
+  onChat.bottom.append(div({}, onComp.region));
+  onMarker.markUi(onChat.main, null, onChat.log, null);
+  const firstWrites = onWin.__fmessPerfStats?.markWrites ?? 0;
+  onMarker.markUi(onChat.main, null, onChat.log, null);
+  const stats = onWin.__fmessPerfStats;
+  check(
+    'debug on: __fmessPerfStats counts runs, writes, geometry and stays idempotent',
+    Boolean(
+      stats &&
+        stats.coreMarkRuns === 2 &&
+        stats.themeMarkRuns > 0 &&
+        stats.markWrites === firstWrites &&
+        firstWrites > 0 &&
+        stats.markAttempts > stats.markWrites &&
+        stats.geometryReads > 0,
+    ),
+    stats,
+  );
+  onChat.outer.setAttribute('data-fmess-ui', 'composer');
+  onMarker.markUi(onChat.main, null, onChat.log, null);
+  check('debug on: markRemoves increments when stale marks are cleared', (onWin.__fmessPerfStats?.markRemoves ?? 0) === 1, onWin.__fmessPerfStats);
+}
+
 console.log(results.join('\n'));
 if (results.some((line) => line.startsWith('FAIL'))) process.exit(1);
