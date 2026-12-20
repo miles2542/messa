@@ -72,6 +72,8 @@ function boot(): void {
   let readMessageDetails: (db: unknown, message: unknown) => Promise<unknown> = async () => null;
   let isOldNews: (db: unknown, message: unknown) => Promise<boolean> = async () => false;
   let clearOpenChatNotifications: () => void = () => {};
+  let onRouteChange: () => void = () => {};
+  let onSearchInputChange: (placeholder: string) => void = () => {};
   let viewerIsOpen: () => boolean = () => false;
   let viewerTick: () => void = () => {};
   let viewerToggle: (open: boolean) => void = () => {};
@@ -121,6 +123,7 @@ function boot(): void {
     onViewerTick: () => viewerTick(),
     onViewerToggle: (open) => viewerToggle(open),
     onClearOpenChatNotifications: () => clearOpenChatNotifications(),
+    onRouteChange: () => onRouteChange(),
   });
 
   // 6. Desktop layout CSS
@@ -132,14 +135,19 @@ function boot(): void {
     doc: rt.doc,
     win: rt.win,
     requestAnimationFrameFn: rt.requestAnimationFrame,
+    onSearchInputChange: (placeholder) => onSearchInputChange(placeholder),
   });
-  createSurfaceTracker(rt, {
+  const surfaces = createSurfaceTracker(rt, {
     onChatsPage: routes.onChatsPage,
     onUpdate(snapshot) {
       panes.attachEdges(snapshot);
       marker.markUi(snapshot.main, snapshot.list, snapshot.log, snapshot.details);
     },
   });
+  onRouteChange = () => {
+    surfaces.invalidateRow();
+    surfaces.scheduleSync();
+  };
 
   // 8. Context menus & selection/spellcheck/double-click reply
   installContextMenu(rt, { onChatsPage: routes.onChatsPage });
@@ -211,6 +219,7 @@ function boot(): void {
     getCurrentAccount: account.currentAccount,
     onScheduleSearchSync: marker.scheduleSearchSync,
   });
+  onSearchInputChange = (placeholder) => themeHooks.syncSearchBox(placeholder);
 
   // 18. Notification clicks & inline reply
   const reply = installNotificationReply(rt, {
@@ -227,7 +236,11 @@ function boot(): void {
 
   // 20. Theme & font stylesheet application + settings coordinator
   const themeApply = installTheme(rt, settings, {
-    onResetHooks: themeHooks.resetCaches,
+    onThemeApplied(active) {
+      marker.setThemeActive(active);
+      themeHooks.setActive(active);
+      if (active) surfaces.sync();
+    },
     onScheduleSearchSync: marker.scheduleSearchSync,
   });
 

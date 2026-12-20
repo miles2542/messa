@@ -2,6 +2,7 @@
 // small fake of Messenger's chat.
 // `node tests/marks.mjs`
 import { createMarker } from '../src-tauri/src/inject/dom/marks.ts';
+import { UI_MARKS } from '../src-tauri/src/inject/theme/contract.ts';
 
 const compound = (text) => {
   const tag = text.match(/^[a-z0-9]+/i)?.[0]?.toUpperCase() ?? null;
@@ -17,6 +18,18 @@ class El {
     this.attrs = { ...attrs };
     this.children = [];
     this.parentElement = null;
+    this.style = {
+      props: {},
+      setProperty(k, v) {
+        this.props[k] = String(v);
+      },
+      removeProperty(k) {
+        delete this.props[k];
+      },
+      getPropertyValue(k) {
+        return this.props[k] ?? '';
+      },
+    };
     for (const child of children) this.append(child);
   }
   append(child) {
@@ -70,7 +83,9 @@ class El {
     }
   }
   matches(selector) {
-    const parts = selector.trim().split(/\s+(?![^[]*\])/).map(compound);
+    if (selector.includes(',')) return selector.split(',').some((s) => this.matches(s));
+    const trimmed = selector.trim();
+    const parts = trimmed.split(/\s+(?![^[]*\])/).map(compound);
     if (!parts.at(-1)(this)) return false;
     let at = parts.length - 2;
     for (let el = this.parentElement; el && at >= 0; el = el.parentElement) if (parts[at](el)) at--;
@@ -87,7 +102,28 @@ class El {
     return null;
   }
   getBoundingClientRect() {
-    return { top: 0 };
+    return { top: 0, width: 200 };
+  }
+}
+
+class FakeMutationObserver {
+  static instances = [];
+  constructor(cb) {
+    this.cb = cb;
+    this.targets = [];
+    this.disconnected = false;
+    FakeMutationObserver.instances.push(this);
+  }
+  observe(target, opts) {
+    this.targets.push({ target, opts });
+    this.disconnected = false;
+  }
+  disconnect() {
+    this.targets = [];
+    this.disconnected = true;
+  }
+  fire(records) {
+    this.cb(records, this);
   }
 }
 
@@ -96,14 +132,33 @@ const icon = (d) => new El('svg', {}, [new El('path', { d })]);
 const button = (d, attrs = {}) => div({ role: 'button', ...attrs }, icon(d));
 const textbox = () => div({ role: 'textbox', contenteditable: 'true' });
 
-const { markUi } = createMarker({
-  doc: { querySelectorAll: () => [], addEventListener: () => {} },
-  win: undefined,
-  ElementCtor: El,
-  MutationObserverCtor: undefined,
-  requestAnimationFrameFn: () => 0,
-  getComputedStyleFn: undefined,
-});
+const THEME_SET = new Set(UI_MARKS.theme);
+const CORE_SET = new Set(UI_MARKS.core);
+
+function makeDoc(root) {
+  return {
+    body: root,
+    documentElement: root,
+    querySelectorAll: (sel) => (root ? root.querySelectorAll(sel) : []),
+    querySelector: (sel) => (root ? root.querySelector(sel) : null),
+    getElementById: (id) => (root ? root.querySelector(`[id="${id}"]`) : null),
+    addEventListener: () => {},
+  };
+}
+
+function makeMarker(opts = {}) {
+  const doc = opts.doc ?? makeDoc(opts.root ?? null);
+  return createMarker({
+    doc,
+    win: opts.win,
+    ElementCtor: El,
+    MutationObserverCtor: opts.MutationObserverCtor,
+    requestAnimationFrameFn: opts.requestAnimationFrameFn ?? (() => 0),
+    getComputedStyleFn: opts.getComputedStyleFn,
+    themeActive: opts.themeActive ?? false,
+    onSearchInputChange: opts.onSearchInputChange,
+  });
+}
 
 function chat() {
   const info = button('M1', { 'aria-expanded': 'false' });
@@ -112,7 +167,7 @@ function chat() {
   const bottom = div({});
   const thread = div({}, header, div({}, div({ 'data-mw-file-dropzone': 'true' }, div({}, log), bottom)));
   const main = div({ role: 'main' }, div({}, new El('h3', { id: 'r1' }), div({ role: 'region', 'aria-labelledby': 'r1' }, thread)));
-  return { main, log, header, bottom, outer: main.querySelector('[role="region"]') };
+  return { main, log, header, bottom, info, outer: main.querySelector('[role="region"]') };
 }
 
 function composer() {
@@ -144,44 +199,96 @@ function editBox() {
 const results = [];
 const check = (name, ok, detail) => results.push(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : `: ${JSON.stringify(detail)}`}`);
 const ui = (el) => el.getAttribute('data-fmess-ui');
-const marked = (main, name) => main.querySelectorAll(`[data-fmess-ui="${name}"]`);
+const marked = (root, name) => root.querySelectorAll(`[data-fmess-ui="${name}"]`);
 
-const c = chat();
-const normal = composer();
-c.bottom.append(div({}, normal.region));
-markUi(c.main, null, c.log, null);
-check('the message box is the composer', ui(normal.region) === 'composer' && marked(c.main, 'composer').length === 1, marked(c.main, 'composer').length);
-check('its buttons are marked', ui(normal.attach) === 'attach' && ui(normal.emoji) === 'emoji' && ui(normal.like) === 'like');
-check('the header is marked', ui(c.header) === 'chat-header' && marked(c.main, 'info').length === 1);
+// 1. Unthemed mode: only core marks, zero themeMarkRuns.
+{
+  const win = { __fmessDebug: true };
+  const c = chat();
+  const normal = composer();
+  const title = div({}, new El('h3', {}, [new El('span')]));
+  const quote = div({}, new El('span', {}, [div({})]));
+  const text = div({}, title, quote);
+  const bar = div({}, text, button('M9'));
+  c.bottom.append(div({}, bar, normal.region));
+  const menu = div({ role: 'menu' }, div({ role: 'menuitemradio' }, new El('img', { alt: '👍' })), button('M5'));
+  const details = div({});
+  const root = div({}, c.main, menu, details);
+  const marker = makeMarker({ root, win, themeActive: false });
+  marker.markUi(c.main, null, c.log, details);
 
-normal.region.parentElement.remove();
-const edit = editBox();
-c.bottom.append(div({}, edit.panel));
-markUi(c.main, null, c.log, null);
-check('editing: the region around the whole chat is not the composer', ui(c.outer) === null && marked(c.main, 'composer').length === 0, ui(c.outer));
-check('editing: no button in the chat gets a message box mark', ['more-actions', 'send', 'like', 'emoji', 'attach'].every((name) => marked(c.main, name).length === 0));
-check('editing: the header keeps its marks', ui(c.header) === 'chat-header' && marked(c.main, 'info').length === 1);
-check(
-  'editing: the edit box and its parts are marked',
-  ui(edit.panel) === 'edit-composer' && ui(edit.bar) === 'edit-bar' && ui(edit.box) === 'edit-box' && ui(edit.field) === 'edit-field',
-  [ui(edit.panel), ui(edit.bar), ui(edit.box), ui(edit.field)],
-);
-check('editing: cancel, emoji and ✓', ui(edit.cancel) === 'edit-cancel' && ui(edit.emoji) === 'edit-emoji' && ui(edit.done) === 'edit-done', [
-  ui(edit.cancel),
-  ui(edit.emoji),
-  ui(edit.done),
-]);
+  check('unthemed: core marks are stamped', ui(normal.region) === 'composer' && ui(bar) === 'composer-bar' && ui(c.header) === 'chat-header' && ui(details) === 'details' && ui(menu) === 'reactions');
+  const themeMarksFound = [...root.descendants()].map(ui).filter((v) => v && THEME_SET.has(v));
+  check('unthemed: zero theme-only marks stamped', themeMarksFound.length === 0, themeMarksFound);
+  check('unthemed: themeMarkRuns === 0', win.__fmessPerfStats?.themeMarkRuns === 0, win.__fmessPerfStats);
 
-edit.field.children[0].remove();
-const again = composer();
-c.bottom.append(div({}, again.region));
-markUi(c.main, null, c.log, null);
-check('after editing: the message box is the composer again', ui(again.region) === 'composer' && marked(c.main, 'composer').length === 1);
-check('after editing: no edit marks are left', [...c.main.descendants()].every((el) => !String(ui(el)).startsWith('edit-')));
-check('after editing: the edit box left in the chat loses its marks', ui(edit.panel) === null && ui(edit.done) === null);
+  // Recording cancel stays recognized as a core mark in unthemed mode.
+  const cancel = button('M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zm2.78 4.72a.75.75 0 0 1 0 1.06');
+  normal.region.append(div({}, cancel));
+  marker.markUi(c.main, null, c.log, details);
+  check('unthemed: record-cancel core mark is stamped', ui(cancel) === 'record-cancel', ui(cancel));
+
+  // Transition false -> true invalidates cached markedInfo so header theme marks stamp on an already-open chat.
+  marker.setThemeActive(true);
+  marker.markUi(c.main, null, c.log, details);
+  check(
+    'false -> true: header theme marks stamp on already-open chat',
+    ui(c.header) === 'chat-header' && marked(c.main, 'info').length === 1 && marked(c.main, 'audio-call').length === 1 && marked(c.main, 'video-call').length === 1,
+    [marked(c.main, 'info').length, marked(c.main, 'audio-call').length, marked(c.main, 'video-call').length],
+  );
+  check('false -> true: composer and reaction theme marks stamp', ui(normal.attach) === 'attach' && marked(menu, 'more-emojis').length === 1);
+
+  // Transition true -> false removes all theme-only marks and preserves core marks.
+  marker.setThemeActive(false);
+  const leftoverTheme = [...root.descendants()].map(ui).filter((v) => v && THEME_SET.has(v));
+  const coreAfter = [...root.descendants()].map(ui).filter((v) => v && CORE_SET.has(v));
+  check('true -> false: all theme-only marks removed', leftoverTheme.length === 0, leftoverTheme);
+  check('true -> false: core marks preserved', ui(normal.region) === 'composer' && ui(bar) === 'composer-bar' && ui(c.header) === 'chat-header' && ui(details) === 'details' && ui(menu) === 'reactions' && ui(cancel) === 'record-cancel', coreAfter);
+}
+
+// 2. Themed mode: full composer / edit / reply / recording lifecycle.
+{
+  const c = chat();
+  const root = div({}, c.main);
+  const { markUi } = makeMarker({ root, themeActive: true });
+  const normal = composer();
+  c.bottom.append(div({}, normal.region));
+  markUi(c.main, null, c.log, null);
+  check('the message box is the composer', ui(normal.region) === 'composer' && marked(c.main, 'composer').length === 1, marked(c.main, 'composer').length);
+  check('its buttons are marked', ui(normal.attach) === 'attach' && ui(normal.emoji) === 'emoji' && ui(normal.like) === 'like');
+  check('the header is marked', ui(c.header) === 'chat-header' && marked(c.main, 'info').length === 1);
+
+  normal.region.parentElement.remove();
+  const edit = editBox();
+  c.bottom.append(div({}, edit.panel));
+  markUi(c.main, null, c.log, null);
+  check('editing: the region around the whole chat is not the composer', ui(c.outer) === null && marked(c.main, 'composer').length === 0, ui(c.outer));
+  check('editing: no button in the chat gets a message box mark', ['more-actions', 'send', 'like', 'emoji', 'attach'].every((name) => marked(c.main, name).length === 0));
+  check('editing: the header keeps its marks', ui(c.header) === 'chat-header' && marked(c.main, 'info').length === 1);
+  check(
+    'editing: the edit box and its parts are marked',
+    ui(edit.panel) === 'edit-composer' && ui(edit.bar) === 'edit-bar' && ui(edit.box) === 'edit-box' && ui(edit.field) === 'edit-field',
+    [ui(edit.panel), ui(edit.bar), ui(edit.box), ui(edit.field)],
+  );
+  check('editing: cancel, emoji and ✓', ui(edit.cancel) === 'edit-cancel' && ui(edit.emoji) === 'edit-emoji' && ui(edit.done) === 'edit-done', [
+    ui(edit.cancel),
+    ui(edit.emoji),
+    ui(edit.done),
+  ]);
+
+  edit.field.children[0].remove();
+  const again = composer();
+  c.bottom.append(div({}, again.region));
+  markUi(c.main, null, c.log, null);
+  check('after editing: the message box is the composer again', ui(again.region) === 'composer' && marked(c.main, 'composer').length === 1);
+  check('after editing: no edit marks are left', [...c.main.descendants()].every((el) => !String(ui(el)).startsWith('edit-')));
+  check('after editing: the edit box left in the chat loses its marks', ui(edit.panel) === null && ui(edit.done) === null);
+}
 
 {
   const r = chat();
+  const root = div({}, r.main);
+  const { markUi } = makeMarker({ root, themeActive: true });
   const box = composer();
   const title = div({}, new El('h3', {}, [new El('span')]));
   const quote = div({}, new El('span', {}, [div({})]));
@@ -210,21 +317,9 @@ check('after editing: the edit box left in the chat loses its marks', ui(edit.pa
 }
 
 {
-  const old = chat();
-  const box = composer();
-  old.bottom.append(div({}, box.region));
-  old.outer.setAttribute('data-fmess-ui', 'composer');
-  old.outer.previousElementSibling.setAttribute('data-fmess-ui', 'composer-bar');
-  const stray = old.log.querySelector('[role="button"]');
-  stray.setAttribute('data-fmess-ui', 'more-actions');
-  markUi(old.main, null, old.log, null);
-  check('a composer mark on the whole chat is taken off', ui(old.outer) === null && ui(old.outer.previousElementSibling) === null);
-  check('a message box mark on a message button is taken off', ui(stray) === null);
-  check('the real message box is still the composer', ui(box.region) === 'composer');
-}
-
-{
   const m = chat();
+  const root = div({}, m.main);
+  const { markUi } = makeMarker({ root, themeActive: true });
   const plus = button('M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM8.001 4a.75.75 0 0 1 .75.75v2.5h2.499', { 'aria-haspopup': 'menu' });
   const emoji = button('M210.5,405 C209.121');
   const send = button('M16.6915026,12.4744748');
@@ -252,33 +347,76 @@ check('after editing: the edit box left in the chat loses its marks', ui(edit.pa
   check('voice-clip X is record-cancel and circle pause is record-play', ui(cancel) === 'record-cancel' && ui(pause) === 'record-play', [ui(cancel), ui(pause)]);
 }
 
+// 3. Composer MutationObserver: ignores typing inside [role="textbox"], reacts to icon swap and reply bar insert.
+{
+  FakeMutationObserver.instances.length = 0;
+  const rafQueue = [];
+  const win = { __fmessDebug: true };
+  const c = chat();
+  const box = composer();
+  const holder = div({}, box.region);
+  c.bottom.append(holder);
+  const root = div({}, c.main);
+  const marker = makeMarker({
+    root,
+    win,
+    themeActive: true,
+    MutationObserverCtor: FakeMutationObserver,
+    requestAnimationFrameFn: (cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    },
+  });
+
+  marker.markUi(c.main, null, c.log, null);
+  const composerObs = FakeMutationObserver.instances.find((o) =>
+    o.targets.some((t) => t.target === box.region),
+  );
+  check('composer observer attached to composer', Boolean(composerObs));
+  const runsAfterInit = win.__fmessPerfStats.themeMarkRuns;
+
+  // Typing inside [role="textbox"] must NOT schedule a composer rescan.
+  const textSpan = new El('span', {});
+  box.box.append(textSpan);
+  composerObs.fire([{ type: 'childList', target: box.box }]);
+  composerObs.fire([{ type: 'childList', target: textSpan }]);
+  check('typing inside textbox schedules 0 rAF rescans', rafQueue.length === 0, rafQueue.length);
+
+  // Swapping the trailing SVG path d attribute from like -> send schedules 1 coalesced rAF and updates marks.
+  const pathEl = box.like.querySelector('svg path');
+  pathEl.setAttribute('d', 'M16.6915026,12.4744748');
+  composerObs.fire([{ type: 'attributes', attributeName: 'd', target: pathEl }]);
+  composerObs.fire([{ type: 'attributes', attributeName: 'd', target: pathEl }]);
+  check('icon swap coalesces into 1 rAF', rafQueue.length === 1, rafQueue.length);
+  while (rafQueue.length) rafQueue.shift()(16);
+  check('icon swap updates like -> send', ui(box.like) === 'send' && win.__fmessPerfStats.themeMarkRuns === runsAfterInit + 1, [ui(box.like), win.__fmessPerfStats.themeMarkRuns, runsAfterInit]);
+
+  // Inserting a reply bar as previousElementSibling triggers parent observer and marks reply.
+  const title = div({}, new El('h3', {}, [new El('span')]));
+  const quote = div({}, new El('span', {}, [div({})]));
+  const text = div({}, title, quote);
+  const bar = div({}, text, button('M9'));
+  holder.children.unshift(bar);
+  bar.parentElement = holder;
+  composerObs.fire([{ type: 'childList', target: holder }]);
+  while (rafQueue.length) rafQueue.shift()(32);
+  check('reply bar insert triggers observer and marks reply', ui(bar) === 'composer-bar' && ui(text) === 'reply-text', [ui(bar), ui(text)]);
+}
+
+// 4. Debug perfStats behavior (off vs on, idempotent, markRemoves).
 {
   const offWin = { __fmessDebug: false };
-  const offMarker = createMarker({
-    doc: { querySelectorAll: () => [], addEventListener: () => {} },
-    win: offWin,
-    ElementCtor: El,
-    MutationObserverCtor: undefined,
-    requestAnimationFrameFn: () => 0,
-    getComputedStyleFn: undefined,
-  });
   const offChat = chat();
   offChat.bottom.append(div({}, composer().region));
+  const offMarker = makeMarker({ root: div({}, offChat.main), win: offWin, themeActive: true });
   offMarker.markUi(offChat.main, null, offChat.log, null);
   check('debug off: __fmessPerfStats is not initialized', offWin.__fmessPerfStats === undefined, offWin.__fmessPerfStats);
 
   const onWin = { __fmessDebug: true };
-  const onMarker = createMarker({
-    doc: { querySelectorAll: () => [], addEventListener: () => {} },
-    win: onWin,
-    ElementCtor: El,
-    MutationObserverCtor: undefined,
-    requestAnimationFrameFn: () => 0,
-    getComputedStyleFn: undefined,
-  });
   const onChat = chat();
   const onComp = composer();
   onChat.bottom.append(div({}, onComp.region));
+  const onMarker = makeMarker({ root: div({}, onChat.main), win: onWin, themeActive: true });
   onMarker.markUi(onChat.main, null, onChat.log, null);
   const firstWrites = onWin.__fmessPerfStats?.markWrites ?? 0;
   onMarker.markUi(onChat.main, null, onChat.log, null);
@@ -296,9 +434,8 @@ check('after editing: the edit box left in the chat loses its marks', ui(edit.pa
     ),
     stats,
   );
-  onChat.outer.setAttribute('data-fmess-ui', 'composer');
-  onMarker.markUi(onChat.main, null, onChat.log, null);
-  check('debug on: markRemoves increments when stale marks are cleared', (onWin.__fmessPerfStats?.markRemoves ?? 0) === 1, onWin.__fmessPerfStats);
+  onMarker.setThemeActive(false);
+  check('debug on: markRemoves increments when theme marks are cleared', (onWin.__fmessPerfStats?.markRemoves ?? 0) > 0, onWin.__fmessPerfStats);
 }
 
 console.log(results.join('\n'));

@@ -45,7 +45,7 @@ const buildFontCss = (font: string | null | undefined, faces: FMessFontFace[] | 
 };
 
 export interface ThemeApplyDeps {
-  onResetHooks: () => void;
+  onThemeApplied: (active: boolean) => void;
   onScheduleSearchSync: () => void;
 }
 
@@ -81,7 +81,7 @@ export function installTheme(rt: Runtime, settings: FMessSettings, deps: ThemeAp
 
   const applyTheme = (next: FMessThemeConfig | null | undefined): void => {
     theme = next?.css && !win.opener ? next : null;
-    deps.onResetHooks();
+    const active = Boolean(theme);
     rt.withRoot((root) => {
       let style = doc.getElementById(ID_THEME) as HTMLStyleElement | null;
       if (!theme) {
@@ -94,6 +94,9 @@ export function installTheme(rt: Runtime, settings: FMessSettings, deps: ThemeAp
         style.textContent = (theme.light ? lightColours() : '') + UNDER_EVERY_THEME + (theme.css ?? '');
         root.append(style);
       }
+      try {
+        deps.onThemeApplied(active);
+      } catch {}
       try {
         deps.onScheduleSearchSync();
       } catch {}

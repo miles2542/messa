@@ -1,5 +1,5 @@
 import type { Runtime } from '../runtime.ts';
-import { ATTR_MAIN, ATTR_OVERLAY_SCROLLBARS, ID_SCROLL_INDICATOR } from '../theme/contract.ts';
+import { ATTR_MAIN, ATTR_OVERLAY_SCROLLBARS, ID_SCROLL_INDICATOR, bumpPerfStat } from '../theme/contract.ts';
 
 export interface ScrollbarsHandle {
   getLastScrollAt: () => number;
@@ -51,24 +51,44 @@ export function installScrollbars(rt: Runtime): ScrollbarsHandle {
   let hideIndicator: ReturnType<typeof rt.setTimeout> | undefined;
   let scrolled: Element | null = null;
   let indicatorFrame = 0;
+  let indicatorVisible = false;
   let indicatorHeight = 0;
+  let indicatorTransform = '';
   let coverScroller: Element | null = null;
   let coverCheckedAt = -Infinity;
   let covered = false;
+
+  const setIndicatorVisible = (visible: boolean): void => {
+    if (indicatorVisible === visible) return;
+    indicatorVisible = visible;
+    indicator.style.opacity = visible ? '1' : '0';
+    bumpPerfStat('scrollbarIndicatorWrites', win);
+  };
 
   const drawIndicator = (now: number): void => {
     indicatorFrame = 0;
     const scroller = scrolled;
     scrolled = null;
-    if (!scroller?.isConnected) return;
+    if (!scroller?.isConnected) {
+      rt.clearTimeout(hideIndicator);
+      coverScroller = null;
+      setIndicatorVisible(false);
+      return;
+    }
     const range = scroller.scrollHeight - scroller.clientHeight;
-    if (range <= 1) return;
+    if (range <= 1) {
+      rt.clearTimeout(hideIndicator);
+      coverScroller = null;
+      setIndicatorVisible(false);
+      return;
+    }
     const box = scroller.getBoundingClientRect();
     const height = Math.max(24, (box.height * scroller.clientHeight) / scroller.scrollHeight);
     const top = box.top + ((box.height - height) * scroller.scrollTop) / range;
-    if (scroller !== coverScroller || now - coverCheckedAt > 250) {
+    if (scroller !== coverScroller || now - coverCheckedAt > 500) {
       coverScroller = scroller;
       coverCheckedAt = now;
+      bumpPerfStat('scrollbarHitTests', win);
       covered = [top + 2, top + height / 2, top + height - 2].some((y) => {
         const el = doc.elementFromPoint(box.right - 6, y);
         return Boolean(el && !scroller.contains(el));
@@ -76,17 +96,23 @@ export function installScrollbars(rt: Runtime): ScrollbarsHandle {
     }
     rt.clearTimeout(hideIndicator);
     if (covered) {
-      indicator.style.opacity = '0';
+      setIndicatorVisible(false);
       return;
     }
     if (height !== indicatorHeight) {
       indicatorHeight = height;
       indicator.style.height = `${height}px`;
+      bumpPerfStat('scrollbarIndicatorWrites', win);
     }
-    indicator.style.transform = `translate(${box.right - 9}px, ${top}px)`;
-    indicator.style.opacity = '1';
+    const transform = `translate(${box.right - 9}px, ${top}px)`;
+    if (transform !== indicatorTransform) {
+      indicatorTransform = transform;
+      indicator.style.transform = transform;
+      bumpPerfStat('scrollbarIndicatorWrites', win);
+    }
+    setIndicatorVisible(true);
     hideIndicator = rt.setTimeout(() => {
-      indicator.style.opacity = '0';
+      setIndicatorVisible(false);
       coverScroller = null;
     }, 800);
   };

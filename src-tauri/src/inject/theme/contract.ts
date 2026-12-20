@@ -168,6 +168,8 @@ export const createEmptyPerfStats = (): FMessPerfStats => ({
   geometryReads: 0,
   surfaceSyncs: 0,
   themeHookStyleReads: 0,
+  scrollbarHitTests: 0,
+  scrollbarIndicatorWrites: 0,
 });
 
 export const ensurePerfStats = (win?: Window): FMessPerfStats | null => {

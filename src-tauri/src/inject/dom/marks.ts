@@ -2,27 +2,29 @@ import {
   ATTR_LIST_PANE,
   ATTR_UI,
   CSS_SEARCH_TOP,
+  UI_MARKS,
   bumpPerfStat,
   markAttr,
   unmarkAttr,
+  type UiMark,
 } from '../theme/contract.ts';
 import {
-  THEME_COMPOSER_MARKS,
-  THEME_EDIT_MARKS,
-  THEME_REPLY_MARKS,
   markThemeComposer,
   markThemeEdit,
   markThemeHeader,
   markThemeListMenu,
   markThemeReactions,
+  type ComposerButtonDescriptor,
 } from '../theme/marks.ts';
 
 // Facebook's 16x16 filled-circle icons (cross, plus, pause) share the same
 // outer circle path, so match into the inner X subpath for record-cancel.
 const RECORD_CANCEL = 'M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zm2.78 4.72';
 
-const isComposerChildMark = (name: string): boolean =>
-  name === 'record-cancel' || THEME_COMPOSER_MARKS.has(name);
+const THEME_UI_MARKS: ReadonlySet<string> = new Set<string>(UI_MARKS.theme);
+
+const readPlaceholder = (el: Element | null): string =>
+  (el as HTMLInputElement | null)?.placeholder ?? el?.getAttribute?.('placeholder') ?? '';
 
 export interface MarkerEnv {
   doc?: Document;
@@ -32,6 +34,8 @@ export interface MarkerEnv {
   requestAnimationFrameFn?: (cb: FrameRequestCallback) => number;
   getComputedStyleFn?: typeof getComputedStyle;
   getInnerHeight?: () => number;
+  themeActive?: boolean;
+  onSearchInputChange?: (placeholder: string) => void;
 }
 
 export interface MarkerHandle {
@@ -44,6 +48,7 @@ export interface MarkerHandle {
   markReactions: () => void;
   syncSearch: (list?: Element | null) => void;
   scheduleSearchSync: () => number;
+  setThemeActive: (active: boolean) => void;
 }
 
 export function createMarker(env: MarkerEnv = {}): MarkerHandle {
@@ -55,44 +60,20 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
   const getStyle =
     env.getComputedStyleFn ?? (typeof getComputedStyle === 'function' ? getComputedStyle : undefined);
   const getInnerHeight = env.getInnerHeight ?? (() => (typeof innerHeight === 'number' ? innerHeight : 800));
+  const onSearchInputChange = env.onSearchInputChange;
 
-  const markComposer = (composer: Element): void => {
-    markAttr(composer, 'composer', win);
-    markAttr(composer.previousElementSibling, 'composer-bar', win);
-    const recordCancelButtons = new Set<Element>();
-    for (const button of composer.querySelectorAll('[role="button"]')) {
-      const path = button.querySelector('svg path')?.getAttribute('d') ?? '';
-      if (path.startsWith(RECORD_CANCEL)) {
-        recordCancelButtons.add(button);
-        markAttr(button, 'record-cancel', win);
-      }
-    }
-    markThemeComposer(composer, {
-      isRecording: recordCancelButtons.size > 0,
-      isRecordCancel: (button) => recordCancelButtons.has(button),
-      win,
-    });
-  };
-
-  const unmarkOldComposer = (
-    main: Element | null | undefined,
-    composer: Element | null,
-    edit: Element | null,
-  ): void => {
-    for (const el of main?.querySelectorAll(`[${ATTR_UI}]`) ?? []) {
-      const name = el.getAttribute(ATTR_UI);
-      if (!name) continue;
-      let kept = true;
-      if (THEME_EDIT_MARKS.has(name)) kept = Boolean(edit?.contains(el));
-      else if (name === 'composer') kept = el === composer;
-      else if (name === 'composer-bar') kept = el === composer?.previousElementSibling;
-      else if (THEME_REPLY_MARKS.has(name)) kept = Boolean(composer?.previousElementSibling?.contains(el));
-      else if (isComposerChildMark(name)) kept = Boolean(composer?.contains(el));
-      if (!kept) unmarkAttr(el, undefined, win);
-    }
-  };
-
+  let themeActive = Boolean(env.themeActive);
   let markedInfo: Element | null = null;
+  let markedListMenu: Element | null = null;
+  let markedListMenuList: Element | null = null;
+  let ownedComposerMarks = new Set<Element>();
+  let ownedEditMarks = new Set<Element>();
+  let observedComposer: Element | null = null;
+  let observedComposerBar: Element | null = null;
+  let observedComposerParent: Element | null = null;
+  let composerDirty = false;
+  let composerFrame = 0;
+
   let markedSearchCard: HTMLElement | null = null;
   let markedSearchScroller: HTMLElement | null = null;
   let markedSearchOverlay: HTMLElement | null = null;
@@ -104,7 +85,138 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
   const observe = (fn: MutationCallback): MutationObserver | null =>
     ObserverCtor ? new ObserverCtor(fn) : null;
 
-  const searchInputObserver = observe(() => syncSearch());
+  const isInsideTextbox = (node: Node | null | undefined): boolean => {
+    const el = node instanceof ElementCtor ? node : node?.parentElement ?? null;
+    return Boolean(el?.closest?.('[role="textbox"]'));
+  };
+
+  const releaseUnowned = (prev: Set<Element>, next: Set<Element>): void => {
+    for (const el of prev) {
+      if (!next.has(el)) unmarkAttr(el, undefined, win);
+    }
+  };
+
+  const markComposer = (composer: Element): void => {
+    const nextOwned = new Set<Element>();
+    const markOwned = (el: Element | null | undefined, name: UiMark): void => {
+      if (!el) return;
+      nextOwned.add(el);
+      markAttr(el, name, win);
+    };
+    markOwned(composer, 'composer');
+    markOwned(composer.previousElementSibling, 'composer-bar');
+    const buttons: ComposerButtonDescriptor[] = [];
+    const recordCancelButtons = new Set<Element>();
+    for (const button of composer.querySelectorAll('[role="button"]')) {
+      const path = button.querySelector('svg path')?.getAttribute('d') ?? '';
+      buttons.push({ el: button, path });
+      if (path.startsWith(RECORD_CANCEL)) {
+        recordCancelButtons.add(button);
+        markOwned(button, 'record-cancel');
+      }
+    }
+    if (themeActive) {
+      markThemeComposer(composer, {
+        buttons,
+        isRecording: recordCancelButtons.size > 0,
+        isRecordCancel: (button) => recordCancelButtons.has(button),
+        win,
+        record: markOwned,
+      });
+    }
+    releaseUnowned(ownedComposerMarks, nextOwned);
+    ownedComposerMarks = nextOwned;
+    composerDirty = false;
+  };
+
+  const composerObserver = observe((mutations) => {
+    let relevant = false;
+    for (const m of mutations) {
+      if (m.type === 'childList' && m.target === observedComposerParent) {
+        relevant = true;
+        break;
+      }
+      if (!isInsideTextbox(m.target)) {
+        relevant = true;
+        break;
+      }
+    }
+    if (!relevant || composerFrame) return;
+    composerFrame = rAF(() => {
+      composerFrame = 0;
+      const composer = observedComposer;
+      if (!composer?.isConnected) return;
+      if (composer.previousElementSibling !== observedComposerBar) {
+        watchComposer(composer, observedLog);
+      }
+      markComposer(composer);
+    });
+  });
+
+  let observedLog: Element | null = null;
+  const watchComposer = (composer: Element | null, log: Element | null | undefined): void => {
+    if (!composerObserver) return;
+    const nextLog = log ?? null;
+    const bar = composer?.previousElementSibling ?? null;
+    const parent =
+      composer?.parentElement && !composer.parentElement.contains(nextLog) ? composer.parentElement : null;
+    if (
+      composer === observedComposer &&
+      bar === observedComposerBar &&
+      parent === observedComposerParent &&
+      nextLog === observedLog
+    ) {
+      return;
+    }
+    composerObserver.disconnect();
+    observedComposer = composer;
+    observedComposerBar = bar;
+    observedComposerParent = parent;
+    observedLog = nextLog;
+    if (!composer) return;
+    composerObserver.observe(composer, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['d', 'src'],
+    });
+    if (bar) {
+      composerObserver.observe(bar, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['d', 'src'],
+      });
+    }
+    if (parent) {
+      composerObserver.observe(parent, { childList: true });
+    }
+  };
+
+  const releaseComposerMarks = (): void => {
+    if (!ownedComposerMarks.size) return;
+    releaseUnowned(ownedComposerMarks, new Set());
+    ownedComposerMarks = new Set();
+  };
+
+  const releaseEditMarks = (): void => {
+    if (!ownedEditMarks.size) return;
+    releaseUnowned(ownedEditMarks, new Set());
+    ownedEditMarks = new Set();
+  };
+
+  const searchInputObserver = observe((mutations) => {
+    let portalRelevant = false;
+    let placeholderChanged = false;
+    for (const m of mutations) {
+      if (m.attributeName === 'placeholder') placeholderChanged = true;
+      else portalRelevant = true;
+    }
+    if (placeholderChanged && observedSearchInput) {
+      onSearchInputChange?.(readPlaceholder(observedSearchInput));
+    }
+    if (portalRelevant) syncSearch();
+  });
   const searchOverlayObserver = observe(() => syncSearch());
   const searchCardObserver = observe(() => syncSearch());
 
@@ -187,8 +299,9 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
       if (observedSearchInput) {
         searchInputObserver?.observe(observedSearchInput, {
           attributes: true,
-          attributeFilter: ['aria-controls', 'aria-expanded'],
+          attributeFilter: ['aria-controls', 'aria-expanded', 'placeholder'],
         });
+        onSearchInputChange?.(readPlaceholder(observedSearchInput));
       }
     }
     const portal = findSearchPortal(input);
@@ -238,7 +351,7 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
     for (const menu of doc.querySelectorAll('[role="menu"]')) {
       if (!menu.querySelector('[role="menuitemradio"] img[alt]')) continue;
       markAttr(menu, 'reactions', win);
-      markThemeReactions(menu, win);
+      if (themeActive) markThemeReactions(menu, win);
     }
   };
 
@@ -252,11 +365,38 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
     const textbox = main?.querySelector('[role="textbox"][contenteditable="true"]');
     const region = textbox?.closest('[role="region"]');
     const composer = region && !region.contains(log ?? null) ? region : null;
-    if (composer) markComposer(composer);
-    const edit = textbox && !composer ? markThemeEdit(textbox, log, win) : null;
-    unmarkOldComposer(main, composer, edit);
+    if (composer) {
+      releaseEditMarks();
+      const needsMark =
+        !composerObserver ||
+        composerDirty ||
+        composer !== observedComposer ||
+        composer.previousElementSibling !== observedComposerBar;
+      watchComposer(composer, log);
+      if (needsMark) markComposer(composer);
+    } else {
+      watchComposer(null, log);
+      releaseComposerMarks();
+      if (themeActive && textbox) {
+        const nextOwnedEdit = new Set<Element>();
+        markThemeEdit(textbox, log, win, (el, name) => {
+          if (!el) return;
+          nextOwnedEdit.add(el);
+          markAttr(el, name, win);
+        });
+        releaseUnowned(ownedEditMarks, nextOwnedEdit);
+        ownedEditMarks = nextOwnedEdit;
+      } else {
+        releaseEditMarks();
+      }
+    }
     markAttr(details, 'details', win);
-    markThemeListMenu(list, win);
+    if (themeActive) {
+      if (list !== markedListMenuList || !(markedListMenu?.isConnected && list?.contains(markedListMenu))) {
+        markedListMenu = markThemeListMenu(list, win);
+        markedListMenuList = list ?? null;
+      }
+    }
     if (log && main && !(markedInfo?.isConnected && main.contains(markedInfo))) {
       const info = [...main.querySelectorAll('[role="button"][aria-expanded]')].find(
         (button) => !log.contains(button) && !composer?.contains(button) && !details?.contains(button),
@@ -266,25 +406,44 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
         let header: Element = info;
         while (header.parentElement && !header.parentElement.contains(log)) header = header.parentElement;
         markAttr(header, 'chat-header', win);
-        markThemeHeader(header, info, win);
+        if (themeActive) markThemeHeader(header, info, win);
       }
     }
     markReactions();
     syncSearch(list);
   };
 
-  let typedFrame = 0;
+  const setThemeActive = (active: boolean): void => {
+    const wasActive = themeActive;
+    themeActive = active;
+    if (!active) {
+      if (wasActive) {
+        for (const el of doc.querySelectorAll(`[${ATTR_UI}]`)) {
+          const name = el.getAttribute(ATTR_UI);
+          if (name && THEME_UI_MARKS.has(name)) {
+            unmarkAttr(el, name as UiMark, win);
+            ownedComposerMarks.delete(el);
+          }
+        }
+        ownedEditMarks.clear();
+        markedListMenu = null;
+        markedListMenuList = null;
+        markedInfo = null;
+        composerDirty = true;
+      }
+      return;
+    }
+    // Both false -> true and theme switches invalidate cached theme marks.
+    markedInfo = null;
+    markedListMenu = null;
+    markedListMenuList = null;
+    composerDirty = true;
+  };
+
   doc.addEventListener(
     'input',
     (event) => {
       if (!(event.target instanceof ElementCtor)) return;
-      const composer = event.target.closest(`[${ATTR_UI}="composer"]`);
-      if (composer && !typedFrame) {
-        typedFrame = rAF(() => {
-          typedFrame = 0;
-          markComposer(composer);
-        });
-      }
       if (isSearchInput(event.target)) {
         searchRetryFrames = 0;
         scheduleSearchSync();
@@ -322,5 +481,5 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
     );
   }
 
-  return { markUi, markReactions, syncSearch, scheduleSearchSync };
+  return { markUi, markReactions, syncSearch, scheduleSearchSync, setThemeActive };
 }

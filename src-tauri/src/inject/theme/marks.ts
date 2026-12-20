@@ -51,36 +51,50 @@ const aroundWithButton = (el: Element, log: Element): Element | null => {
   return null;
 };
 
+export interface ComposerButtonDescriptor {
+  el: Element;
+  path: string;
+}
+
 export interface ThemeComposerContext {
+  buttons?: ComposerButtonDescriptor[];
   isRecording?: boolean;
   isRecordCancel?: (button: Element) => boolean;
   win?: Window;
+  record?: (el: Element | null | undefined, name: ThemeUiMark) => void;
 }
 
 export function markThemeComposer(composer: Element, ctx: ThemeComposerContext = {}): void {
-  const { isRecording = false, isRecordCancel, win } = ctx;
+  const { isRecording = false, isRecordCancel, win, record } = ctx;
+  const emit = (el: Element | null | undefined, name: ThemeUiMark): void => {
+    if (record) record(el, name);
+    else markAttr(el, name, win);
+  };
   bumpPerfStat('themeMarkRuns', win);
   const bar = composer.previousElementSibling;
   const title = bar?.querySelector('h3')?.parentElement;
   if (title && title !== bar && title.parentElement !== bar) {
-    markAttr(title.parentElement, 'reply-text', win);
-    markAttr(title, 'reply-title', win);
-    markAttr(title.nextElementSibling, 'reply-quote', win);
+    emit(title.parentElement, 'reply-text');
+    emit(title, 'reply-title');
+    emit(title.nextElementSibling, 'reply-quote');
   }
   const field = [...composer.children].find((child) => child.querySelector('[role="textbox"]'));
-  const buttons = [...composer.querySelectorAll('[role="button"]')];
-  const pathOf = (button: Element): string => button.querySelector('svg path')?.getAttribute('d') ?? '';
-  for (const button of buttons) {
+  const buttons: ComposerButtonDescriptor[] =
+    ctx.buttons ??
+    [...composer.querySelectorAll('[role="button"]')].map((el) => ({
+      el,
+      path: el.querySelector('svg path')?.getAttribute('d') ?? '',
+    }));
+  for (const { el: button, path } of buttons) {
     if (isRecordCancel?.(button)) continue;
-    const path = pathOf(button);
     const icon = THEME_COMPOSER_ICONS.find(([start]) => path.startsWith(start))?.[1];
     const end = composer.lastElementChild?.tagName === 'SPAN' && composer.lastElementChild.contains(button);
     const like = button.querySelector('img') || path.startsWith(THUMBS_UP);
-    if (icon) markAttr(button, icon, win);
-    else if (!path && button.querySelector('svg')) markAttr(button, 'record-stop', win);
-    else if (end) markAttr(button, like ? 'like' : 'send', win);
-    else if (isRecording && !field?.contains(button)) markAttr(button, 'record-play', win);
-    else if (!field?.contains(button)) markAttr(button, 'more-actions', win);
+    if (icon) emit(button, icon);
+    else if (!path && button.querySelector('svg')) emit(button, 'record-stop');
+    else if (end) emit(button, like ? 'like' : 'send');
+    else if (isRecording && !field?.contains(button)) emit(button, 'record-play');
+    else if (!field?.contains(button)) emit(button, 'more-actions');
   }
 }
 
@@ -88,8 +102,13 @@ export function markThemeEdit(
   textbox: Element,
   log: Element | null | undefined,
   win?: Window,
+  record?: (el: Element | null | undefined, name: ThemeUiMark) => void,
 ): Element | null {
   if (!log) return null;
+  const emit = (el: Element | null | undefined, name: ThemeUiMark): void => {
+    if (record) record(el, name);
+    else markAttr(el, name, win);
+  };
   bumpPerfStat('themeMarkRuns', win);
   const field = aroundWithButton(textbox, log);
   const row = field && aroundWithButton(field, log);
@@ -97,15 +116,14 @@ export function markThemeEdit(
   if (!panel || panel.children.length !== 2) return null;
   const box = [...panel.children].find((child) => child.contains(row));
   const bar = [...panel.children].find((child) => child !== box);
-  markAttr(panel, 'edit-composer', win);
-  markAttr(bar, 'edit-bar', win);
-  markAttr(box, 'edit-box', win);
-  markAttr(field, 'edit-field', win);
+  emit(panel, 'edit-composer');
+  emit(bar, 'edit-bar');
+  emit(box, 'edit-box');
+  emit(field, 'edit-field');
   for (const button of panel.querySelectorAll('[role="button"]')) {
-    markAttr(
+    emit(
       button,
       field.contains(button) ? 'edit-emoji' : box?.contains(button) ? 'edit-done' : 'edit-cancel',
-      win,
     );
   }
   return panel;
@@ -131,9 +149,11 @@ export function markThemeHeader(header: Element, info: Element, win?: Window): v
   }
 }
 
-export function markThemeListMenu(list: Element | null | undefined, win?: Window): void {
+export function markThemeListMenu(list: Element | null | undefined, win?: Window): Element | null {
   bumpPerfStat('themeMarkRuns', win);
-  markAttr(list?.querySelector('[role="button"][aria-haspopup="menu"]:not([role="grid"] *)'), 'list-menu', win);
+  const menu = list?.querySelector('[role="button"][aria-haspopup="menu"]:not([role="grid"] *)') ?? null;
+  markAttr(menu, 'list-menu', win);
+  return menu;
 }
 
 export function markThemeReactions(menu: Element, win?: Window): void {

@@ -7,6 +7,7 @@ export interface RoutesDeps {
   onViewerTick: () => void;
   onViewerToggle: (open: boolean) => void;
   onClearOpenChatNotifications: () => void;
+  onRouteChange?: () => void;
 }
 
 export interface RoutesHandle {
@@ -72,6 +73,7 @@ export function installRoutes(rt: Runtime, deps: RoutesDeps): RoutesHandle {
           rt.setTimeout(() => win.__fmessReturnDraft?.(previousBox, () => visit === chatVisit));
         }
       }
+      deps.onRouteChange?.();
     }
   };
 
