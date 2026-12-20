@@ -1,12 +1,8 @@
-// Live check, sound: whether a notification rings, decided as on Windows
-// (window.__fmessRingAnywhere, debug builds; see shouldRing in
-// 14-notifications.js), with Messenger's real sound (playChatTabSound, played
-// by SoundPlayer through fMess's Web Audio) and Messenger's real preferences:
+// Live check, sound: whether a notification rings on Windows (see shouldRing
+// in 14-notifications.js), with Messenger's real sound (playChatTabSound, played
+// by SoundPlayer through Messa's Web Audio) and Messenger's real preferences:
 // Do Not Disturb and its sounds, turned off and back on as they were, and the
-// Mac muted (live-check.sh mutes it on "sound: mute"). Each case raises a test
-// notification "fMess live check S<n>"; live-check.sh compares what fMess's
-// native side was told (its debug log) with what the case wants, and checks
-// that Messenger's sound did play where the case needs it.
+// system muted. Each case raises a test notification "fMess live check S<n>".
 const lazy = (names) =>
   new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`timeout ${names}`)), 20000);
@@ -100,7 +96,6 @@ const restoreMute = async () => {
 };
 
 try {
-  window.__fmessRingAnywhere = true;
   await refresh();
   await ping();
   await notify("after Messenger's sound played, the notification is quiet (one sound)", false, { ping: true });
@@ -113,9 +108,9 @@ try {
   say('mute');
   await pause(4000);
   await ping();
-  await notify("the Mac muted: Messenger's sound still played (silently), so quiet", false, { ping: true });
+  await notify("the system muted: Messenger's sound still played (silently), so quiet", false, { ping: true });
   await later();
-  await notify("the Mac muted, no sound from Messenger: it rings (the system keeps it quiet)", true);
+  await notify("the system muted, no sound from Messenger: it rings (the system keeps it quiet)", true);
   say('unmute');
   await pause(3000);
 
@@ -139,13 +134,9 @@ try {
   await later();
   await ping();
   await notify("Messenger's sounds on again: its sound plays, so quiet", false, { ping: true });
-
-  window.__fmessRingAnywhere = false;
-  await notify('on macOS notifications stay silent (Messenger plays its own sound)', false);
 } catch (error) {
   notes.push(`stopped: ${error}`);
 } finally {
-  window.__fmessRingAnywhere = false;
   player.play = playerPlay;
   AudioBufferSourceNode.prototype.start = sourceStart;
   await set('soundsOn', before.soundsOn).catch(() => {});

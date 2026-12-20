@@ -12,7 +12,7 @@ use tauri_plugin_autostart::ManagerExt;
 use crate::{
     badge,
     i18n::{self, pick, Lang},
-    icon, menu, notify, themes,
+    icon, menu, themes,
     webview::{self, SETTINGS_WINDOW},
     MAIN_WINDOW,
 };
@@ -31,8 +31,6 @@ pub struct Settings {
     /// Closing the window keeps fMess running; otherwise it quits.
     pub close_to_tray: bool,
     pub zoom: f64,
-    /// Turn on Facebook's WebKit path for calls in encrypted chats (macOS).
-    pub mac_calls: bool,
     /// Don't let people see that you're typing.
     pub block_typing: bool,
     /// Show initials in place of people's pictures.
@@ -184,7 +182,6 @@ impl Default for Settings {
             badge: true,
             close_to_tray: true,
             zoom: 1.0,
-            mac_calls: true,
             block_typing: false,
             hide_avatars: false,
             redact_mode: false,
@@ -238,7 +235,6 @@ pub struct SettingsView {
     #[serde(flatten)]
     settings: Settings,
     launch_at_login: bool,
-    platform: &'static str,
     /// The language the window speaks: the chosen one, or the system's.
     lang: Lang,
     /// None until the page has read them, or when logged out.
@@ -325,7 +321,6 @@ pub fn update_settings<R: Runtime>(
         if let Err(err) = menu::apply_language(&app, lang) {
             eprintln!("could not change the menus' language: {err}");
         }
-        notify::apply_language(lang);
         if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
             let _ = window.set_title(webview::settings_title(lang));
         }
@@ -346,15 +341,6 @@ pub fn update_settings<R: Runtime>(
             || language_changed
         {
             let _ = window.eval(page_settings_script(&app, &settings));
-        }
-        if settings.mac_calls != previous.mac_calls {
-            // The call gate is patched as Facebook loads, so reload to apply
-            // it; the page's settings from when the window opened are older,
-            // so this one value goes to the reload through sessionStorage.
-            let _ = window.eval(format!(
-                "try {{ sessionStorage.setItem('fmess.macCalls', '{}'); }} catch {{}} location.reload();",
-                if settings.mac_calls { "1" } else { "0" }
-            ));
         }
         if settings.show_pinned_chats != previous.show_pinned_chats {
             let _ = window.eval(format!(
@@ -510,7 +496,6 @@ pub fn zoom_by<R: Runtime>(app: &AppHandle<R>, step: i32) {
 /// window's initialization script, and again after every page load.
 pub fn page_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> String {
     serde_json::json!({
-        "macCalls": settings.mac_calls,
         "blockTyping": settings.block_typing,
         "hideAvatars": settings.hide_avatars,
         "redactMode": settings.redact_mode,
@@ -547,9 +532,8 @@ pub fn set_custom_icon<R: Runtime>(app: &AppHandle<R>, on: bool) -> Result<(), S
     change(app, |settings| settings.custom_icon = on).map(drop)
 }
 
-/// Renames fMess's open windows and tray icon, and on Windows the name at the
-/// top of its notifications; the Dock, the menu bar and the Start menu keep
-/// the name it was installed with, and so do macOS's notifications.
+/// Renames Messa's open windows and tray icon, and on Windows the name at the
+/// top of its notifications; the Start menu keeps the name it was installed with.
 fn apply_app_name<R: Runtime>(app: &AppHandle<R>, name: &str) {
     for (label, window) in app.webview_windows() {
         if label != SETTINGS_WINDOW {
@@ -580,7 +564,6 @@ fn view<R: Runtime>(app: &AppHandle<R>, settings: Settings) -> SettingsView {
         lang: Lang::from_setting(settings.language.as_deref()),
         settings,
         launch_at_login: autostart_enabled(app),
-        platform: std::env::consts::OS,
         messenger: app.state::<MessengerPrefsState>().0.lock().unwrap().clone(),
     }
 }
@@ -672,5 +655,14 @@ mod tests {
         let parsed: Settings = serde_json::from_str("{\"zoom\": 1.0}").unwrap();
         assert!(!parsed.show_pinned_chats);
         assert!(parsed.pinned_chats.is_empty());
+    }
+
+    #[test]
+    fn deserializes_legacy_mac_calls_field() {
+        let parsed: Settings = serde_json::from_str(r#"{"zoom": 1.25, "macCalls": true}"#).unwrap();
+        assert_eq!(parsed.zoom, 1.25);
+        assert!(parsed.notifications);
+        let parsed_off: Settings = serde_json::from_str(r#"{"macCalls": false}"#).unwrap();
+        assert_eq!(parsed_off.zoom, 1.0);
     }
 }

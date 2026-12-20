@@ -54,9 +54,6 @@ fn main() {
     if probe_mode && !synthetic {
         probe::preflight_single_instance();
     }
-    // Before any web view exists: WebKit asks AppKit once, when it starts.
-    #[cfg(target_os = "macos")]
-    webview::prefer_overlay_scrollbars();
     let mut builder = tauri::Builder::default();
     if !synthetic {
         builder = builder
@@ -118,7 +115,6 @@ fn main() {
             fonts::remove_font,
             icon::choose_app_icon,
             icon::reset_app_icon,
-            webview::set_viewer_open,
             menu::show_account_menu,
             menu::menu_shortcut,
             recover::restart_for_stuck_chats,
@@ -148,7 +144,7 @@ fn main() {
                     return;
                 }
                 if settings::current(window.app_handle()).close_to_tray {
-                    // Keep running in the tray and Dock so messages keep arriving.
+                    // Keep running in the tray so messages keep arriving.
                     api.prevent_close();
                     let _ = window.hide();
                 } else {
@@ -158,12 +154,7 @@ fn main() {
         })
         .build(context)
         .expect("failed to build Messa")
-        .run(|_app, _event| {
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = _event {
-                show_main_window(_app);
-            }
-        });
+        .run(|_, _| {});
 }
 
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {

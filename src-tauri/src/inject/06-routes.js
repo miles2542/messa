@@ -23,9 +23,6 @@
       if (inViewer) viewerCloseTimer = setInterval(() => (placeViewerClose(), dropStaleZoom()), 100);
       else resetZoom();
       listenForViewerWheel(inViewer);
-      // On macOS fMess gives the photo/video viewer a regular title bar, so
-      // the viewer lays itself out below the window buttons as in a browser.
-      setTimeout(() => window.__TAURI_INTERNALS__?.invoke('set_viewer_open', { open: inViewer }).catch(() => {}));
     }
     if (location.pathname !== lastPath) {
       // /t/<id> and /e2ee/t/<id> are the same chat (Facebook goes from one

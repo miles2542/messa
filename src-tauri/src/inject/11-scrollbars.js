@@ -1,12 +1,8 @@
-  // Scroll bars like macOS overlay scroll bars. On macOS fMess asks AppKit for
-  // them (AppleShowScrollBars, see main.rs); WebKit then draws them itself and
-  // moves them on its scrolling thread, in step with the content, and the page
-  // only makes them thin (which also sets aside Facebook's own
-  // ::-webkit-scrollbar styling). Where the page gets classic scroll bars
-  // instead (Windows), they would be always-on grey tracks that take room from
-  // the content (selected chats stopped short of the edge), so the page hides
-  // them and floats a thin indicator over the scrolling pane while it moves.
-  // Call windows keep WebKit's. Wheel and trackpad scrolling are unchanged.
+  // Overlay scroll bars. Where the page gets classic scroll bars (Windows),
+  // they would be always-on grey tracks that take room from the content
+  // (selected chats stopped short of the edge), so the page hides them and
+  // floats a thin indicator over the scrolling pane while it moves.
+  // Call windows keep default scroll bars. Wheel and trackpad scrolling are unchanged.
   const MAIN = 'data-fmess-main';
   const OVERLAY = 'data-fmess-overlay-scrollbars';
   let overlayScrollbars = false;

@@ -130,7 +130,7 @@
 
   // A theme can also ask for a search box of its own (--fmess-search-box: 1
   // on :root; the Teams look's is in its title bar): a button that focuses
-  // Messenger's search field, as ⌘K does, for the theme to show. It carries
+  // Messenger's search field, as Ctrl+K does, for the theme to show. It carries
   // the field's placeholder, so it reads in Facebook's language.
   const SEARCH_BOX = 'fmess-search-box';
   setInterval(() => {

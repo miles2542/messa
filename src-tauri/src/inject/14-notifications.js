@@ -83,12 +83,11 @@
   // or just after, as it first asks whether its sounds are on. When that
   // sound just played, the notification stays quiet; when the notification
   // rings, it holds Messenger's sound back for a moment. Either way a message
-  // rings once. macOS and Linux notifications stay silent, with Messenger's
+  // rings once. Outside Windows, notifications stay silent, with Messenger's
   // sound.
-  // Live checks on a Mac decide as on Windows (window.__fmessRingAnywhere).
   const ringsHere = /^Win/.test(navigator.platform);
   const shouldRing = async (notification) => {
-    if (!(ringsHere || (window.__fmessDebug && window.__fmessRingAnywhere)) || notification.silent || messengerPrefs?.soundsOn === false || isMuted()) return false;
+    if (!ringsHere || notification.silent || messengerPrefs?.soundsOn === false || isMuted()) return false;
     const sound = lastSound;
     const rings = Date.now() - sound.at > 3000 || !(await within(sound.played, 1500));
     if (rings) quietSoundsUntil = Date.now() + 3000;
@@ -206,10 +205,9 @@
         : query(descriptor);
   }
 
-  // facebook.com only notifies through Web Push, which embedded WebKit lacks,
-  // so new messages never reach the shim above. fMess calls this instead when
-  // the unread count in the title goes up while the window is in the
-  // background, and it notifies about the newest chat in the list.
+  // Fallback notification when Messenger does not raise one itself. Messa
+  // calls this when the unread count goes up while the window is in the
+  // background, and notifies about the newest chat in the list.
   // A chat row reads "<name> <preview> · <age>" on screen. It also carries
   // text only screen readers get, clipped to 1px: "Active now" before the name,
   // and "Unread message:" after it when the chat is unread. Emoji are images.
@@ -234,7 +232,7 @@
   // the test behind a row's "Unread message:" (MWPIsThreadUnread), and muted
   // chats are left out, as the badge on Facebook's top bar leaves them out
   // (MWChatBadgeCountUpdates): a busy muted group would otherwise keep the
-  // Dock badge up. A chat missing from Messenger's copy falls back to the
+  // taskbar badge up. A chat missing from Messenger's copy falls back to the
   // row's hidden text.
   const isMutedChat = (chat) => {
     const until = int64(chat.muteExpireTimeMs);

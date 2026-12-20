@@ -2,14 +2,8 @@
   // dialogs and in the fields can be selected, as in a native app; the chat
   // list can't. (Only messages could at first, which kept the pinned
   // message's text, an address say, from being copied.)
-  // A double or triple click selects a whole message and the break after it,
-  // and WebKit then fills the space under its last line down to the edge of
-  // the bubble, or across the chat; it fills only what can be selected
-  // (Facebook marks every layer selectable, and wraps messages in more of
-  // them now and then: the rule used to cover [data-message-id] only, then
-  // rows gained a full-width role="article" around it). And Select All (⌘A)
-  // outside a field selected the whole page: the chat list, the tabs, the
-  // header, the details, all in bands.
+  // And Select All (Ctrl+A) outside a field selected the whole page: the chat
+  // list, the tabs, the header, the details, all in bands.
   const selectStyle = document.createElement('style');
   selectStyle.textContent = `
     html[${CHATS}] body,
@@ -27,7 +21,7 @@
   document.addEventListener(
     'keydown',
     (event) => {
-      if (event.code !== 'KeyA' || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (event.code !== 'KeyA' || !event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       if (!document.documentElement.hasAttribute(CHATS)) return;
       if (event.target instanceof Element && event.target.closest('input, textarea, [contenteditable="true"]')) return;
       event.preventDefault();
@@ -89,12 +83,6 @@
     },
     true,
   );
-  if (titleBarInset) {
-    const dragStrip = document.createElement('div');
-    dragStrip.setAttribute('data-tauri-drag-region', '');
-    dragStrip.style.cssText = `position: fixed; inset: 0 0 auto 0; height: ${inset}; z-index: 2147483647;`;
-    withRoot((root) => root.append(dragStrip));
-  }
   // Double-clicking empty space in a message row initiates a reply to that
   // message, as in Zalo PC. Double-clicking text selects words as usual.
   const REPLY_LABEL = /(?:^|\s|\b)(?:reply|trả lời|répondre|responder|antworten|rispondi|ответить)|返信|답장|回复|回覆/i;
