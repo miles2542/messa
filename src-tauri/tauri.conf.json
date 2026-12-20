@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "fMess",
+  "productName": "Messa",
   "version": "0.1.39",
-  "identifier": "io.github.toanbku.fmess",
+  "identifier": "io.github.miles2542.messa",
   "build": {
     "frontendDist": "../ui"
   },
@@ -17,8 +17,8 @@
     "targets": "all",
     "category": "SocialNetworking",
     "shortDescription": "Unofficial desktop app for Messenger on the web",
-    "longDescription": "fMess wraps Messenger on the web in a small native window with notifications, an unread badge and a tray icon. Not affiliated with Meta.",
-    "copyright": "© 2026 fMess contributors. Messenger is a trademark of Meta Platforms, Inc.",
+    "longDescription": "Messa wraps Messenger on the web in a small native window with notifications, an unread badge and a tray icon. Based on fMess. Not affiliated with Meta.",
+    "copyright": "© 2026 Messa & fMess contributors. Messenger is a trademark of Meta Platforms, Inc.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

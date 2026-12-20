@@ -1,5 +1,5 @@
 [package]
-name = "fmess"
+name = "messa"
 version = "0.1.39"
 description = "Unofficial desktop client for Messenger on the web"
 authors = ["toanbku"]

@@ -25,7 +25,7 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) {
     let (name, profile) = AUTHOR;
     let site = WEBSITE.trim_start_matches("https://");
     let repo = REPOSITORY.trim_start_matches("https://");
-    let text = format!("{}\n{site} · {repo}", made_by(i18n::current(app), name));
+    let text = format!("{}\n{site} · {repo}", based_on(i18n::current(app), name));
     // NSString ranges count UTF-16 units.
     let range_of = |part: &str| {
         let start = text.find(part).expect("part of the text");
@@ -67,10 +67,10 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) {
     let (name, _) = AUTHOR;
     let handle = app.clone();
     app.dialog()
-        .message(format!("{version}\n\n{}\n{WEBSITE}", made_by(lang, name)))
-        .title("fMess")
+        .message(format!("{version}\n\n{}\n{WEBSITE}", based_on(lang, name)))
+        .title("Messa")
         .buttons(MessageDialogButtons::OkCancelCustom(
-            i18n::pick(lang, "Open GitHub", "Mở GitHub").into(),
+            i18n::pick(lang, "Open fMess GitHub", "Mở GitHub fMess").into(),
             i18n::pick(lang, "Close", "Đóng").into(),
         ))
         .show(move |open| {
@@ -82,10 +82,10 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) {
         });
 }
 
-/// The credits' first line, naming the author.
-fn made_by(lang: Lang, name: &str) -> String {
+/// The credits' first line, attributing upstream fMess and its author.
+fn based_on(lang: Lang, name: &str) -> String {
     match lang {
-        Lang::En => format!("Made with ♥ by {name}"),
-        Lang::Vi => format!("Được làm với ♥ bởi {name}"),
+        Lang::En => format!("Based on fMess by {name}"),
+        Lang::Vi => format!("Dựa trên fMess của {name}"),
     }
 }

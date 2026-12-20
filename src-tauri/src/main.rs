@@ -55,7 +55,12 @@ fn main() {
                 .with_filter(|label| !label.starts_with(webview::POPUP_PREFIX))
                 .build(),
         )
-        .plugin(tauri_plugin_autostart::Builder::new().arg(AUTOSTART_ARG).build())
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .app_name("Messa")
+                .arg(AUTOSTART_ARG)
+                .build(),
+        )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -120,7 +125,7 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("failed to build fMess")
+        .expect("failed to build Messa")
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {

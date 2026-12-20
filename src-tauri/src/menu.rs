@@ -81,14 +81,14 @@ fn tray_menu<R: Runtime>(app: &AppHandle<R>, lang: Lang) -> tauri::Result<Menu<R
     Menu::with_items(
         app,
         &[
-            &MenuItem::with_id(app, SHOW, t("Show fMess", "Mở fMess"), true, None::<&str>)?,
+            &MenuItem::with_id(app, SHOW, t("Show Messa", "Mở Messa"), true, None::<&str>)?,
             &MenuItem::with_id(app, MESSAGES, t("Open Chats", "Mở đoạn chat"), true, None::<&str>)?,
             &MenuItem::with_id(app, RELOAD, t("Reload", "Tải lại"), true, None::<&str>)?,
             &MenuItem::with_id(app, SETTINGS, t("Settings…", "Cài đặt…"), true, None::<&str>)?,
             &MenuItem::with_id(app, CHECK_FOR_UPDATES, t("Check for Updates…", "Kiểm tra cập nhật…"), true, None::<&str>)?,
-            &MenuItem::with_id(app, ABOUT, t("About fMess", "Giới thiệu về fMess"), true, None::<&str>)?,
+            &MenuItem::with_id(app, ABOUT, t("About Messa", "Giới thiệu về Messa"), true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, QUIT, t("Quit fMess", "Thoát fMess"), true, None::<&str>)?,
+            &MenuItem::with_id(app, QUIT, t("Quit Messa", "Thoát Messa"), true, None::<&str>)?,
         ],
     )
 }
@@ -109,17 +109,17 @@ fn app_menu<R: Runtime>(app: &AppHandle<R>, lang: Lang) -> tauri::Result<Menu<R>
         &app.package_info().name,
         true,
         &[
-            &MenuItem::with_id(app, ABOUT, t("About fMess", "Giới thiệu về fMess"), true, None::<&str>)?,
+            &MenuItem::with_id(app, ABOUT, t("About Messa", "Giới thiệu về Messa"), true, None::<&str>)?,
             &MenuItem::with_id(app, CHECK_FOR_UPDATES, t("Check for Updates…", "Kiểm tra cập nhật…"), true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, SETTINGS, t("Settings…", "Cài đặt…"), true, Some("CmdOrCtrl+,"))?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, Some(t("Services", "Dịch vụ")))?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::hide(app, Some(t("Hide fMess", "Ẩn fMess")))?,
+            &PredefinedMenuItem::hide(app, Some(t("Hide Messa", "Ẩn Messa")))?,
             &PredefinedMenuItem::hide_others(app, Some(t("Hide Others", "Ẩn các ứng dụng khác")))?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::quit(app, Some(t("Quit fMess", "Thoát fMess")))?,
+            &PredefinedMenuItem::quit(app, Some(t("Quit Messa", "Thoát Messa")))?,
         ],
     )?;
     let file = Submenu::with_items(

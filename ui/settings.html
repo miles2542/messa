@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>fMess Settings</title>
+<title>Messa Settings</title>
 <style>
   :root {
     --bg: #f2f2f7;
@@ -178,7 +178,7 @@
   <div class="group">
     <label class="row">
       <span class="label"><span data-i18n="language">Language</span>
-        <span class="hint" data-i18n="languageHint">fMess's own menus and windows. Messenger follows your Facebook account.</span>
+        <span class="hint" data-i18n="languageHint">Messa's own menus and windows. Messenger follows your Facebook account.</span>
       </span>
       <select data-key="language">
         <option value="" data-i18n="automatic">Automatic</option>
@@ -193,7 +193,7 @@
       <span class="switch"><input type="checkbox" data-key="spellCheck"><span></span></span>
     </label>
     <label class="row">
-      <span class="label" data-i18n="launchAtLogin">Open fMess at login</span>
+      <span class="label" data-i18n="launchAtLogin">Open Messa at login</span>
       <span class="switch"><input type="checkbox" data-key="launchAtLogin"><span></span></span>
     </label>
     <label class="row" data-needs="launchAtLogin">
@@ -204,7 +204,7 @@
     </label>
     <label class="row">
       <span class="label"><span data-i18n="closeToTray">Keep running when the window is closed</span>
-        <span class="hint" data-i18n="closeToTrayHint">fMess stays in the <span data-tray></span> so messages still arrive.</span>
+        <span class="hint" data-i18n="closeToTrayHint">Messa stays in the <span data-tray></span> so messages still arrive.</span>
       </span>
       <span class="switch"><input type="checkbox" data-key="closeToTray"><span></span></span>
     </label>
@@ -251,7 +251,7 @@
       <button type="button" data-open="" data-i18n="open">Open…</button>
     </div>
   </div>
-  <p class="note" data-messenger-missing data-i18n="messengerMissing" hidden>These belong to your Messenger account. Open fMess's window and sign in to change them here.</p>
+  <p class="note" data-messenger-missing data-i18n="messengerMissing" hidden>These belong to your Messenger account. Open Messa's window and sign in to change them here.</p>
 
   <h2 data-i18n="chats">Chats</h2>
   <div class="group">
@@ -345,13 +345,13 @@
     <div class="themes" id="themes" role="radiogroup" aria-label="Theme" data-i18n-label="theme"></div>
     <label class="row">
       <span class="label"><span data-i18n="themeIcon">App icon follows the theme</span>
-        <span class="hint" data-i18n="themeIconHint">With Zalo, WhatsApp or Teams, the icon shows that app's logo with an fMess badge.</span>
+        <span class="hint" data-i18n="themeIconHint">With Zalo, WhatsApp or Teams, the icon shows that app's logo with a Messa badge.</span>
       </span>
       <span class="switch"><input type="checkbox" data-key="themeIcon"><span></span></span>
     </label>
     <div class="row">
       <span class="label"><span data-i18n="appIcon">App icon</span>
-        <span class="hint" data-i18n="appIconHint">Use your own .png or .ico picture as fMess's icon in the Dock, taskbar and tray. The loading screen shows it from the next start.</span>
+        <span class="hint" data-i18n="appIconHint">Use your own .png or .ico picture as Messa's icon in the Dock, taskbar and tray. The loading screen shows it from the next start.</span>
       </span>
       <span class="controls">
         <button type="button" id="choose-icon" data-i18n="choose">Choose…</button>
@@ -360,9 +360,9 @@
     </div>
     <label class="row">
       <span class="label"><span data-i18n="appName">App name</span>
-        <span class="hint" data-i18n="appNameHint">Shown on fMess's windows and tray icon, and on Windows at the top of its notifications. The Dock, menu bar, Start menu and Finder keep the name fMess, as do notifications on a Mac.</span>
+        <span class="hint" data-i18n="appNameHint">Shown on Messa's windows and tray icon, and on Windows at the top of its notifications. The Dock, menu bar, Start menu and Finder keep the name Messa, as do notifications on a Mac.</span>
       </span>
-      <input type="text" data-key="appName" placeholder="fMess" maxlength="40" spellcheck="false" autocomplete="off">
+      <input type="text" data-key="appName" placeholder="Messa" maxlength="40" spellcheck="false" autocomplete="off">
     </label>
     <label class="row">
       <span class="label"><span data-i18n="hideAvatars">Hide profile pictures</span>
@@ -410,15 +410,15 @@
   const VI = {
     general: 'Chung',
     language: 'Ngôn ngữ',
-    languageHint: 'Menu và cửa sổ của fMess. Messenger theo ngôn ngữ tài khoản Facebook.',
+    languageHint: 'Menu và cửa sổ của Messa. Messenger theo ngôn ngữ tài khoản Facebook.',
     spellCheck: 'Kiểm tra chính tả',
     spellCheckHint: 'Tự động gạch chân đỏ những từ gõ sai. Nếu gõ tiếng Việt đúng mà vẫn bị gạch, bạn chỉ cần tắt tính năng này đi.',
     automatic: 'Tự động',
-    launchAtLogin: 'Mở fMess khi đăng nhập máy',
+    launchAtLogin: 'Mở Messa khi đăng nhập máy',
     startHidden: 'Mở ở chế độ chạy nền',
-    startHiddenHint: 'Khi tự mở lúc đăng nhập, fMess nằm ở <span data-tray></span> thay vì hiện cửa sổ.',
+    startHiddenHint: 'Khi tự mở lúc đăng nhập, Messa nằm ở <span data-tray></span> thay vì hiện cửa sổ.',
     closeToTray: 'Vẫn chạy khi đóng cửa sổ',
-    closeToTrayHint: 'fMess nằm ở <span data-tray></span> nên vẫn nhận được tin nhắn.',
+    closeToTrayHint: 'Messa nằm ở <span data-tray></span> nên vẫn nhận được tin nhắn.',
     updates: 'Cập nhật',
     updatesHint: 'Có bản mới sẽ tự báo, không muốn chờ thì bấm kiểm tra ngay.',
     checkNow: 'Kiểm tra ngay',
@@ -439,7 +439,7 @@
     morePrefs: 'Tuỳ chọn khác của Messenger',
     morePrefsHint: 'Thanh toán, gửi tin nhắn và chặn.',
     open: 'Mở…',
-    messengerMissing: 'Các mục này thuộc tài khoản Messenger của bạn. Mở cửa sổ fMess và đăng nhập để chỉnh ở đây.',
+    messengerMissing: 'Các mục này thuộc tài khoản Messenger của bạn. Mở cửa sổ Messa và đăng nhập để chỉnh ở đây.',
     chats: 'Đoạn chat',
     showPinnedChats: 'Hiện đoạn chat đã ghim',
     showPinnedChatsHint: 'Ghim các đoạn chat đã ghim trên điện thoại và trên máy này lên đầu danh sách. Tải lại Messenger để áp dụng.',
@@ -465,13 +465,13 @@
     add: 'Thêm…',
     remove: 'Xoá',
     themeIcon: 'Biểu tượng ứng dụng theo theme',
-    themeIconHint: 'Với Zalo, WhatsApp hoặc Teams, biểu tượng là logo của app đó kèm huy hiệu fMess.',
+    themeIconHint: 'Với Zalo, WhatsApp hoặc Teams, biểu tượng là logo của app đó kèm huy hiệu Messa.',
     appIcon: 'Biểu tượng ứng dụng',
-    appIconHint: 'Dùng ảnh .png hoặc .ico của bạn làm biểu tượng fMess trên Dock, thanh tác vụ và khay hệ thống. Màn hình chờ sẽ đổi theo từ lần mở app sau.',
+    appIconHint: 'Dùng ảnh .png hoặc .ico của bạn làm biểu tượng Messa trên Dock, thanh tác vụ và khay hệ thống. Màn hình chờ sẽ đổi theo từ lần mở app sau.',
     choose: 'Chọn…',
     reset: 'Đặt lại',
     appName: 'Tên ứng dụng',
-    appNameHint: 'Tên hiện trên cửa sổ, khay hệ thống, và trên Windows là tên ở đầu mỗi thông báo. Dock, thanh menu, menu Start, Finder và thông báo trên Mac vẫn giữ tên fMess.',
+    appNameHint: 'Tên hiện trên cửa sổ, khay hệ thống, và trên Windows là tên ở đầu mỗi thông báo. Dock, thanh menu, menu Start, Finder và thông báo trên Mac vẫn giữ tên Messa.',
     hideAvatars: 'Ẩn ảnh đại diện',
     hideAvatarsHint: 'Chỉ hiện chữ cái đầu của tên, tiện khi người khác nhìn thấy màn hình.',
     darkMode: 'Chế độ tối',
@@ -489,7 +489,7 @@
   function translate() {
     const words = lang === 'vi' ? VI : {};
     document.documentElement.lang = lang;
-    document.title = say('fMess Settings', 'Cài đặt fMess');
+    document.title = say('Messa Settings', 'Cài đặt Messa');
     for (const el of document.querySelectorAll('[data-i18n]')) {
       if (!english.has(el)) english.set(el, el.innerHTML);
       el.innerHTML = words[el.dataset.i18n] ?? english.get(el);
@@ -784,8 +784,8 @@
     invoke('test_notification').then(
       () => {
         result.textContent = say(
-          'Sent. If nothing appeared, check that notifications are allowed for fMess in your system settings.',
-          'Đã gửi. Nếu không thấy gì, hãy xem fMess đã được phép gửi thông báo trong cài đặt hệ thống chưa.',
+          'Sent. If nothing appeared, check that notifications are allowed for Messa in your system settings.',
+          'Đã gửi. Nếu không thấy gì, hãy xem Messa đã được phép gửi thông báo trong cài đặt hệ thống chưa.',
         );
       },
       (err) => { result.textContent = say(`Couldn't send: ${err}`, `Không gửi được: ${err}`); },
@@ -797,7 +797,7 @@
     invoke('check_for_updates').catch(showError);
   });
   invoke('plugin:app|version').then((version) => {
-    document.getElementById('version').textContent = `fMess ${version}.`;
+    document.getElementById('version').textContent = `Messa ${version}.`;
   }, () => {});
   invoke('get_settings').then(render, (err) => { errorBox.textContent = String(err); });
   // Messenger's preferences may change while this is
