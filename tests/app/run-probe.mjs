@@ -42,8 +42,12 @@ function fail(message, code = EXIT_ERROR) {
 function parseArgs(argv) {
   const opts = {
     probe: null,
+    steps: null,
+    window: null,
     out: null,
     snapshot: null,
+    redact: false,
+    perfMetrics: false,
     ready: null,
     delay: null,
     wait: 60,
@@ -55,6 +59,10 @@ function parseArgs(argv) {
     focus: false,
     queueWait: 120,
     exe: DEFAULT_EXE,
+    testUrl: null,
+    testProfile: null,
+    testAccount: null,
+    testAumid: null,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -68,16 +76,45 @@ function parseArgs(argv) {
       case '--probe':
         opts.probe = path.resolve(next());
         break;
+      case '--steps':
+        opts.steps = path.resolve(next());
+        break;
+      case '--window': {
+        const val = next().toLowerCase();
+        if (!['main', 'settings'].includes(val)) {
+          fail(`invalid --window value "${val}" (expected main|settings)`);
+        }
+        opts.window = val;
+        break;
+      }
       case '--out':
         opts.out = path.resolve(next());
         break;
       case '--snapshot':
         opts.snapshot = path.resolve(next());
         break;
+      case '--redact':
+        opts.redact = true;
+        break;
+      case '--perf-metrics':
+        opts.perfMetrics = true;
+        break;
+      case '--test-url':
+        opts.testUrl = next();
+        break;
+      case '--test-profile':
+        opts.testProfile = path.resolve(next());
+        break;
+      case '--test-account':
+        opts.testAccount = next();
+        break;
+      case '--test-aumid':
+        opts.testAumid = next();
+        break;
       case '--ready': {
         const val = next().toLowerCase();
-        if (!['chats', 'any', 'none'].includes(val)) {
-          fail(`invalid --ready value "${val}" (expected chats|any|none)`);
+        if (!['chats', 'any', 'none', 'settings'].includes(val)) {
+          fail(`invalid --ready value "${val}" (expected chats|any|none|settings)`);
         }
         opts.ready = val;
         break;
@@ -135,7 +172,15 @@ function parseArgs(argv) {
     }
   }
 
-  if (!opts.probe) fail('missing required --probe <file.js>');
+  if (!opts.probe && !opts.steps) {
+    fail('missing required --probe <file.js> or --steps <steps.json>');
+  }
+  if (opts.probe && opts.steps) {
+    fail('pass either --probe or --steps, not both');
+  }
+  if ((opts.testUrl && !opts.testProfile) || (!opts.testUrl && opts.testProfile)) {
+    fail('both --test-url and --test-profile must be provided together', EXIT_COLLISION);
+  }
   return opts;
 }
 
@@ -237,9 +282,17 @@ function buildSanitizedEnv(opts, outPath, runId) {
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (key.startsWith('FMESS_') || key.startsWith('MESSA_')) continue;
+    if (
+      key.toUpperCase() === 'WEBVIEW2_USER_DATA_FOLDER' ||
+      key.toUpperCase() === 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'
+    ) {
+      continue;
+    }
     if (value !== undefined) env[key] = value;
   }
-  env.MESSA_PROBE = opts.probe;
+  if (opts.probe !== null) env.MESSA_PROBE = opts.probe;
+  if (opts.steps !== null) env.MESSA_PROBE_STEPS = opts.steps;
+  if (opts.window !== null) env.MESSA_PROBE_WINDOW = opts.window;
   env.MESSA_PROBE_OUT = outPath;
   env.MESSA_PROBE_EXIT = '1';
   env.MESSA_PROBE_RUN_ID = runId;
@@ -251,8 +304,14 @@ function buildSanitizedEnv(opts, outPath, runId) {
   if (opts.maxReloads !== null) env.MESSA_PROBE_MAX_RELOADS = String(opts.maxReloads);
   if (opts.windowSize !== null) env.MESSA_WINDOW_SIZE = opts.windowSize;
   if (opts.snapshot !== null) env.MESSA_SNAPSHOT = opts.snapshot;
+  if (opts.redact) env.MESSA_SNAPSHOT_REDACT = '1';
+  if (opts.perfMetrics) env.MESSA_PROBE_PERF_METRICS = '1';
   if (opts.noInject) env.MESSA_NO_INJECT = '1';
   if (opts.observePaint) env.MESSA_PROBE_OBSERVE_PAINT = '1';
+  if (opts.testUrl !== null) env.MESSA_TEST_URL = opts.testUrl;
+  if (opts.testProfile !== null) env.MESSA_TEST_PROFILE = opts.testProfile;
+  if (opts.testAccount !== null) env.MESSA_TEST_ACCOUNT = opts.testAccount;
+  if (opts.testAumid !== null) env.MESSA_TEST_AUMID = opts.testAumid;
   return env;
 }
 
@@ -276,7 +335,10 @@ async function run() {
     if (err?.code !== 'ENOENT') throw err;
   }
 
-  await acquireLock(opts.queueWait, runId);
+  const synthetic = Boolean(opts.testUrl && opts.testProfile);
+  if (!synthetic) {
+    await acquireLock(opts.queueWait, runId);
+  }
   let child = null;
   let logStream = null;
   let outerTimer = null;
@@ -284,15 +346,17 @@ async function run() {
   let exitCode = EXIT_ERROR;
 
   try {
-    const running = findRunningMessaProcesses();
-    if (running.length > 0) {
-      const desc = running
-        .map((p) => `PID ${p.ProcessId}${p.ExecutablePath ? ` (${p.ExecutablePath})` : ''}`)
-        .join(', ');
-      throw new ExitError(
-        `refusing to run probe while interactive messa.exe is already running: ${desc}. Close it manually first.`,
-        EXIT_COLLISION,
-      );
+    if (!synthetic) {
+      const running = findRunningMessaProcesses();
+      if (running.length > 0) {
+        const desc = running
+          .map((p) => `PID ${p.ProcessId}${p.ExecutablePath ? ` (${p.ExecutablePath})` : ''}`)
+          .join(', ');
+        throw new ExitError(
+          `refusing to run probe while interactive messa.exe is already running: ${desc}. Close it manually first.`,
+          EXIT_COLLISION,
+        );
+      }
     }
 
     const env = buildSanitizedEnv(opts, outPath, runId);
@@ -375,7 +439,7 @@ async function run() {
   } finally {
     if (outerTimer) clearTimeout(outerTimer);
     if (logStream) logStream.end();
-    releaseLock(runId);
+    if (!synthetic) releaseLock(runId);
   }
   process.exit(exitCode);
 }

@@ -13,6 +13,8 @@ mod notify;
 mod recover;
 #[cfg(debug_assertions)]
 mod probe;
+#[cfg(debug_assertions)]
+mod test_env;
 mod settings;
 mod themes;
 mod webview;
@@ -33,6 +35,15 @@ fn main() {
     if !webview2::check() {
         return;
     }
+    // Validate synthetic test environment BEFORE any Tauri plugin initializes
+    // so invalid/partial overrides can never fall through to the live profile.
+    #[cfg(debug_assertions)]
+    let test_env = test_env::init_from_env();
+    #[cfg(debug_assertions)]
+    let synthetic = test_env.is_some();
+    #[cfg(not(debug_assertions))]
+    let synthetic = false;
+
     // Before creating Tauri or acquiring the single-instance mutex, fail fast
     // if another Messa instance already holds it during probe runs.
     #[cfg(debug_assertions)]
@@ -40,30 +51,41 @@ fn main() {
     #[cfg(not(debug_assertions))]
     let probe_mode = false;
     #[cfg(debug_assertions)]
-    if probe_mode {
+    if probe_mode && !synthetic {
         probe::preflight_single_instance();
     }
     // Before any web view exists: WebKit asks AppKit once, when it starts.
     #[cfg(target_os = "macos")]
     webview::prefer_overlay_scrollbars();
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            show_main_window(app)
-        }))
-        .plugin(
-            tauri_plugin_window_state::Builder::default()
-                // Closing only hides the window, so never restore it hidden.
-                .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
-                // Not popups: they open centred on fMess's window anyway. On
-                // Windows restoring one froze fMess. A popup is built on the
-                // main thread, inside WebView2's new-window callback, and this
-                // plugin moved it while Tauri held its plugin lock; the move's
-                // own window events then waited for that lock forever. Labels
-                // start again at popup-1 each run, so every call after the
-                // first one closed hung.
-                .with_filter(move |label| !probe_mode && !label.starts_with(webview::POPUP_PREFIX))
-                .build(),
-        )
+    let mut builder = tauri::Builder::default();
+    if !synthetic {
+        builder = builder
+            .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+                show_main_window(app)
+            }))
+            .plugin(
+                tauri_plugin_window_state::Builder::default()
+                    // Closing only hides the window, so never restore it hidden.
+                    .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
+                    // Not popups: they open centred on fMess's window anyway. On
+                    // Windows restoring one froze fMess. A popup is built on the
+                    // main thread, inside WebView2's new-window callback, and this
+                    // plugin moved it while Tauri held its plugin lock; the move's
+                    // own window events then waited for that lock forever. Labels
+                    // start again at popup-1 each run, so every call after the
+                    // first one closed hung.
+                    .with_filter(move |label| !probe_mode && !label.starts_with(webview::POPUP_PREFIX))
+                    .build(),
+            );
+    }
+    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+    let mut context = tauri::generate_context!();
+    #[cfg(debug_assertions)]
+    if let Some(env) = test_env {
+        context.config_mut().app.app_directories_override =
+            Some(tauri::utils::config::AppDirectoriesOverride::Root(env.profile.clone()));
+    }
+    builder
         .plugin(
             tauri_plugin_autostart::Builder::new()
                 .app_name("Messa")
@@ -107,6 +129,10 @@ fn main() {
             let settings = settings::init(handle);
             #[cfg(windows)]
             notify::register_app_id(handle, settings.app_name());
+            #[cfg(debug_assertions)]
+            if let Some(env) = test_env::active() {
+                handle.add_capability(env.capability_json())?;
+            }
             handle.set_theme(settings::messenger_theme(settings.messenger_dark_mode.as_deref()));
             webview::create_main_window(handle, &settings)?;
             menu::install(handle)?;
@@ -130,7 +156,7 @@ fn main() {
                 }
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("failed to build Messa")
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]

@@ -40,6 +40,10 @@ const TITLE_BAR_INSET: u32 = if cfg!(target_os = "macos") { 28 } else { 0 };
 static PAGE_ARRIVED: AtomicBool = AtomicBool::new(false);
 
 pub fn messages_url() -> Url {
+    #[cfg(debug_assertions)]
+    if let Some(env) = crate::test_env::active() {
+        return env.url.clone();
+    }
     Url::parse(MESSAGES_URL).expect("MESSAGES_URL is valid")
 }
 
@@ -398,9 +402,19 @@ fn open_popup<R: Runtime>(
     url: Url,
     features: NewWindowFeatures,
 ) -> NewWindowResponse<R> {
-    if !links::opens_in_app(&url) {
-        #[cfg(debug_assertions)]
+    #[cfg(debug_assertions)]
+    if let Some(env) = crate::test_env::active() {
+        if !env.origin_allowed(&url) {
+            eprintln!("[nav] popup blocked {}", crate::probe::loggable(&url));
+            return NewWindowResponse::Deny;
+        }
+    } else if !links::opens_in_app(&url) {
         eprintln!("[popup] opened externally {}", crate::probe::loggable(&url));
+        links::open_external(app, &url);
+        return NewWindowResponse::Deny;
+    }
+    #[cfg(not(debug_assertions))]
+    if !links::opens_in_app(&url) {
         links::open_external(app, &url);
         return NewWindowResponse::Deny;
     }

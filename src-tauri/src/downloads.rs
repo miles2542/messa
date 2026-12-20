@@ -24,6 +24,16 @@ pub fn handle<R: Runtime>(webview: Webview<R>, event: DownloadEvent<'_>) -> bool
     match event {
         DownloadEvent::Requested { url, destination } => {
             #[cfg(debug_assertions)]
+            if let Some(env) = crate::test_env::active() {
+                let name = destination
+                    .file_name()
+                    .map(|n| n.to_os_string())
+                    .unwrap_or_else(|| "download".into());
+                let dir = env.profile.join("downloads");
+                let _ = std::fs::create_dir_all(&dir);
+                *destination = dir.join(name);
+            }
+            #[cfg(debug_assertions)]
             eprintln!("[download] started, to {}", destination.display());
             SAVING.lock().unwrap().push((url.to_string(), destination.clone()));
         }
@@ -72,6 +82,11 @@ pub fn show_download<R: Runtime>(app: AppHandle<R>, id: usize) {
     let Some(path) = SAVED.lock().unwrap().get(id).cloned() else {
         return;
     };
+    #[cfg(debug_assertions)]
+    if crate::test_env::is_active() {
+        eprintln!("[download] suppressed reveal in synthetic mode: {}", path.display());
+        return;
+    }
     if let Err(err) = app.opener().reveal_item_in_dir(&path) {
         eprintln!("could not show {}: {err}", path.display());
     }

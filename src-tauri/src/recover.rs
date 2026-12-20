@@ -18,7 +18,7 @@ const RESTART_EVERY_SECS: u64 = 30 * 60;
 #[tauri::command]
 pub fn restart_for_stuck_chats<R: Runtime>(app: AppHandle<R>, reason: String) -> bool {
     #[cfg(debug_assertions)]
-    if crate::probe::is_probe_mode() {
+    if crate::probe::is_probe_mode() || crate::test_env::is_active() {
         eprintln!("[probe] suppressed restart: {reason}");
         return false;
     }

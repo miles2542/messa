@@ -161,6 +161,10 @@ fn is_facebook_cookie_domain(domain: Option<&str>) -> bool {
 }
 
 fn logged_in_account<R: Runtime>(window: &WebviewWindow<R>) -> Result<Option<String>, String> {
+    #[cfg(debug_assertions)]
+    if let Some(env) = crate::test_env::active() {
+        return Ok(Some(env.account.clone()));
+    }
     let cookies = window.cookies().map_err(|err| err.to_string())?;
     Ok(cookies.into_iter().find_map(|c| {
         (c.name() == "c_user"
@@ -260,6 +264,34 @@ pub fn get_settings<R: Runtime>(app: AppHandle<R>) -> SettingsView {
     view(&app, current(&app))
 }
 
+#[cfg(debug_assertions)]
+static SYNTHETIC_AUTOSTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn autostart_enabled<R: Runtime>(app: &AppHandle<R>) -> bool {
+    #[cfg(debug_assertions)]
+    if crate::test_env::is_active() {
+        return SYNTHETIC_AUTOSTART.load(std::sync::atomic::Ordering::Relaxed);
+    }
+    app.autolaunch().is_enabled().unwrap_or(false)
+}
+
+fn apply_autostart<R: Runtime>(app: &AppHandle<R>, enable: bool, lang: Lang) -> Result<(), String> {
+    #[cfg(debug_assertions)]
+    if crate::test_env::is_active() {
+        SYNTHETIC_AUTOSTART.store(enable, std::sync::atomic::Ordering::Relaxed);
+        return Ok(());
+    }
+    let autostart = app.autolaunch();
+    if autostart.is_enabled().unwrap_or(false) != enable {
+        let result = if enable { autostart.enable() } else { autostart.disable() };
+        result.map_err(|err| match lang {
+            Lang::En => format!("could not change Open at Login: {err}"),
+            Lang::Vi => format!("Không đổi được mục Mở khi đăng nhập: {err}"),
+        })?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn update_settings<R: Runtime>(
     app: AppHandle<R>,
@@ -267,14 +299,7 @@ pub fn update_settings<R: Runtime>(
     launch_at_login: bool,
 ) -> Result<SettingsView, String> {
     let previous = current(&app);
-    let autostart = app.autolaunch();
-    if autostart.is_enabled().unwrap_or(false) != launch_at_login {
-        let result = if launch_at_login { autostart.enable() } else { autostart.disable() };
-        result.map_err(|err| match Lang::from_setting(settings.language.as_deref()) {
-            Lang::En => format!("could not change Open at Login: {err}"),
-            Lang::Vi => format!("Không đổi được mục Mở khi đăng nhập: {err}"),
-        })?;
-    }
+    apply_autostart(&app, launch_at_login, Lang::from_setting(settings.language.as_deref()))?;
 
     let settings = change(&app, |current| {
         // Kept by the page and the icon commands, not edited in the Settings window.
@@ -554,7 +579,7 @@ fn view<R: Runtime>(app: &AppHandle<R>, settings: Settings) -> SettingsView {
     SettingsView {
         lang: Lang::from_setting(settings.language.as_deref()),
         settings,
-        launch_at_login: app.autolaunch().is_enabled().unwrap_or(false),
+        launch_at_login: autostart_enabled(app),
         platform: std::env::consts::OS,
         messenger: app.state::<MessengerPrefsState>().0.lock().unwrap().clone(),
     }

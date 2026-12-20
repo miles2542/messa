@@ -28,6 +28,40 @@ pub struct Group {
     picture: Option<String>,
 }
 
+#[cfg(debug_assertions)]
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapturedNotification {
+    pub id: i32,
+    pub title: String,
+    pub body: String,
+    pub sound: bool,
+    pub is_test: bool,
+}
+
+#[cfg(debug_assertions)]
+static CAPTURED_NOTIFICATIONS: std::sync::Mutex<Vec<CapturedNotification>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(debug_assertions)]
+fn capture_notification(id: i32, title: &str, body: &str, sound: bool, is_test: bool) {
+    if let Ok(mut list) = CAPTURED_NOTIFICATIONS.lock() {
+        list.push(CapturedNotification {
+            id,
+            title: title.to_owned(),
+            body: body.to_owned(),
+            sound,
+            is_test,
+        });
+    }
+    eprintln!("[notify-captured] #{id} (test={is_test}, sound={sound}): {title}");
+}
+
+#[cfg(debug_assertions)]
+fn should_capture_synthetic() -> bool {
+    crate::test_env::active().is_some_and(|env| env.aumid.is_none())
+}
+
 /// Called by inject.js whenever the page creates a web `Notification`. `icon`
 /// is its picture and `image` a photo in the message (base64); `message`
 /// says who wrote in which chat, when the page knows. `sound`: it rings with
@@ -88,6 +122,11 @@ pub async fn notify<R: Runtime>(
     } else {
         (settings.app_name().to_owned(), new_message.to_owned())
     };
+    #[cfg(debug_assertions)]
+    if should_capture_synthetic() {
+        capture_notification(id, &title, &body, sound.unwrap_or(false), false);
+        return Ok(());
+    }
     let builder = app.notification().builder().id(id).title(title).body(body);
     with_sound(builder, sound.unwrap_or(false)).show().map_err(|err| err.to_string())
 }
@@ -113,6 +152,11 @@ fn with_sound<R: Runtime>(
 pub fn test_notification<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     let settings = settings::current(&app);
     let (title, body) = (settings.app_name(), pick(i18n::current(&app), "Notifications are working.", "Thông báo đã hoạt động."));
+    #[cfg(debug_assertions)]
+    if should_capture_synthetic() {
+        capture_notification(0, title, body, settings::messenger_sounds_on(&app), true);
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     if communication::available() {
         communication::show(communication::Notification::plain(0, title, body));
@@ -132,7 +176,20 @@ pub fn test_notification<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
 pub fn register_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
     use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 
-    let id = app.config().identifier.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    #[cfg(debug_assertions)]
+    let raw_id = if let Some(env) = crate::test_env::active() {
+        let Some(aumid) = env.aumid.as_deref() else {
+            eprintln!("[test-env] skipped AUMID registration");
+            return;
+        };
+        aumid.to_owned()
+    } else {
+        app.config().identifier.clone()
+    };
+    #[cfg(not(debug_assertions))]
+    let raw_id = app.config().identifier.clone();
+
+    let id = raw_id.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
     name_app_id(app, name);
 }
@@ -145,8 +202,19 @@ pub fn name_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
         RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
     };
 
-    let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    #[cfg(debug_assertions)]
+    let id = if let Some(env) = crate::test_env::active() {
+        let Some(aumid) = env.aumid.as_deref() else {
+            return;
+        };
+        aumid.to_owned()
+    } else {
+        app.config().identifier.clone()
+    };
+    #[cfg(not(debug_assertions))]
     let id = app.config().identifier.clone();
+
+    let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let icon = app.path().app_data_dir().ok().map(|dir| dir.join("notification-icon.png"));
     if let Some(icon) = &icon {
         let _ = icon.parent().map(std::fs::create_dir_all);

@@ -46,6 +46,10 @@ pub fn is_facebook_feed(url: &Url) -> bool {
 /// Decides whether a webview may load `url`. WebKit asks this for iframes too,
 /// so only links the user clearly meant to leave with are sent to the browser.
 pub fn allow_navigation<R: Runtime>(app: &AppHandle<R>, url: &Url) -> bool {
+    #[cfg(debug_assertions)]
+    if let Some(env) = crate::test_env::active() {
+        return env.origin_allowed(url);
+    }
     match url.scheme() {
         "http" | "https" if unwrap_link_shim(url).is_some() => {
             open_external(app, url);
@@ -62,6 +66,11 @@ pub fn allow_navigation<R: Runtime>(app: &AppHandle<R>, url: &Url) -> bool {
 }
 
 pub fn open_external<R: Runtime>(app: &AppHandle<R>, url: &Url) {
+    #[cfg(debug_assertions)]
+    if crate::test_env::is_active() {
+        eprintln!("[nav] suppressed external open {}", crate::probe::loggable(url));
+        return;
+    }
     let Some(target) = external_target(url) else {
         eprintln!("not opening {url}: the \"{}\" scheme is not allowed", url.scheme());
         return;
