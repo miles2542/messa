@@ -60,6 +60,8 @@ export interface FMessPerfStats {
   geometryReads: number;
   surfaceSyncs: number;
   themeHookStyleReads: number;
+  scrollbarHitTests: number;
+  scrollbarIndicatorWrites: number;
 }
 
 export interface FMessPinnedApi {
