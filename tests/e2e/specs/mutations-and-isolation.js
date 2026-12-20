@@ -1,34 +1,51 @@
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const assert = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
-const sendInput = async (steps) => {
-  const prev = window.__fmessInputDone || 0;
-  window.__fmessInputError = null;
-  window.__fmessInputRequest = steps;
-  const deadline = Date.now() + 8000;
-  while ((window.__fmessInputDone || 0) === prev) {
-    if (Date.now() > deadline) throw new Error('CDP input timed out');
-    await sleep(40);
-  }
-  if (window.__fmessInputError) throw new Error(String(window.__fmessInputError));
-};
+const t = window.__messaTest;
+assert(t && typeof t.waitFor === 'function', 'window.__messaTest prelude missing');
 
-const textbox = document.querySelector('[role="main"] [role="textbox"][contenteditable="true"]');
+const textbox = await t.waitFor(() =>
+  document.querySelector('[role="main"] [role="textbox"][contenteditable="true"]'),
+);
 assert(textbox, 'composer textbox missing');
 const countBefore = document.querySelectorAll('[role="log"] .fx-msg').length;
 
+// Verify fnv1a helper produces stable 8-hex-char fingerprint.
+const hash1 = t.fnv1a('messa-test');
+const hash2 = t.fnv1a('messa-test');
+assert(/^[0-9a-f]{8}$/.test(hash1) && hash1 === hash2, `invalid fnv1a hash: ${hash1}`);
+
+// Verify isReadRow helper on a synthetic row element (fails closed on bold, passes on normal).
+const syntheticRead = document.querySelector('[role="grid"] [role="row"] a[href*="/t/"]') ||
+  document.querySelector('[role="grid"] [role="row"]');
+const readCheck = await t.isReadRow(syntheticRead);
+assert(readCheck && typeof readCheck.read === 'boolean' && typeof readCheck.reason === 'string',
+  `invalid isReadRow result: ${JSON.stringify(readCheck)}`);
+const boldProbe = document.createElement('div');
+const boldSpan = document.createElement('span');
+boldSpan.style.fontWeight = '700';
+boldSpan.textContent = 'Bold unread sample';
+boldProbe.appendChild(boldSpan);
+document.body.appendChild(boldProbe);
+let boldCheck;
+try {
+  boldCheck = await t.isReadRow(boldProbe);
+} finally {
+  boldProbe.remove();
+}
+assert(boldCheck.read === false && boldCheck.reason === 'bold-text',
+  `expected bold row to fail closed as unread, got ${JSON.stringify(boldCheck)}`);
+
 const tbRect = textbox.getBoundingClientRect();
 const markerText = `E2E synthetic msg ${Date.now()}`;
-await sendInput([
-  { click: [Math.round(tbRect.left + 20), Math.round(tbRect.top + tbRect.height / 2)] },
-  { type: markerText },
-  { key: 'Enter' },
-]);
-await sleep(200);
+await t.click(Math.round(tbRect.left + 20), Math.round(tbRect.top + tbRect.height / 2));
+await t.type(markerText);
+await t.key('Enter');
 
-const sent = window.__fixture?.state?.lastSentMessage;
-assert(sent && sent.text === markerText, `message was not sent into fixture state: ${JSON.stringify(sent)}`);
+const sent = await t.waitFor(() => {
+  const s = window.__fixture?.state?.lastSentMessage;
+  return s && s.text === markerText ? s : null;
+});
 const sentEl = document.querySelector(`[role="log"] [data-message-id="${sent.id}"]`);
 assert(sentEl, 'sent message element not found in [role="log"]');
 assert(document.querySelectorAll('[role="log"] .fx-msg').length === countBefore + 1, 'message count did not increase by 1');
@@ -37,10 +54,9 @@ assert(document.querySelectorAll('[role="log"] .fx-msg').length === countBefore 
 const delBtn = sentEl.querySelector(`[data-fx-delete="${sent.id}"]`);
 assert(delBtn, 'delete button missing on sent message');
 const delRect = delBtn.getBoundingClientRect();
-await sendInput([{ click: [Math.round(delRect.left + delRect.width / 2), Math.round(delRect.top + delRect.height / 2)] }]);
-await sleep(200);
+await t.click(Math.round(delRect.left + delRect.width / 2), Math.round(delRect.top + delRect.height / 2));
+await t.waitFor(() => !document.querySelector(`[role="log"] [data-message-id="${sent.id}"]`));
 
-assert(!document.querySelector(`[role="log"] [data-message-id="${sent.id}"]`), 'deleted message remained in [role="log"]');
 assert(document.querySelectorAll('[role="log"] .fx-msg').length === countBefore, 'message count did not return to baseline');
 
 // Trigger a synthetic notification (runner verifies [notify-captured] in Rust stderr log).
@@ -50,23 +66,14 @@ const notif = window.__fixture.triggerNotification({
   body: 'No OS toast should appear',
   tag: `e2e-notif-${Date.now()}`,
 });
-await sleep(300);
+await t.sleep(300);
 
 // Check CSP violations stayed empty.
 const cspViolations = window.__fixture?.state?.cspViolations || [];
 assert(cspViolations.length === 0, `unexpected CSP violations: ${JSON.stringify(cspViolations)}`);
 
-// Check CDP Performance.getMetrics via bridge.
-const prevPerf = window.__messaPerfMetricsDone || 0;
-window.__messaPerfMetricsError = null;
-window.__messaPerfMetricsRequest = true;
-const perfDeadline = Date.now() + 8000;
-while ((window.__messaPerfMetricsDone || 0) === prevPerf) {
-  if (Date.now() > perfDeadline) throw new Error('Performance.getMetrics timed out');
-  await sleep(40);
-}
-assert(!window.__messaPerfMetricsError, `perf metrics error: ${window.__messaPerfMetricsError}`);
-const metrics = window.__messaPerfMetricsResult;
+// Check CDP Performance.getMetrics via __messaTest helper.
+const metrics = await t.perfMetrics('mutations-and-isolation');
 assert(metrics && typeof metrics.Nodes === 'number' && metrics.Nodes > 0, `invalid CDP perf metrics: ${JSON.stringify(metrics)}`);
 
 return {
@@ -79,4 +86,6 @@ return {
   cspViolationCount: cspViolations.length,
   perfNodes: metrics.Nodes,
   perfJsHeapBytes: metrics.JSHeapUsedSize ?? null,
+  preludeHash: hash1,
+  readCheck,
 };

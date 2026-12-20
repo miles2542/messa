@@ -16,9 +16,7 @@ const DEFAULT_EXE = path.join(REPO_ROOT, 'src-tauri', 'target', 'debug', 'messa.
 const RUN_PROBE = path.join(REPO_ROOT, 'tests', 'app', 'run-probe.mjs');
 
 const PROD_AUMID = 'io.github.miles2542.messa';
-const SMOKE_AUMID = 'io.github.miles2542.messa.toast-smoke';
 const PROD_KEY = `HKCU\\Software\\Classes\\AppUserModelId\\${PROD_AUMID}`;
-const SMOKE_KEY = `HKCU\\Software\\Classes\\AppUserModelId\\${SMOKE_AUMID}`;
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -54,9 +52,9 @@ function queryRegKey(keyPath) {
   }
 }
 
-function deleteSmokeKey() {
+function deleteSmokeKey(smokeKey) {
   try {
-    execFileSync('reg.exe', ['delete', SMOKE_KEY, '/f'], {
+    execFileSync('reg.exe', ['delete', smokeKey, '/f'], {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -96,6 +94,8 @@ async function main() {
 
   const prodBefore = queryRegKey(PROD_KEY);
   const runId = crypto.randomBytes(4).toString('hex');
+  const smokeAumid = `io.github.miles2542.messa.toast-smoke-${runId}`;
+  const smokeKey = `HKCU\\Software\\Classes\\AppUserModelId\\${smokeAumid}`;
   const stageDir = path.join(os.tmpdir(), `messa-toast-${runId}`);
   const binDir = path.join(stageDir, 'bin');
   const profileDir = path.join(stageDir, 'profile');
@@ -140,13 +140,13 @@ return { statusText };
 
   try {
     // Ensure a clean dedicated key before running.
-    deleteSmokeKey();
+    deleteSmokeKey(smokeKey);
 
     const proc = await spawnRunProbe([
       '--exe', stagedExe,
       '--test-url', fixture.url,
       '--test-profile', profileDir,
-      '--test-aumid', SMOKE_AUMID,
+      '--test-aumid', smokeAumid,
       '--window', 'settings',
       '--probe', probeScriptPath,
       '--out', reportPath,
@@ -161,9 +161,9 @@ return { statusText };
       throw new Error(`toast probe failed: status=${probeReport.status} error=${probeReport.error || proc.stderr.trim()}`);
     }
 
-    smokeKeyInfo = queryRegKey(SMOKE_KEY);
+    smokeKeyInfo = queryRegKey(smokeKey);
     if (!smokeKeyInfo.exists) {
-      throw new Error(`expected HKCU key ${SMOKE_KEY} to exist after run`);
+      throw new Error(`expected HKCU key ${smokeKey} to exist after run`);
     }
     const displayName = smokeKeyInfo.values.DisplayName;
     if (displayName !== 'Messa') {
@@ -181,8 +181,8 @@ return { statusText };
     err = e;
   } finally {
     await fixture.close();
-    deleteSmokeKey();
-    const smokeAfter = queryRegKey(SMOKE_KEY);
+    deleteSmokeKey(smokeKey);
+    const smokeAfter = queryRegKey(smokeKey);
     const prodAfter = queryRegKey(PROD_KEY);
     const cleanupOk = await rmDirWithRetry(stageDir);
 
@@ -191,7 +191,7 @@ return { statusText };
       JSON.stringify(prodBefore.values) === JSON.stringify(prodAfter.values);
 
     if (!err && smokeAfter.exists) {
-      err = new Error(`cleanup failed: ${SMOKE_KEY} still exists`);
+      err = new Error(`cleanup failed: ${smokeKey} still exists`);
     }
     if (!err && !prodUntouched) {
       err = new Error(`production HKCU key ${PROD_KEY} changed unexpectedly!`);
@@ -202,7 +202,7 @@ return { statusText };
 
     const summary = {
       ok: !err,
-      aumid: SMOKE_AUMID,
+      aumid: smokeAumid,
       stagedExeOutsideTargetDebug: !stagedExe.toLowerCase().includes(`${path.sep}target${path.sep}debug${path.sep}`),
       displayName: smokeKeyInfo?.values?.DisplayName ?? null,
       iconUriExists: Boolean(smokeKeyInfo?.values?.IconUri && smokeKeyInfo.values.IconUri.toLowerCase().includes('notification-icon.png')),

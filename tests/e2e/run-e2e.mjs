@@ -12,16 +12,30 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const RUN_PROBE = path.join(REPO_ROOT, 'tests', 'app', 'run-probe.mjs');
 const SPECS_DIR = path.join(__dirname, 'specs');
 
-function parseConcurrency(argv) {
-  let concurrency = 3;
+function parseArgs(argv) {
+  const opts = {
+    concurrency: 3,
+    filter: null,
+    list: false,
+  };
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === '--concurrency' && argv[i + 1]) {
+    const arg = argv[i];
+    if (arg === '--concurrency' && argv[i + 1]) {
       const n = Number(argv[i + 1]);
-      if (Number.isInteger(n) && n >= 1 && n <= 6) concurrency = n;
+      if (Number.isInteger(n) && n >= 1 && n <= 6) opts.concurrency = n;
       i += 1;
+    } else if (arg === '--filter') {
+      if (!argv[i + 1]) {
+        console.error('[e2e] missing value for --filter');
+        process.exit(1);
+      }
+      opts.filter = argv[i + 1];
+      i += 1;
+    } else if (arg === '--list') {
+      opts.list = true;
     }
   }
-  return concurrency;
+  return opts;
 }
 
 function sleep(ms) {
@@ -279,7 +293,12 @@ async function runPool(items, concurrency, worker) {
 }
 
 async function main() {
-  const concurrency = parseConcurrency(process.argv.slice(2));
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.list) {
+    const allSpecs = buildSpecs(os.tmpdir());
+    for (const s of allSpecs) console.log(s.name);
+    process.exit(0);
+  }
   const runId = crypto.randomBytes(4).toString('hex');
   const tempRoot = path.join(os.tmpdir(), `messa-e2e-${runId}`);
   fs.mkdirSync(tempRoot, { recursive: true });
@@ -290,10 +309,20 @@ async function main() {
   let cleanupOk = false;
 
   try {
-    const specs = buildSpecs(tempRoot);
-    console.log(`[e2e] fixture=${fixture.url} concurrency=${concurrency} tempRoot=${tempRoot}`);
+    let specs = buildSpecs(tempRoot);
+    if (opts.filter !== null) {
+      const needle = opts.filter.toLowerCase();
+      specs = specs.filter((s) => s.name.toLowerCase().includes(needle));
+      if (specs.length === 0) {
+        const available = buildSpecs(tempRoot).map((s) => s.name).join(', ');
+        console.error(`[e2e] --filter "${opts.filter}" matched 0 specs (available: ${available})`);
+        process.exitCode = 1;
+        return;
+      }
+    }
+    console.log(`[e2e] fixture=${fixture.url} concurrency=${opts.concurrency} specs=${specs.length} tempRoot=${tempRoot}`);
 
-    results = await runPool(specs, concurrency, async (spec) => {
+    results = await runPool(specs, opts.concurrency, async (spec) => {
       const profileDir = path.join(tempRoot, spec.name, 'profile');
       fs.mkdirSync(profileDir, { recursive: true });
       const outPath = path.join(tempRoot, `${spec.name}.report.json`);

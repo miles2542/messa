@@ -621,10 +621,159 @@ fn classify_probe_action(value: &serde_json::Value) -> ProbeAction {
     ProbeAction::Done
 }
 
+pub const PROBE_TEST_PRELUDE_JS: &str = r#"if (!window.__messaTest) {
+  const __sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const __waitFor = async (fn, { timeout = 5000, interval = 50 } = {}) => {
+    const deadline = Date.now() + timeout;
+    while (true) {
+      const value = await fn();
+      if (value) return value;
+      if (Date.now() >= deadline) throw new Error('waitFor timed out after ' + timeout + 'ms');
+      await __sleep(Math.min(interval, Math.max(1, deadline - Date.now())));
+    }
+  };
+  const __input = async (steps, { timeout = 10000 } = {}) => {
+    const prev = window.__fmessInputDone || 0;
+    window.__fmessInputError = null;
+    window.__fmessInputRequest = steps;
+    const deadline = Date.now() + timeout;
+    while ((window.__fmessInputDone || 0) === prev) {
+      if (Date.now() > deadline) throw new Error('CDP input timed out after ' + timeout + 'ms');
+      await __sleep(30);
+    }
+    if (window.__fmessInputError) throw new Error(String(window.__fmessInputError));
+  };
+  const __withOpts = (base, opts) => {
+    const step = Object.assign({}, base);
+    if (opts && opts.modifiers !== undefined) step.modifiers = opts.modifiers;
+    if (opts && opts.count !== undefined) step.count = opts.count;
+    return __input([step], opts && opts.timeout ? { timeout: opts.timeout } : undefined);
+  };
+  const __perfMetrics = async (label, { timeout = 10000 } = {}) => {
+    const prev = window.__messaPerfMetricsDone || 0;
+    window.__messaPerfMetricsError = null;
+    window.__messaPerfMetricsRequest = label || true;
+    const deadline = Date.now() + timeout;
+    while ((window.__messaPerfMetricsDone || 0) === prev) {
+      if (Date.now() > deadline) throw new Error('Performance.getMetrics timed out after ' + timeout + 'ms');
+      await __sleep(30);
+    }
+    if (window.__messaPerfMetricsError) throw new Error(String(window.__messaPerfMetricsError));
+    return window.__messaPerfMetricsResult || {};
+  };
+  const __snapshot = async (path, { timeout = 15000 } = {}) => {
+    window.__fmessSnapshotDone = null;
+    window.__fmessSnapshotRequest = path;
+    const deadline = Date.now() + timeout;
+    while (!window.__fmessSnapshotDone) {
+      if (Date.now() > deadline) throw new Error('snapshot timed out after ' + timeout + 'ms');
+      await __sleep(40);
+    }
+    const res = window.__fmessSnapshotDone;
+    if (!res.ok) throw new Error(String(res.error || 'snapshot failed'));
+    return res;
+  };
+  const __fnv1a = (input) => {
+    const s = String(input ?? '');
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i += 1) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  };
+  const __rowTexts = (row) => {
+    const texts = [];
+    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const isEmoji = node instanceof HTMLImageElement && node.alt && node.getBoundingClientRect().width <= 24;
+      if (node.nodeType !== Node.TEXT_NODE && !isEmoji) continue;
+      const text = isEmoji ? node.alt : node.textContent.trim();
+      const box = (isEmoji ? node : node.parentElement)?.getBoundingClientRect();
+      if (text && box) texts.push({ text, visible: box.width > 1 && box.height > 1 });
+    }
+    return texts;
+  };
+  const __isReadRow = async (row) => {
+    if (!row || !(row instanceof Element)) return { read: false, reason: 'missing-row' };
+    const texts = __rowTexts(row);
+    const nameIdx = texts.findIndex((p) => p.visible);
+    if (nameIdx < 0) return { read: false, reason: 'no-visible-text' };
+    if (texts.slice(nameIdx + 1).some((p) => !p.visible)) {
+      return { read: false, reason: 'hidden-unread-text' };
+    }
+    if (row.matches?.('[data-fmess-unread], [aria-label*="unread" i]') || row.querySelector?.('[data-fmess-unread], [aria-label*="unread" i]')) {
+      return { read: false, reason: 'unread-marker' };
+    }
+    const spans = row.querySelectorAll('span');
+    for (const el of spans) {
+      if (el.childElementCount !== 0 || !el.textContent.trim()) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 1 || r.height <= 1) continue;
+      const w = parseInt(getComputedStyle(el).fontWeight, 10);
+      if (Number.isFinite(w) && w >= 600) return { read: false, reason: 'bold-text' };
+    }
+    if (typeof window.require === 'function') {
+      const href = row.getAttribute?.('href') || row.querySelector?.('a[href*="/t/"]')?.getAttribute('href') || '';
+      const threadId = href.match(/\/t\/(\d+)/)?.[1];
+      let hasMwp = false;
+      try {
+        window.require('Bootloader');
+        hasMwp = true;
+      } catch {}
+      if (threadId && hasMwp) {
+        try {
+          await new Promise((resolve) => {
+            const timer = setTimeout(resolve, 10000);
+            try {
+              window.require('Bootloader').loadModules(['ReQL', 'LSDatabaseSingleton', 'MWPIsThreadUnread'], () => {
+                clearTimeout(timer);
+                resolve();
+              }, 'messa-test');
+            } catch {
+              clearTimeout(timer);
+              resolve();
+            }
+          });
+          const mod = window.require('MWPIsThreadUnread');
+          if (typeof mod?.isThreadUnreadForViewer === 'function') {
+            const ReQL = window.require('ReQL');
+            const db = await window.require('LSDatabaseSingleton').LSDatabaseSingleton;
+            const key = [Number(BigInt(threadId) >> 32n), Number(BigInt(threadId) & 0xffffffffn)];
+            const thread = await ReQL.firstAsync(ReQL.fromTableAscending(db.tables.threads).getKeyRange(key));
+            if (!thread) return { read: false, reason: 'thread-missing-in-db' };
+            if (mod.isThreadUnreadForViewer(thread)) return { read: false, reason: 'mwp-unread' };
+            return { read: true, reason: 'dom+mwp-read' };
+          }
+        } catch {
+          return { read: false, reason: 'mwp-check-error' };
+        }
+      }
+    }
+    return { read: true, reason: 'dom-read' };
+  };
+  window.__messaTest = {
+    sleep: __sleep,
+    waitFor: __waitFor,
+    input: __input,
+    click: (x, y, opts) => __withOpts({ click: [x, y] }, opts),
+    rightClick: (x, y, opts) => __withOpts({ rightClick: [x, y] }, opts),
+    drag: (x1, y1, x2, y2, opts) => __withOpts({ drag: [x1, y1, x2, y2] }, opts),
+    wheel: (x, y, dx, dy, opts) => __withOpts({ wheel: [x, y, dx, dy] }, opts),
+    type: (text, opts) => __withOpts({ type: text }, opts),
+    key: (name, opts) => __withOpts({ key: name }, opts),
+    perfMetrics: __perfMetrics,
+    snapshot: __snapshot,
+    fnv1a: __fnv1a,
+    isReadRow: __isReadRow,
+  };
+}"#;
+
 fn build_probe_start_js(script: &str) -> String {
     let encoded_script = serde_json::json!(script);
     format!(
         "window.__fmessProbe = undefined;\n\
+         {PROBE_TEST_PRELUDE_JS}\n\
          (async () => {{\n\
            const __safeStringify = (value) => {{\n\
              const seen = new WeakSet();\n\
@@ -2447,5 +2596,42 @@ mod tests {
         assert_eq!(metrics["Nodes"], json!(123));
         assert_eq!(metrics["JSHeapUsedSize"], json!(4567.5));
         assert!(parse_cdp_perf_metrics(r#"{"other":[]}"#).is_err());
+    }
+
+    #[test]
+    fn probe_prelude_wrapper_contains_helpers_and_checks_syntax() {
+        let js = super::build_probe_start_js("return window.__messaTest.fnv1a('hello');");
+        for needle in [
+            "window.__messaTest",
+            "sleep:",
+            "waitFor:",
+            "input:",
+            "click:",
+            "rightClick:",
+            "drag:",
+            "wheel:",
+            "type:",
+            "key:",
+            "perfMetrics:",
+            "snapshot:",
+            "fnv1a:",
+            "isReadRow:",
+        ] {
+            assert!(js.contains(needle), "missing {needle} in probe prelude");
+        }
+        let tmp =
+            std::env::temp_dir().join(format!("messa-prelude-check-{}.js", std::process::id()));
+        fs::write(&tmp, &js).unwrap();
+        let status = std::process::Command::new("node")
+            .arg("--check")
+            .arg(&tmp)
+            .status();
+        let _ = fs::remove_file(&tmp);
+        if let Ok(st) = status {
+            assert!(
+                st.success(),
+                "node --check failed on build_probe_start_js output"
+            );
+        }
     }
 }

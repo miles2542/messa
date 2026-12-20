@@ -2,11 +2,13 @@
 // Unified verification gate for Messa.
 // Default mode is 100% offline with zero live-account risk:
 //   1. cargo test --manifest-path src-tauri/Cargo.toml
-//   2. node --check on concatenated src-tauri/src/inject/*.js and all tests/**/*.mjs
-//   3. All tracked Node unit suites (tests/*.mjs)
-//   4. Parallel synthetic WebView2 E2E suite (tests/e2e/run-e2e.mjs)
-//   5. Synthetic resilience check (tests/app/live-resilience.mjs)
+//   2. cargo build --manifest-path src-tauri/Cargo.toml (skipped with --no-build)
+//   3. node --check on concatenated src-tauri/src/inject/*.js and all tests/**/*.mjs
+//   4. All tracked Node unit suites (tests/*.mjs)
+//   5. Parallel synthetic WebView2 E2E suite (tests/e2e/run-e2e.mjs)
+//   6. Synthetic resilience check (tests/app/live-resilience.mjs)
 // Optional flags:
+//   --no-build     skips cargo build
 //   --with-toast   adds tests/app/toast-smoke.mjs
 //   --with-bench   adds tests/app/bench.mjs --runs 1
 import { spawn } from 'node:child_process';
@@ -84,6 +86,7 @@ async function runStage(name, fn) {
 
 async function main() {
   const args = new Set(process.argv.slice(2));
+  const noBuild = args.has('--no-build');
   const withToast = args.has('--with-toast');
   const withBench = args.has('--with-bench');
 
@@ -103,6 +106,22 @@ async function main() {
       };
     }),
   );
+
+  // 2. Debug binary build (skipped with --no-build)
+  if (!noBuild) {
+    results.push(
+      await runStage('cargo build', async () => {
+        const res = await runCmd('cargo', ['build', '--manifest-path', 'src-tauri/Cargo.toml'], {
+          label: 'cargo build',
+        });
+        return {
+          ok: res.ok,
+          note: res.ok ? 'debug binary up to date' : 'build failed',
+          detail: res.ok ? '' : (res.stderr || res.stdout).slice(-2000),
+        };
+      }),
+    );
+  }
 
   // 2. Syntax checks: concatenated inject bundle + all tests/**/*.mjs
   results.push(
