@@ -146,7 +146,7 @@
       const awake = now - awakeSince >= RECOVER.steadyMs && performance.now() >= RECOVER.settledMs;
       if (awake && !typing() && navigator.onLine !== false && (await answering())) {
         if (restart) {
-          recoverNote('starting fMess again');
+          recoverNote('starting Messa again');
           const started = await invoke('restart_for_stuck_chats', { reason }).catch(() => false);
           if (!started) {
             recoverNote(`not again so soon: ${reason}`);

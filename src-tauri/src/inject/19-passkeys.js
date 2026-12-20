@@ -48,8 +48,8 @@
     box.setAttribute('role', 'alert');
     const text = document.createElement('span');
     text.textContent = say(
-      "Passkeys can't be used in fMess. Choose “Try another way” and sign in with a code from your authenticator app or a text message.",
-      'fMess không dùng được passkey. Hãy chọn “Thử cách khác” và đăng nhập bằng mã từ ứng dụng xác thực hoặc tin nhắn SMS.',
+      "Passkeys can't be used in Messa. Choose “Try another way” and sign in with a code from your authenticator app or a text message.",
+      'Messa không dùng được passkey. Hãy chọn “Thử cách khác” và đăng nhập bằng mã từ ứng dụng xác thực hoặc tin nhắn SMS.',
     );
     const ok = document.createElement('button');
     ok.type = 'button';

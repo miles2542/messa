@@ -126,7 +126,7 @@ pub async fn add_theme<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, 
 pub fn remove_theme<R: Runtime>(app: AppHandle<R>, id: String) -> Result<(), String> {
     let lang = i18n::current(&app);
     if BUILT_IN.iter().any(|(built_in, _)| *built_in == id) || !is_id(&id) {
-        return Err(pick(lang, "This theme comes with fMess.", "Theme này có sẵn trong fMess.").into());
+        return Err(pick(lang, "This theme comes with Messa.", "Theme này có sẵn trong Messa.").into());
     }
     let path = folder(&app).ok_or(no_folder(lang))?.join(format!("{id}.css"));
     fs::remove_file(&path).map_err(|err| match lang {
@@ -184,7 +184,7 @@ impl Problem {
                 "Theme chỉ được dùng hình nằm sẵn trong file (data: URL), không dùng link.",
             ),
             Problem::Import => pick(lang, "A theme can't load other files (@import).", "Theme không được tải file khác (@import)."),
-            Problem::NotATheme => pick(lang, "This file isn't a theme fMess can use.", "fMess không dùng được file này làm theme."),
+            Problem::NotATheme => pick(lang, "This file isn't a theme Messa can use.", "Messa không dùng được file này làm theme."),
         }
     }
 }

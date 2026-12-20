@@ -100,7 +100,7 @@ pub async fn choose_app_icon<R: Runtime>(app: AppHandle<R>) -> Result<bool, Stri
         return Err(pick(lang, "An icon can be at most 1 MB.", "Ảnh làm biểu tượng chỉ được nặng tối đa 1 MB.").into());
     }
     Image::from_bytes(&bytes).map_err(|_| {
-        pick(lang, "This file isn't a .png or .ico picture fMess can use.", "fMess không dùng được file này làm biểu tượng (.png hoặc .ico).")
+        pick(lang, "This file isn't a .png or .ico picture Messa can use.", "Messa không dùng được file này làm biểu tượng (.png hoặc .ico).")
     })?;
     let target = custom_path(&app).ok_or(pick(lang, "no config directory", "Không tìm thấy thư mục cài đặt"))?;
     target

@@ -5,8 +5,6 @@ name: Release
 # (releases/latest/download/latest.json).
 #
 # Secrets:
-#   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-#       Sign the update archives; the app checks them against plugins.updater.pubkey.
 #   APPLE_CERTIFICATE (base64 .p12), APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
 #   APPLE_PROVISIONING_PROFILE (base64)
 #       Optional. Sign the Mac app with Developer ID and the profile that allows

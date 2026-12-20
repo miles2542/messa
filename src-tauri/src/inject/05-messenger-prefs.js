@@ -248,7 +248,7 @@
         await muteFor(Number(value));
       }
     } catch (error) {
-      console.warn('[fMess] could not change', name, error);
+      console.warn('[Messa] could not change', name, error);
     }
     reportedPrefs = '';
     setTimeout(reportMessengerPrefs, 1000);

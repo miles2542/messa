@@ -183,8 +183,8 @@ fn add_file(path: &Path, dir: &Path, lang: Lang) -> Result<String, String> {
     let shown = path.file_name().unwrap_or_default().to_string_lossy();
     if fs::metadata(path).map(|meta| meta.len()).unwrap_or(0) > MAX_FILE {
         return Err(match lang {
-            Lang::En => format!("{shown} is over 10 MB, too big for fMess to hand the page"),
-            Lang::Vi => format!("{shown} nặng hơn 10 MB, quá lớn để fMess đưa vào trang"),
+            Lang::En => format!("{shown} is over 10 MB, too big for Messa to hand the page"),
+            Lang::Vi => format!("{shown} nặng hơn 10 MB, quá lớn để Messa đưa vào trang"),
         });
     }
     let data = fs::read(path).map_err(|err| match lang {
@@ -192,8 +192,8 @@ fn add_file(path: &Path, dir: &Path, lang: Lang) -> Result<String, String> {
         Lang::Vi => format!("Không đọc được {shown}: {err}"),
     })?;
     let face = read_face(&data).ok_or_else(|| match lang {
-        Lang::En => format!("{shown} isn't a font fMess can read (a .ttf or .otf file)"),
-        Lang::Vi => format!("{shown} không phải phông chữ fMess đọc được (file .ttf hoặc .otf)"),
+        Lang::En => format!("{shown} isn't a font Messa can read (a .ttf or .otf file)"),
+        Lang::Vi => format!("{shown} không phải phông chữ Messa đọc được (file .ttf hoặc .otf)"),
     })?;
     // The same name with other contents (another font's "Regular.ttf")
     // goes beside it, not over it.

@@ -14,7 +14,7 @@
   const invoke = (command, args) =>
     window.__TAURI_INTERNALS__
       ? window.__TAURI_INTERNALS__.invoke(command, args)
-      : Promise.reject(new Error('fMess bridge unavailable'));
+      : Promise.reject(new Error('Messa bridge unavailable'));
 
   // Sender and chat of a message notification, by message id (Messenger's
   // tag), read as MWDesktopNotifications does (see MODULE_PATCHES).
