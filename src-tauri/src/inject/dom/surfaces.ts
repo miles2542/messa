@@ -21,7 +21,7 @@ export interface SurfaceTracker {
   getChatRow: () => Element | null;
 }
 
-const ACTIONABLE_CLICK_SELECTOR = `[role="button"], [role="row"], [role="gridcell"], a[href], [${ATTR_UI}="chat-header"]`;
+const ACTIONABLE_CLICK_SELECTOR = `[role="button"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="tab"], [role="link"], [role="row"], [role="gridcell"], a[href], [${ATTR_UI}="chat-header"]`;
 
 export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): SurfaceTracker {
   const { win, doc } = rt;
@@ -51,8 +51,10 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
 
   let searchedLog: Element | null = null;
   let syncFrame = 0;
+  let clickFollowupTimer: ReturnType<typeof rt.setTimeout> | 0 = 0;
   let observedMain: Element | null = null;
   let observedRow: Element | null = null;
+  let observedBody: Element | null = null;
 
   const scheduleSync = (): void => {
     if (syncFrame || win.opener || !deps.onChatsPage()) return;
@@ -67,12 +69,15 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
   const watchContainers = (main: Element | null, row: Element | null): void => {
     if (!containerObserver) return;
     const nextRow = row && row !== main ? row : null;
-    if (main === observedMain && nextRow === observedRow) return;
+    const nextBody = doc.body ?? null;
+    if (main === observedMain && nextRow === observedRow && nextBody === observedBody) return;
     containerObserver.disconnect();
     observedMain = main;
     observedRow = nextRow;
+    observedBody = nextBody;
     if (main) containerObserver.observe(main, { childList: true });
     if (nextRow) containerObserver.observe(nextRow, { childList: true });
+    if (nextBody) containerObserver.observe(nextBody, { childList: true });
   };
 
   const sync = (): void => {
@@ -127,6 +132,28 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
         searchedLog = null;
       }
       scheduleSync();
+      rt.clearTimeout(clickFollowupTimer);
+      clickFollowupTimer = rt.setTimeout(() => {
+        clickFollowupTimer = 0;
+        scheduleSync();
+      }, 150);
+    },
+    { capture: true, passive: true },
+  );
+
+  doc.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key !== 'Escape' && event.key !== 'Enter') return;
+      if (!(event.target instanceof Element)) return;
+      if (event.target.closest(`[${ATTR_UI}="edit-composer"]`)) {
+        scheduleSync();
+        rt.clearTimeout(clickFollowupTimer);
+        clickFollowupTimer = rt.setTimeout(() => {
+          clickFollowupTimer = 0;
+          scheduleSync();
+        }, 150);
+      }
     },
     { capture: true, passive: true },
   );

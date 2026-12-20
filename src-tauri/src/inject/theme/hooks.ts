@@ -483,6 +483,9 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
         const related = event.relatedTarget;
         if (hoveredList && target instanceof Element && hoveredList.contains(target)) {
           if (!(related instanceof Element) || !hoveredList.contains(related)) {
+            if (pendingMove?.target instanceof Element && hoveredList.contains(pendingMove.target)) {
+              pendingMove = null;
+            }
             if (litNav?.el === hoveredList) unlightNav(hoveredList);
             hoveredList = null;
             observeListResize(null);
@@ -501,6 +504,11 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
     doc.documentElement?.addEventListener(
       'mouseleave',
       () => {
+        if (moveFrame) {
+          rt.cancelAnimationFrame(moveFrame);
+          moveFrame = 0;
+        }
+        pendingMove = null;
         unlightNav();
         unlightWindow();
         hoveredList = null;

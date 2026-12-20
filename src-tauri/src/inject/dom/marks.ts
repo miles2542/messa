@@ -147,21 +147,24 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
       const composer = observedComposer;
       if (!composer?.isConnected) return;
       if (composer.previousElementSibling !== observedComposerBar) {
-        watchComposer(composer, null);
+        watchComposer(composer, observedLog);
       }
       markComposer(composer);
     });
   });
 
+  let observedLog: Element | null = null;
   const watchComposer = (composer: Element | null, log: Element | null | undefined): void => {
     if (!composerObserver) return;
+    const nextLog = log ?? null;
     const bar = composer?.previousElementSibling ?? null;
     const parent =
-      composer?.parentElement && !composer.parentElement.contains(log ?? null) ? composer.parentElement : null;
+      composer?.parentElement && !composer.parentElement.contains(nextLog) ? composer.parentElement : null;
     if (
       composer === observedComposer &&
       bar === observedComposerBar &&
-      parent === observedComposerParent
+      parent === observedComposerParent &&
+      nextLog === observedLog
     ) {
       return;
     }
@@ -169,6 +172,7 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
     observedComposer = composer;
     observedComposerBar = bar;
     observedComposerParent = parent;
+    observedLog = nextLog;
     if (!composer) return;
     composerObserver.observe(composer, {
       childList: true,
