@@ -1,0 +1,373 @@
+#!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startFixtureServer } from '../fixture/server.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const RUN_PROBE = path.join(REPO_ROOT, 'tests', 'app', 'run-probe.mjs');
+const SPECS_DIR = path.join(__dirname, 'specs');
+
+function parseConcurrency(argv) {
+  let concurrency = 3;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--concurrency' && argv[i + 1]) {
+      const n = Number(argv[i + 1]);
+      if (Number.isInteger(n) && n >= 1 && n <= 6) concurrency = n;
+      i += 1;
+    }
+  }
+  return concurrency;
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function rmDirWithRetry(dir, attempts = 8) {
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      if (!fs.existsSync(dir)) return true;
+    } catch {
+      await sleep(250 * (i + 1));
+    }
+  }
+  return !fs.existsSync(dir);
+}
+
+function spawnRunProbe(args) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const child = spawn(process.execPath, [RUN_PROBE, ...args], {
+      cwd: REPO_ROOT,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => (stdout += d.toString()));
+    child.stderr.on('data', (d) => (stderr += d.toString()));
+    child.once('close', (code) => {
+      resolve({
+        code: code ?? 1,
+        stdout,
+        stderr,
+        wallMs: Date.now() - start,
+        startedAt: start,
+        endedAt: Date.now(),
+      });
+    });
+  });
+}
+
+function buildSpecs(tempRoot) {
+  return [
+    {
+      name: 'lightbox-shift-wheel',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'lightbox-shift-wheel.js'),
+        '--ready', 'chats',
+        '--delay', '0.5',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (!r || !(r.scale > 1.05)) throw new Error(`invalid scale: ${JSON.stringify(r)}`);
+        if (r.tx1 === r.tx0 || r.ty1 !== r.ty0) throw new Error(`invalid pan: ${JSON.stringify(r)}`);
+        if (!r.viewerClosed) throw new Error('viewer did not close');
+        return `scale=${r.scale.toFixed(2)}, tx:${r.tx0.toFixed(1)}->${r.tx1.toFixed(1)}, ty:${r.ty0.toFixed(1)}->${r.ty1.toFixed(1)}`;
+      },
+    },
+    {
+      name: 'pinned-settings-reload',
+      setup(profileDir) {
+        const seed = JSON.stringify(
+          {
+            showPinnedChats: false,
+            pinnedChats: {
+              '10001': {
+                pinned: ['200002', '200003'],
+                hidden: [],
+                order: ['200003', '200002', '200001'],
+              },
+            },
+          },
+          null,
+          2,
+        );
+        // Seed root settings.json (Tauri AppDirectoriesOverride::Root).
+        fs.writeFileSync(path.join(profileDir, 'settings.json'), seed, 'utf8');
+        const stepsPath = path.join(tempRoot, 'pinned-settings-reload.steps.json');
+        const steps = [
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'pinned-step-enable.js'),
+            ready: 'settings',
+            waitReload: true,
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'pinned-step-verify.js'),
+            ready: 'chats',
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'pinned-step-reload.js'),
+            ready: 'chats',
+            waitReload: true,
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'pinned-step-verify.js'),
+            ready: 'chats',
+          },
+        ];
+        fs.writeFileSync(stepsPath, JSON.stringify(steps, null, 2), 'utf8');
+        return stepsPath;
+      },
+      argsFor(stepsPath) {
+        return [
+          '--steps', stepsPath,
+          '--ready', 'chats',
+          '--observe-paint',
+          '--delay', '0.5',
+          '--wait', '60',
+          '--window-size', '1200x800',
+        ];
+      },
+      verify(report) {
+        const steps = report.result?.steps;
+        if (!Array.isArray(steps) || steps.length !== 4) {
+          throw new Error(`expected 4 step results, got ${steps?.length}`);
+        }
+        const s0 = steps[0].result;
+        const s1 = steps[1].result;
+        const s3 = steps[3].result;
+        if (s0?.checkedBefore !== false || s0?.checkedAfter !== true) {
+          throw new Error(`settings toggle failed: ${JSON.stringify(s0)}`);
+        }
+        if (s1?.timeOrigin === s3?.timeOrigin) {
+          throw new Error(`second reload did not produce new timeOrigin (${s1?.timeOrigin})`);
+        }
+        if (JSON.stringify(s1?.pinnedOrder) !== JSON.stringify(s3?.pinnedOrder)) {
+          throw new Error(`order mismatch across reload: ${JSON.stringify(s1?.pinnedOrder)} vs ${JSON.stringify(s3?.pinnedOrder)}`);
+        }
+        const pt1 = s1.paintTrace;
+        const pt3 = s3.paintTrace;
+        return `order=[${s1.pinnedOrder.join(',')}] paint1=${Math.round(pt1.firstPinnedRow)}<=${Math.round(pt1.splashDone)}ms paint2=${Math.round(pt3.firstPinnedRow)}<=${Math.round(pt3.splashDone)}ms`;
+      },
+    },
+    {
+      name: 'composer-esc-picker',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'composer-esc-picker.js'),
+        '--ready', 'chats',
+        '--delay', '0.5',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (!r?.replyDismissed || !r?.replyKeptFocus || !r?.pickerClosed || !r?.focusSurvivedBounce) {
+          throw new Error(`composer escape guard failed: ${JSON.stringify(r)}`);
+        }
+        return `reply=dismissed+focused, picker=closed+bounceGuarded (${r.activeRole})`;
+      },
+    },
+    {
+      name: 'redact-coverage',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'redact-coverage.js'),
+        '--ready', 'chats',
+        '--delay', '0.8',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (!(r?.redactItemCount > 0) || r?.redactedAccordions !== 0 || r?.leftoverRedactItems !== 0) {
+          throw new Error(`redact coverage failed: ${JSON.stringify(r)}`);
+        }
+        return `items=${r.redactItemCount}, accordionsRedacted=${r.redactedAccordions}, searchOpts=${r.searchOptionCount}, nameRestored=${r.nameRestored}`;
+      },
+    },
+    {
+      name: 'search-sidebar-height',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'search-sidebar-height.js'),
+        '--ready', 'chats',
+        '--delay', '0.5',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (typeof r?.bottomGapPx !== 'number' || Math.abs(r.bottomGapPx) > 2 || !r?.cleanedUp) {
+          throw new Error(`search height failed: ${JSON.stringify(r)}`);
+        }
+        return `bottomGapPx=${r.bottomGapPx}, top=${r.searchTop}, innerH=${r.innerHeight}`;
+      },
+    },
+    {
+      name: 'mutations-and-isolation',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'mutations-and-isolation.js'),
+        '--ready', 'chats',
+        '--perf-metrics',
+        '--delay', '0.5',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report, logText, fixtureOrigin) {
+        const r = report.result;
+        if (!r?.sentId || r?.deletedCount < 1) throw new Error(`send/delete failed: ${JSON.stringify(r)}`);
+        if (!report.perfMetrics || !(report.perfMetrics.Nodes > 0)) {
+          throw new Error(`report.perfMetrics missing/invalid: ${JSON.stringify(report.perfMetrics)}`);
+        }
+        if (!logText.includes('[notify-captured]') || !logText.includes(r.notificationTitle)) {
+          throw new Error(`missing [notify-captured] for "${r.notificationTitle}" in Rust log`);
+        }
+        const navLines = logText.split(/\r?\n/).filter((l) => l.startsWith('[nav]'));
+        for (const line of navLines) {
+          if (line.includes('http://') || line.includes('https://')) {
+            // probe.rs loggable() elides port/path for non-Facebook hosts (prints http://127.0.0.1/…).
+            if (!line.includes(fixtureOrigin) && !line.includes('http://127.0.0.1/') && !line.includes('about:blank')) {
+              throw new Error(`unexpected non-loopback nav line: ${line}`);
+            }
+          }
+        }
+        return `sent+deleted=${r.sentId}, notifyCaptured=yes, nodes=${report.perfMetrics.Nodes}, cspViolations=${r.cspViolationCount}`;
+      },
+    },
+  ];
+}
+
+function maxConcurrencyObserved(results) {
+  const events = [];
+  for (const r of results) {
+    events.push({ t: r.startedAt, delta: 1 });
+    events.push({ t: r.endedAt, delta: -1 });
+  }
+  events.sort((a, b) => a.t - b.t || a.delta - b.delta);
+  let cur = 0;
+  let peak = 0;
+  for (const e of events) {
+    cur += e.delta;
+    if (cur > peak) peak = cur;
+  }
+  return peak;
+}
+
+async function runPool(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let nextIdx = 0;
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= items.length) return;
+      results[idx] = await worker(items[idx]);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+async function main() {
+  const concurrency = parseConcurrency(process.argv.slice(2));
+  const runId = crypto.randomBytes(4).toString('hex');
+  const tempRoot = path.join(os.tmpdir(), `messa-e2e-${runId}`);
+  fs.mkdirSync(tempRoot, { recursive: true });
+
+  const fixture = await startFixtureServer({ port: 0, host: '127.0.0.1' });
+  const suiteStart = Date.now();
+  let results = [];
+  let cleanupOk = false;
+
+  try {
+    const specs = buildSpecs(tempRoot);
+    console.log(`[e2e] fixture=${fixture.url} concurrency=${concurrency} tempRoot=${tempRoot}`);
+
+    results = await runPool(specs, concurrency, async (spec) => {
+      const profileDir = path.join(tempRoot, spec.name, 'profile');
+      fs.mkdirSync(profileDir, { recursive: true });
+      const outPath = path.join(tempRoot, `${spec.name}.report.json`);
+      const logPath = `${outPath}.log`;
+      const setupVal = spec.setup ? spec.setup(profileDir) : null;
+      const specArgs = spec.argsFor ? spec.argsFor(setupVal) : spec.args;
+      const args = [
+        '--test-url', fixture.url,
+        '--test-profile', profileDir,
+        '--out', outPath,
+        ...specArgs,
+      ];
+
+      const proc = await spawnRunProbe(args);
+      let ok = false;
+      let detail = '';
+      let pageErrors = 0;
+
+      try {
+        if (!fs.existsSync(outPath)) {
+          throw new Error(`missing report (exit ${proc.code}): ${proc.stderr.trim() || proc.stdout.trim()}`);
+        }
+        const report = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+        pageErrors = Array.isArray(report.pageErrors) ? report.pageErrors.length : 0;
+        if (proc.code !== 0 || report.status !== 'ok') {
+          throw new Error(`status=${report.status} phase=${report.phase} error=${report.error || proc.stderr.trim()}`);
+        }
+        if (pageErrors > 0) {
+          throw new Error(`pageErrors=${pageErrors}: ${report.pageErrors.join(' | ')}`);
+        }
+        const logText = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
+        detail = spec.verify(report, logText, fixture.origin);
+        ok = true;
+      } catch (err) {
+        detail = err.message;
+      }
+
+      return {
+        name: spec.name,
+        ok,
+        wallMs: proc.wallMs,
+        startedAt: proc.startedAt,
+        endedAt: proc.endedAt,
+        pageErrors,
+        detail,
+      };
+    });
+
+    const suiteWallMs = Date.now() - suiteStart;
+    const peak = maxConcurrencyObserved(results);
+    const unexpected = fixture.stats.unexpectedRequests;
+
+    console.log('\n| Spec | Result | Time (ms) | pageErrors | Details |');
+    console.log('| --- | --- | ---: | ---: | --- |');
+    for (const r of results) {
+      console.log(`| ${r.name} | ${r.ok ? 'PASS' : 'FAIL'} | ${r.wallMs} | ${r.pageErrors} | ${r.detail} |`);
+    }
+    console.log(`\n[e2e] totalWallMs=${suiteWallMs} peakConcurrency=${peak} fixtureRequests=${fixture.stats.requests} unexpectedRequests=${unexpected.length}`);
+
+    if (unexpected.length > 0) {
+      console.error(`[e2e] unexpected fixture requests: ${JSON.stringify(unexpected)}`);
+    }
+
+    const allPassed = results.every((r) => r.ok) && unexpected.length === 0;
+    process.exitCode = allPassed ? 0 : 1;
+  } finally {
+    await fixture.close();
+    cleanupOk = await rmDirWithRetry(tempRoot);
+    console.log(`[e2e] tempCleanup=${cleanupOk ? 'ok' : 'FAILED'} (${tempRoot})`);
+    if (!cleanupOk) process.exitCode = 1;
+  }
+}
+
+main().catch((err) => {
+  console.error(`[e2e] fatal: ${err?.stack || err}`);
+  process.exit(1);
+});
