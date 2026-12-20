@@ -2,12 +2,9 @@
 //! WhatsApp or Teams theme, it becomes that app's logo with fMess's own as a
 //! badge (branding/icon.py --themes), unless turned off in Settings; otherwise
 //! it is fMess's.
-//! Only while fMess runs, in the Dock (macOS), on its windows and taskbar
-//! button (Windows, Linux) and in the tray; Finder, Start and the app
-//! launchers keep the icon it was installed with.
+//! Only while Messa runs, on its windows, taskbar button and tray; Start and
+//! app launchers keep the icon it was installed with.
 
-#[cfg(target_os = "macos")]
-use std::borrow::Cow;
 use std::{fs, path::PathBuf};
 
 use tauri::{image::Image, AppHandle, Manager, Runtime, WebviewWindow};
@@ -22,23 +19,14 @@ use crate::{
 /// every page load, for the loading screen, so it must stay small.
 const MAX_CUSTOM_SIZE: usize = 1024 * 1024;
 
-/// The icon at 256 (windows, tray) and 512 (Dock; none is the installed one).
-/// Themes the user adds, and Messenger's own look, get fMess's.
-fn icon(theme: Option<&str>) -> (&'static [u8], Option<&'static [u8]>) {
+/// The icon at 256 (windows, tray). Themes the user adds, and Messenger's own
+/// look, get Messa's.
+fn icon(theme: Option<&str>) -> &'static [u8] {
     match theme {
-        Some("zalo") => (
-            include_bytes!("../icons/themes/zalo-256.png"),
-            Some(include_bytes!("../icons/themes/zalo-512.png")),
-        ),
-        Some("whatsapp") => (
-            include_bytes!("../icons/themes/whatsapp-256.png"),
-            Some(include_bytes!("../icons/themes/whatsapp-512.png")),
-        ),
-        Some("teams") => (
-            include_bytes!("../icons/themes/teams-256.png"),
-            Some(include_bytes!("../icons/themes/teams-512.png")),
-        ),
-        _ => (include_bytes!("../icons/128x128@2x.png"), None),
+        Some("zalo") => include_bytes!("../icons/themes/zalo-256.png"),
+        Some("whatsapp") => include_bytes!("../icons/themes/whatsapp-256.png"),
+        Some("teams") => include_bytes!("../icons/themes/teams-256.png"),
+        _ => include_bytes!("../icons/128x128@2x.png"),
     }
 }
 
@@ -61,15 +49,7 @@ pub fn custom<R: Runtime>(app: &AppHandle<R>) -> Option<Vec<u8>> {
 fn small<R: Runtime>(app: &AppHandle<R>) -> Option<Image<'static>> {
     custom(app)
         .and_then(|bytes| Image::from_bytes(&bytes).ok())
-        .or_else(|| Image::from_bytes(icon(theme(app).as_deref()).0).ok())
-}
-
-/// The Dock's icon; none is the installed one.
-#[cfg(target_os = "macos")]
-fn large<R: Runtime>(app: &AppHandle<R>) -> Option<Cow<'static, [u8]>> {
-    custom(app)
-        .map(Cow::Owned)
-        .or_else(|| icon(theme(app).as_deref()).1.map(Cow::Borrowed))
+        .or_else(|| Image::from_bytes(icon(theme(app).as_deref())).ok())
 }
 
 /// Asks for a .png or .ico picture, checks it and keeps a copy as the app's
@@ -127,10 +107,9 @@ pub fn reset_app_icon<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     Ok(())
 }
 
-/// Shows the chosen theme's icon everywhere fMess has one.
+/// Shows the chosen theme's icon everywhere Messa has one.
 pub fn apply<R: Runtime>(app: &AppHandle<R>) {
     if let Some(image) = small(app) {
-        #[cfg(not(target_os = "macos"))]
         for window in tauri::Manager::webview_windows(app).values() {
             let _ = window.set_icon(image.clone());
         }
@@ -138,33 +117,11 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>) {
             let _ = tray.set_icon(Some(image));
         }
     }
-    #[cfg(target_os = "macos")]
-    {
-        let picture = large(app);
-        let _ = app.run_on_main_thread(move || set_dock_icon(picture));
-    }
 }
 
 /// For a window opened after the theme was applied (Settings, calls).
-pub fn apply_to<R: Runtime>(_window: &WebviewWindow<R>) {
-    #[cfg(not(target_os = "macos"))]
-    if let Some(image) = small(tauri::Manager::app_handle(_window)) {
-        let _ = _window.set_icon(image);
+pub fn apply_to<R: Runtime>(window: &WebviewWindow<R>) {
+    if let Some(image) = small(tauri::Manager::app_handle(window)) {
+        let _ = window.set_icon(image);
     }
-}
-
-#[cfg(target_os = "macos")]
-fn set_dock_icon(picture: Option<Cow<'static, [u8]>>) {
-    use objc2::{AllocAnyThread, MainThreadMarker};
-    use objc2_app_kit::{NSApplication, NSImage};
-    use objc2_foundation::NSData;
-
-    let Some(mtm) = MainThreadMarker::new() else {
-        return;
-    };
-    let image = picture.and_then(|bytes| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&bytes)));
-    #[cfg(debug_assertions)]
-    eprintln!("[fmess] dock icon: {:?}", image.as_ref().map(|image| image.size()));
-    // The Dock still draws the unread badge over it.
-    unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(image.as_deref()) };
 }

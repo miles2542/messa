@@ -3,14 +3,6 @@ name: Release
 # Push a tag like v0.2.0 to build every platform into a draft GitHub release.
 # Publishing that draft makes it the release the app's updater offers
 # (releases/latest/download/latest.json).
-#
-# Secrets:
-#   APPLE_CERTIFICATE (base64 .p12), APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
-#   APPLE_PROVISIONING_PROFILE (base64)
-#       Optional. Sign the Mac app with Developer ID and the profile that allows
-#       Communication Notifications; without them the Mac build is unsigned.
-#   APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID
-#       Optional. Notarize the signed Mac app.
 # Manual only until Messa has its own release pipeline and signing keys.
 on:
   workflow_dispatch:
@@ -50,23 +42,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Both Mac builds on GitHub's Intel Macs, the Apple Silicon one built
-        # for its target from there: its Apple Silicon Macs (macos-latest) ran
-        # short, and 0.1.32's Mac builds were cancelled twice, "not acquired
-        # by Runner" ("capacity constraints ... macOS arm64").
         include:
-          - platform: macos-15-intel
-            target: aarch64-apple-darwin
-          - platform: macos-15-intel
-            target: x86_64-apple-darwin
           - platform: ubuntu-22.04
-            target: ''
           # Linux on ARM (Asahi, Raspberry Pi, ARM laptops), built natively on
           # GitHub's ARM runner (#78).
           - platform: ubuntu-22.04-arm
-            target: ''
           - platform: windows-latest
-            target: ''
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -80,12 +61,9 @@ jobs:
           node-version: lts/*
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
-          key: ${{ matrix.target }}
       - run: npm ci
       # On the ARM runner npm ci once skipped Tauri's CLI binary for the
       # platform (an optional dependency) without failing (#84).
@@ -101,42 +79,6 @@ jobs:
           esac
           node -e "require('@tauri-apps/cli')"
 
-      # The Apple variables are set only when their secrets are: Tauri tries to
-      # sign (or notarize) as soon as a variable exists, even when it is empty.
-      - name: Choose build options
-        id: options
-        shell: bash
-        env:
-          PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
-          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          NOTARY_ID: ${{ secrets.APPLE_ID }}
-          NOTARY_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          NOTARY_TEAM: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          args="--config src-tauri/tauri.release.conf.json"
-          if [ -n "${{ matrix.target }}" ]; then args="$args --target ${{ matrix.target }}"; fi
-          if [ "$RUNNER_OS" = "macOS" ] && [ -n "$PROFILE" ] && [ -n "$CERTIFICATE" ]; then
-            mkdir -p src-tauri/signing
-            echo "$PROFILE" | base64 --decode > src-tauri/signing/fMess_Developer_ID.provisionprofile
-            args="$args --config src-tauri/tauri.signed.conf.json"
-            {
-              echo "APPLE_CERTIFICATE=$CERTIFICATE"
-              echo "APPLE_CERTIFICATE_PASSWORD=$CERTIFICATE_PASSWORD"
-              echo "APPLE_SIGNING_IDENTITY=$SIGNING_IDENTITY"
-            } >> "$GITHUB_ENV"
-            if [ -n "$NOTARY_ID" ] && [ -n "$NOTARY_PASSWORD" ] && [ -n "$NOTARY_TEAM" ]; then
-              {
-                echo "APPLE_ID=$NOTARY_ID"
-                echo "APPLE_PASSWORD=$NOTARY_PASSWORD"
-                echo "APPLE_TEAM_ID=$NOTARY_TEAM"
-              } >> "$GITHUB_ENV"
-            fi
-            echo "Signing the Mac app"
-          fi
-          echo "args=$args" >> "$GITHUB_OUTPUT"
-
       - uses: tauri-apps/tauri-action@v0
         id: tauri
         env:
@@ -151,7 +93,6 @@ jobs:
           releaseBody: See the assets below to download fMess for your system.
           releaseDraft: true
           includeUpdaterJson: true
-          args: ${{ steps.options.outputs.args }}
 
       # The same installers under names without the version, so the website can
       # link to releases/latest/download/<name> and always get the newest one.
@@ -162,15 +103,12 @@ jobs:
           PATHS: ${{ steps.tauri.outputs.artifactPaths }}
         run: |
           mkdir -p stable
-          mac="fMess-mac-intel.dmg"
-          if [ "${{ matrix.target }}" = "aarch64-apple-darwin" ]; then mac="fMess-mac-apple-silicon.dmg"; fi
           # The ARM Linux files get their own names, or they'd replace the x64 ones.
           linux="fMess-linux"
           if [ "$RUNNER_OS" = "Linux" ] && [ "$RUNNER_ARCH" = "ARM64" ]; then linux="fMess-linux-arm64"; fi
           echo "$PATHS" | jq -r '.[]' | while read -r path; do
             if command -v cygpath >/dev/null; then path=$(cygpath -u "$path"); fi
             case "$path" in
-              *.dmg) cp "$path" "stable/$mac" ;;
               *-setup.exe) cp "$path" stable/fMess-windows-setup.exe ;;
               *.msi) cp "$path" stable/fMess-windows.msi ;;
               *.AppImage) cp "$path" "stable/$linux.AppImage" ;;
@@ -194,7 +132,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          npx tauri build --no-bundle ${{ steps.options.outputs.args }}
+          npx tauri build --no-bundle
           mkdir -p portable
           cp src-tauri/target/release/fmess.exe portable/fMess-windows-portable.exe
           ls -la portable
@@ -215,7 +153,7 @@ jobs:
         run: |
           asset=$(gh api "repos/$REPO/releases/$ID" --jq '.assets[] | select(.name == "latest.json") | .id')
           gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$asset" > latest.json
-          for platform in darwin-aarch64 darwin-x86_64 linux-x86_64 linux-aarch64 windows-x86_64; do
+          for platform in linux-x86_64 linux-aarch64 windows-x86_64; do
             jq -e ".platforms[\"$platform\"]" latest.json > /dev/null || { echo "latest.json has no $platform"; exit 1; }
           done
           jq -r '.platforms | keys | join(", ")' latest.json

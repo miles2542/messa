@@ -15,7 +15,7 @@
 //   MESSA_PROBE_PERF_METRICS=0|1     capture WebView2 CDP Performance.getMetrics in report
 //   MESSA_PROBE_RUN_ID=<id>          echoed in the structured report
 //   MESSA_WINDOW_SIZE=<w>x<h>        resize main window first (window-state disabled in probe mode)
-//   MESSA_SNAPSHOT=<file.png>        capture PNG via WebView2/WebKit before writing report
+//   MESSA_SNAPSHOT=<file.png>        capture PNG via WebView2 before writing report
 //   MESSA_SNAPSHOT_REDACT=0|1        enable redactMode before final snapshot and restore after
 //   MESSA_PROXY=<http://host:port>   route webview traffic through proxy (webview.rs)
 //   MESSA_NO_INJECT=0|1              skip inject.js and audio-idle.js (webview.rs)
@@ -1166,9 +1166,9 @@ fn execute_script_on_window<R: Runtime>(
 
         sleep_clamped(Duration::from_millis(250), overall_deadline);
 
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(windows)]
         serve_snapshot_request(window, allowed_dirs, overall_deadline);
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(windows)]
         serve_input_request(window, overall_deadline);
         serve_perf_metrics_request(window, overall_deadline);
 
@@ -1293,7 +1293,7 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
             let mut snapshot_saved = false;
             let mut snapshot_ms: Option<u64> = None;
 
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(windows)]
             if let (Some(win), Some(snap_path)) = (window, cfg.snapshot_path.as_deref()) {
                 let snap_start = Instant::now();
                 if cfg.snapshot_redact {
@@ -1744,8 +1744,8 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
     });
 }
 
-/// A probe can click, drag, scroll and type as a person does (macOS, Windows).
-#[cfg(any(target_os = "macos", windows))]
+/// A probe can click, drag, scroll and type as a person does (Windows).
+#[cfg(windows)]
 fn serve_input_request<R: Runtime>(window: &tauri::WebviewWindow<R>, deadline: Instant) {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
@@ -1765,140 +1765,7 @@ fn serve_input_request<R: Runtime>(window: &tauri::WebviewWindow<R>, deadline: I
     dispatch_input(window, steps);
 }
 
-#[cfg(target_os = "macos")]
-fn dispatch_input<R: Runtime>(window: &tauri::WebviewWindow<R>, steps: Vec<serde_json::Value>) {
-    let page = window.clone();
-    let _ = window.with_webview(move |webview| {
-        // SAFETY: Tauri gives the live WKWebView and NSWindow, on the main thread.
-        unsafe { send_input(webview.inner().cast(), webview.ns_window().cast(), &steps) };
-        let _ = page.eval("window.__fmessInputError = null; window.__fmessInputDone = (window.__fmessInputDone || 0) + 1;");
-    });
-}
-
-#[cfg(target_os = "macos")]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Point {
-    x: f64,
-    y: f64,
-}
-
-#[cfg(target_os = "macos")]
-// SAFETY: laid out as CGPoint (NSPoint), two doubles.
-unsafe impl objc2::Encode for Point {
-    const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
-}
-
-/// # Safety
-/// `view` is a live WKWebView and `ns_window` its NSWindow; on the main thread.
-#[cfg(target_os = "macos")]
-unsafe fn send_input(view: *mut objc2::runtime::AnyObject, ns_window: *mut objc2::runtime::AnyObject, steps: &[serde_json::Value]) {
-    use objc2::{class, msg_send, runtime::AnyObject};
-    use objc2_foundation::NSString;
-
-    const MOUSE_DOWN: usize = 1;
-    const MOUSE_UP: usize = 2;
-    const RIGHT_MOUSE_DOWN: usize = 3;
-    const RIGHT_MOUSE_UP: usize = 4;
-    const MOUSE_DRAGGED: usize = 6;
-    const KEY_DOWN: usize = 10;
-    const KEY_UP: usize = 11;
-
-    let zoom: f64 = msg_send![view, pageZoom];
-    let flipped: bool = msg_send![view, isFlipped];
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct Rect {
-        origin: Point,
-        size: Point,
-    }
-    // SAFETY: laid out as CGRect.
-    unsafe impl objc2::Encode for Rect {
-        const ENCODING: objc2::Encoding = objc2::Encoding::Struct("CGRect", &[Point::ENCODING, Point::ENCODING]);
-    }
-    let bounds: Rect = msg_send![view, bounds];
-    let number: isize = msg_send![ns_window, windowNumber];
-    let at = |x: f64, y: f64| -> Point {
-        let (x, y) = (x * zoom, y * zoom);
-        let in_view = Point { x, y: if flipped { y } else { bounds.size.y - y } };
-        let nil: *mut AnyObject = std::ptr::null_mut();
-        msg_send![view, convertPoint: in_view, toView: nil]
-    };
-    let key_window: bool = msg_send![ns_window, isKeyWindow];
-    let deliver = |kind: usize, event: *mut AnyObject| unsafe {
-        if key_window {
-            let _: () = msg_send![ns_window, sendEvent: event];
-            return;
-        }
-        match kind {
-            MOUSE_DOWN => msg_send![view, mouseDown: event],
-            MOUSE_UP => msg_send![view, mouseUp: event],
-            MOUSE_DRAGGED => msg_send![view, mouseDragged: event],
-            RIGHT_MOUSE_DOWN => msg_send![view, rightMouseDown: event],
-            RIGHT_MOUSE_UP => msg_send![view, rightMouseUp: event],
-            KEY_DOWN => msg_send![view, keyDown: event],
-            _ => msg_send![view, keyUp: event],
-        }
-    };
-    let now = || -> f64 {
-        let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
-        msg_send![info, systemUptime]
-    };
-    let mouse = |kind: usize, point: Point, count: isize| {
-        let nil: *mut AnyObject = std::ptr::null_mut();
-        let event: *mut AnyObject = msg_send![class!(NSEvent),
-            mouseEventWithType: kind, location: point, modifierFlags: 0usize, timestamp: now(),
-            windowNumber: number, context: nil, eventNumber: 0isize, clickCount: count, pressure: 1.0f32];
-        deliver(kind, event);
-    };
-    let key = |characters: &str, code: u16| {
-        let nil: *mut AnyObject = std::ptr::null_mut();
-        let text = NSString::from_str(characters);
-        for kind in [KEY_DOWN, KEY_UP] {
-            let event: *mut AnyObject = msg_send![class!(NSEvent),
-                keyEventWithType: kind, location: Point { x: 0.0, y: 0.0 }, modifierFlags: 0usize, timestamp: now(),
-                windowNumber: number, context: nil, characters: &*text, charactersIgnoringModifiers: &*text,
-                isARepeat: false, keyCode: code];
-            deliver(kind, event);
-        }
-    };
-    let numbers = |value: &serde_json::Value| -> Vec<f64> {
-        value.as_array().map(|list| list.iter().filter_map(|n| n.as_f64()).collect()).unwrap_or_default()
-    };
-    for step in steps {
-        if let [x, y] = numbers(&step["click"])[..] {
-            let count = step["count"].as_i64().unwrap_or(1) as isize;
-            for n in 1..=count {
-                mouse(MOUSE_DOWN, at(x, y), n);
-                mouse(MOUSE_UP, at(x, y), n);
-            }
-        } else if let [x, y] = numbers(&step["rightClick"])[..] {
-            mouse(RIGHT_MOUSE_DOWN, at(x, y), 1);
-            mouse(RIGHT_MOUSE_UP, at(x, y), 1);
-        } else if let [x1, y1, x2, y2] = numbers(&step["drag"])[..] {
-            mouse(MOUSE_DOWN, at(x1, y1), 1);
-            for i in 1..=10 {
-                let f = f64::from(i) / 10.0;
-                mouse(MOUSE_DRAGGED, at(x1 + (x2 - x1) * f, y1 + (y2 - y1) * f), 1);
-            }
-            mouse(MOUSE_UP, at(x2, y2), 1);
-        } else if let Some(text) = step["type"].as_str() {
-            for c in text.chars() {
-                key(&c.to_string(), 0);
-            }
-        } else if let Some(name) = step["key"].as_str() {
-            let (characters, code) = match name {
-                "Enter" => ("\r", 36),
-                "Tab" => ("\t", 48),
-                "Backspace" => ("\u{7f}", 51),
-                _ => ("\u{1b}", 53),
-            };
-            key(characters, code);
-        }
-    }
-}
-
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 fn serve_snapshot_request<R: Runtime>(
     window: &tauri::WebviewWindow<R>,
     allowed_dirs: &[PathBuf],
@@ -1929,7 +1796,7 @@ fn serve_snapshot_request<R: Runtime>(
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(windows)]
 fn finish_snapshot<R: Runtime>(
     page: &tauri::WebviewWindow<R>,
     path: String,
@@ -1948,45 +1815,6 @@ fn finish_snapshot<R: Runtime>(
     if let Some(tx) = done_tx {
         let _ = tx.send(result.map(|()| path));
     }
-}
-
-#[cfg(target_os = "macos")]
-fn snapshot<R: Runtime>(
-    window: &tauri::WebviewWindow<R>,
-    path: String,
-    done_tx: Option<mpsc::Sender<Result<String, String>>>,
-) {
-    use block2::RcBlock;
-    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
-    use objc2_foundation::NSString;
-
-    let page = window.clone();
-    let _ = window.with_webview(move |webview| {
-        let view = webview.inner().cast::<AnyObject>();
-        let done = RcBlock::new(move |image: *mut AnyObject, _error: *mut AnyObject| {
-            if image.is_null() {
-                finish_snapshot(&page, path.clone(), Err("NSImage was null".into()), done_tx.clone());
-                return;
-            }
-            // SAFETY: an NSImage from WebKit; NSBitmapImageFileTypePNG is 4.
-            let saved: bool = unsafe {
-                let tiff: *mut AnyObject = msg_send![image, TIFFRepresentation];
-                let bitmap: *mut AnyObject = msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff];
-                let options: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
-                let png: *mut AnyObject = msg_send![bitmap, representationUsingType: 4usize, properties: options];
-                msg_send![png, writeToFile: &*NSString::from_str(&path), atomically: true]
-            };
-            let res = if saved { Ok(()) } else { Err("writeToFile failed".into()) };
-            finish_snapshot(&page, path.clone(), res, done_tx.clone());
-        });
-        // SAFETY: the platform web view is a WKWebView, on the main thread.
-        unsafe {
-            let config: Retained<AnyObject> = msg_send![class!(WKSnapshotConfiguration), new];
-            let yes: *mut AnyObject = msg_send![class!(NSNumber), numberWithBool: true];
-            let _: () = msg_send![&*config, setValue: yes, forKey: &*NSString::from_str("includesSelectionHighlighting")];
-            let _: () = msg_send![view, takeSnapshotWithConfiguration: &*config, completionHandler: &*done];
-        }
-    });
 }
 
 #[cfg(windows)]

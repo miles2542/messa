@@ -43,7 +43,7 @@ pub fn is_facebook_feed(url: &Url) -> bool {
     ) && matches!(url.path(), "/" | "/home.php")
 }
 
-/// Decides whether a webview may load `url`. WebKit asks this for iframes too,
+/// Decides whether a webview may load `url`. WebView2 asks this for iframes too,
 /// so only links the user clearly meant to leave with are sent to the browser.
 pub fn allow_navigation<R: Runtime>(app: &AppHandle<R>, url: &Url) -> bool {
     #[cfg(debug_assertions)]

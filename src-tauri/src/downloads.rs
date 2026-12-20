@@ -1,6 +1,6 @@
-//! Downloads: the photo viewer's Download button, files sent in chats. WebKit
-//! and WebView2 save them to the Downloads folder without showing anything,
-//! so the button looked like it did nothing. fMess tells the page when one
+//! Downloads: the photo viewer's Download button, files sent in chats.
+//! WebView2 saves them to the Downloads folder without showing anything,
+//! so the button looked like it did nothing. Messa tells the page when one
 //! is done (19-downloads.js shows it), and can show the file in its folder.
 
 use std::{path::PathBuf, sync::Mutex};
@@ -10,8 +10,8 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::MAIN_WINDOW;
 
-/// Where each download in progress is saved, by its URL: macOS doesn't say
-/// where when one finishes.
+/// Where each download in progress is saved, by its URL, as a fallback when
+/// Finished omits the path.
 static SAVING: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
 
 /// The files downloaded so far. The page knows each by its index here, so it
@@ -19,7 +19,7 @@ static SAVING: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
 static SAVED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// The webviews' download handler: lets every download go to the Downloads
-/// folder (without a handler, macOS cancels them) and reports each one done.
+/// folder and reports each one done.
 pub fn handle<R: Runtime>(webview: Webview<R>, event: DownloadEvent<'_>) -> bool {
     match event {
         DownloadEvent::Requested { url, destination } => {
@@ -62,8 +62,6 @@ fn finished<R: Runtime>(webview: &Webview<R>, path: Option<PathBuf>, success: bo
         .map(|name| name.to_string_lossy().into_owned());
     let id = match path {
         Some(path) if success => {
-            #[cfg(target_os = "macos")]
-            bounce_downloads_stack(&path);
             let mut saved = SAVED.lock().unwrap();
             saved.push(path);
             // Only the main window may call show_download (see
@@ -76,7 +74,7 @@ fn finished<R: Runtime>(webview: &Webview<R>, path: Option<PathBuf>, success: bo
     let _ = webview.eval(format!("window.__fmessDownloaded?.({report})"));
 }
 
-/// Called by inject.js when "Show in Finder" is clicked on a finished download.
+/// Called by inject.js when "Show in folder" is clicked on a finished download.
 #[tauri::command]
 pub fn show_download<R: Runtime>(app: AppHandle<R>, id: usize) {
     let Some(path) = SAVED.lock().unwrap().get(id).cloned() else {
@@ -89,16 +87,5 @@ pub fn show_download<R: Runtime>(app: AppHandle<R>, id: usize) {
     }
     if let Err(err) = app.opener().reveal_item_in_dir(&path) {
         eprintln!("could not show {}: {err}", path.display());
-    }
-}
-
-/// Bounces the Downloads stack in the Dock, as Safari does when a download ends.
-#[cfg(target_os = "macos")]
-fn bounce_downloads_stack(path: &std::path::Path) {
-    use objc2_foundation::{NSDistributedNotificationCenter, NSString};
-    let name = NSString::from_str("com.apple.DownloadFileFinished");
-    let path = NSString::from_str(&path.to_string_lossy());
-    unsafe {
-        NSDistributedNotificationCenter::defaultCenter().postNotificationName_object(&name, Some(&path));
     }
 }

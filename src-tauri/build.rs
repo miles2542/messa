@@ -27,7 +27,6 @@ fn main() {
                 "notify",
                 "clear_notifications",
                 "set_unread_count",
-                "set_viewer_open",
                 "get_settings",
                 "update_settings",
                 "show_account_menu",

@@ -30,79 +30,12 @@ sys-locale = "0.3"
 fontdb = "0.24"
 ttf-parser = "0.25"
 
-[features]
-# Live checks only (tests/app/live-check.sh): lets a debug build's page go
-# through a local proxy (FMESS_PROXY) that can cut the network. On macOS that
-# needs macOS 14 (Network.framework proxies), above fMess's minimum, so it is
-# never in a release build.
-test-proxy = ["tauri/macos-proxy"]
-
 [profile.release]
 codegen-units = 1
 lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
-
-[target.'cfg(target_os = "macos")'.dependencies]
-block2 = "0.6"
-objc2 = "0.6"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = [
-    "NSApplication",
-    "NSAttributedString",
-    "NSColor",
-    "NSFont",
-    "NSImage",
-    "NSParagraphStyle",
-    "NSResponder",
-    "NSRunningApplication",
-    "NSText",
-    "NSWindow",
-] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = [
-    "std",
-    "NSArray",
-    "NSAttributedString",
-    "NSData",
-    "NSDictionary",
-    "NSDistributedNotificationCenter",
-    "NSError",
-    "NSNotification",
-    "NSObject",
-    "NSRange",
-    "NSSet",
-    "NSString",
-    "NSURL",
-    "NSUserDefaults",
-] }
-objc2-intents = { version = "0.3.2", default-features = false, features = [
-    "std",
-    "block2",
-    "INImage",
-    "INIntent",
-    "INIntentResponse",
-    "INInteraction",
-    "INOutgoingMessageType",
-    "INPerson",
-    "INPersonHandle",
-    "INSendMessageAttachment",
-    "INSendMessageIntent",
-    "INSpeakableString",
-] }
-objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
-    "std",
-    "block2",
-    "bitflags",
-    "UNNotification",
-    "UNNotificationAction",
-    "UNNotificationAttachment",
-    "UNNotificationCategory",
-    "UNNotificationContent",
-    "UNNotificationRequest",
-    "UNNotificationResponse",
-    "UNNotificationTrigger",
-    "UNUserNotificationCenter",
-] }
 
 [target.'cfg(windows)'.dependencies]
 # The photo viewer turns WebView2's zoom gestures on and off (webview.rs).
