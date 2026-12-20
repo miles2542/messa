@@ -1,17 +1,21 @@
 #!/usr/bin/env node
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  acquireLease,
+  attachLease,
+  getProcessInfo,
+  isLiveMessaRunning,
+  parsePriority,
+} from './probe-queue.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const DEFAULT_EXE = path.join(REPO_ROOT, 'src-tauri', 'target', 'debug', 'messa.exe');
-const LOCAL_APP_DATA =
-  process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-const LOCK_PATH = path.join(LOCAL_APP_DATA, 'io.github.miles2542.messa', 'probe.lock');
 
 const EXIT_OK = 0;
 const EXIT_ERROR = 1;
@@ -59,6 +63,9 @@ function parseArgs(argv) {
     proxy: null,
     focus: false,
     queueWait: 120,
+    priority: 'normal',
+    label: null,
+    leaseToken: null,
     exe: DEFAULT_EXE,
     testUrl: null,
     testProfile: null,
@@ -168,6 +175,20 @@ function parseArgs(argv) {
         opts.queueWait = val;
         break;
       }
+      case '--priority': {
+        try {
+          opts.priority = parsePriority(next());
+        } catch (err) {
+          fail(err.message);
+        }
+        break;
+      }
+      case '--label':
+        opts.label = next();
+        break;
+      case '--lease-token':
+        opts.leaseToken = next();
+        break;
       case '--exe':
         opts.exe = path.resolve(next());
         break;
@@ -186,100 +207,6 @@ function parseArgs(argv) {
     fail('both --test-url and --test-profile must be provided together', EXIT_COLLISION);
   }
   return opts;
-}
-
-function isPidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    // EPERM means the process exists but belongs to another context.
-    return err?.code === 'EPERM';
-  }
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function acquireLock(queueWaitSec, token) {
-  fs.mkdirSync(path.dirname(LOCK_PATH), { recursive: true });
-  const deadline = Date.now() + queueWaitSec * 1000;
-
-  while (true) {
-    try {
-      const fd = fs.openSync(LOCK_PATH, 'wx');
-      const payload = JSON.stringify({
-        pid: process.pid,
-        createdAt: new Date().toISOString(),
-        token,
-      });
-      fs.writeFileSync(fd, payload, 'utf8');
-      fs.closeSync(fd);
-      return;
-    } catch (err) {
-      if (err?.code !== 'EEXIST') throw err;
-    }
-
-    let stale = false;
-    try {
-      const raw = fs.readFileSync(LOCK_PATH, 'utf8');
-      const info = JSON.parse(raw);
-      if (!isPidAlive(info?.pid)) {
-        stale = true;
-      }
-    } catch {
-      try {
-        const stat = fs.statSync(LOCK_PATH);
-        if (Date.now() - stat.mtimeMs > 5000) stale = true;
-      } catch {
-        stale = true;
-      }
-    }
-
-    if (stale) {
-      try {
-        fs.unlinkSync(LOCK_PATH);
-      } catch {
-        // Another waiter may have already removed it.
-      }
-      continue;
-    }
-
-    if (Date.now() >= deadline) {
-      fail(`timed out waiting for probe lock (${LOCK_PATH}) after ${queueWaitSec}s`, EXIT_COLLISION);
-    }
-    await sleep(200);
-  }
-}
-
-function releaseLock(token) {
-  try {
-    const info = JSON.parse(fs.readFileSync(LOCK_PATH, 'utf8'));
-    if (info?.token === token) {
-      fs.unlinkSync(LOCK_PATH);
-    }
-  } catch {
-    // Lock already gone or replaced.
-  }
-}
-
-function findRunningMessaProcesses() {
-  if (process.platform !== 'win32') return [];
-  const psScript = [
-    '$procs = @(Get-CimInstance Win32_Process -Filter "Name=\'messa.exe\'" -ErrorAction SilentlyContinue |',
-    '  Select-Object ProcessId, ExecutablePath);',
-    'if ($procs.Count -eq 0) { "[]" } else { $procs | ConvertTo-Json -Compress }',
-  ].join(' ');
-  const out = execFileSync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', psScript],
-    { encoding: 'utf8', windowsHide: true, timeout: 15000 },
-  ).trim();
-  if (!out) return [];
-  const parsed = JSON.parse(out);
-  return Array.isArray(parsed) ? parsed : [parsed];
 }
 
 function buildSanitizedEnv(opts, outPath, runId) {
@@ -341,24 +268,67 @@ async function run() {
   }
 
   const synthetic = Boolean(opts.testUrl && opts.testProfile);
-  if (!synthetic) {
-    await acquireLock(opts.queueWait, runId);
-  }
+  const label =
+    opts.label ||
+    path.basename(opts.probe || opts.steps || 'probe');
+  let lease = null;
   let child = null;
+  let childExited = false;
   let logStream = null;
   let outerTimer = null;
   let killedByTimeout = false;
   let exitCode = EXIT_ERROR;
 
+  const onSignal = () => {
+    if (child && child.exitCode === null && !child.killed) {
+      try {
+        child.kill();
+      } catch {}
+    }
+    if (lease) {
+      try {
+        lease.clearChild();
+        lease.release();
+      } catch {}
+    }
+    process.exit(EXIT_ERROR);
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
   try {
     if (!synthetic) {
-      const running = findRunningMessaProcesses();
-      if (running.length > 0) {
-        const desc = running
-          .map((p) => `PID ${p.ProcessId}${p.ExecutablePath ? ` (${p.ExecutablePath})` : ''}`)
-          .join(', ');
+      if (opts.leaseToken) {
+        try {
+          lease = attachLease(opts.leaseToken);
+        } catch (err) {
+          throw new ExitError(`invalid --lease-token: ${err.message}`, EXIT_COLLISION);
+        }
+      } else {
+        try {
+          lease = await acquireLease({
+            priority: opts.priority,
+            label,
+            worktree: REPO_ROOT,
+            queueWaitSec: opts.queueWait,
+            onWait: ({ position, waiting, ticketId }) => {
+              console.error(`[run-probe] queued (${ticketId}, position ${position}/${waiting}, priority=${opts.priority})`);
+            },
+          });
+        } catch (err) {
+          throw new ExitError(err.message, EXIT_COLLISION);
+        }
+      }
+
+      const live = isLiveMessaRunning();
+      if (live.held) {
+        const desc = live.processes.length
+          ? live.processes
+              .map((p) => `PID ${p.ProcessId}${p.ExecutablePath ? ` (${p.ExecutablePath})` : ''}`)
+              .join(', ')
+          : `mutex ${live.mutex} held`;
         throw new ExitError(
-          `refusing to run probe while interactive messa.exe is already running: ${desc}. Close it manually first.`,
+          `refusing to run probe while interactive live messa.exe is already running: ${desc}. Close it manually first.`,
           EXIT_COLLISION,
         );
       }
@@ -375,6 +345,21 @@ async function run() {
     });
     child.stdout.pipe(logStream);
     child.stderr.pipe(logStream);
+
+    if (lease && Number.isInteger(child.pid)) {
+      try {
+        const info = getProcessInfo(child.pid);
+        if (!childExited && child.exitCode === null) {
+          lease.updateChild({
+            childPid: child.pid,
+            childCreatedAt: info?.createdAt ?? null,
+            childExe: info?.exe ?? opts.exe,
+          });
+        }
+      } catch {
+        // Best-effort child tracking; still record PID without crashing probe.
+      }
+    }
 
     const outerTimeoutMs = Math.ceil((opts.wait + opts.readyWait + 25) * 1000);
     outerTimer = setTimeout(() => {
@@ -393,7 +378,10 @@ async function run() {
 
     const exitResult = await new Promise((resolve, reject) => {
       child.once('error', reject);
-      child.once('close', (code, signal) => resolve({ code, signal }));
+      child.once('close', (code, signal) => {
+        childExited = true;
+        resolve({ code, signal });
+      });
     });
     clearTimeout(outerTimer);
     outerTimer = null;
@@ -442,9 +430,18 @@ async function run() {
       throw err;
     }
   } finally {
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
     if (outerTimer) clearTimeout(outerTimer);
     if (logStream) logStream.end();
-    if (!synthetic) releaseLock(runId);
+    if (lease) {
+      try {
+        lease.clearChild();
+      } catch {}
+      try {
+        lease.release();
+      } catch {}
+    }
   }
   process.exit(exitCode);
 }

@@ -10,13 +10,14 @@
 //   - Always clears composer draft (Ctrl+A + Backspace) and verifies empty.
 //
 // Usage:
-//   node tests/app/bench.mjs [--runs 2] [--window-size 1280x800] [--out <file.json>] [--md <file.md>]
+//   node tests/app/bench.mjs [--runs 2] [--window-size 1280x800] [--priority normal] [--out <file.json>] [--md <file.md>]
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { acquireLease, parsePriority } from './probe-queue.mjs';
 import { queryMessaMemory } from './sample-memory.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -32,6 +33,8 @@ function parseArgs(argv) {
   const opts = {
     runs: 2,
     windowSize: '1280x800',
+    priority: 'normal',
+    queueWait: 300,
     out: null,
     md: null,
   };
@@ -54,6 +57,20 @@ function parseArgs(argv) {
       case '--window-size':
         opts.windowSize = next();
         break;
+      case '--priority': {
+        try {
+          opts.priority = parsePriority(next());
+        } catch (err) {
+          fail(err.message);
+        }
+        break;
+      }
+      case '--queue-wait': {
+        const val = Number(next());
+        if (!Number.isFinite(val) || val < 0) fail('invalid --queue-wait value');
+        opts.queueWait = val;
+        break;
+      }
       case '--out':
         opts.out = path.resolve(next());
         break;
@@ -63,7 +80,7 @@ function parseArgs(argv) {
       case '--help':
       case '-h':
         console.log(
-          'Usage: node tests/app/bench.mjs [--runs 2] [--window-size 1280x800] [--out <file.json>] [--md <file.md>]',
+          'Usage: node tests/app/bench.mjs [--runs 2] [--window-size 1280x800] [--priority high|normal|low|0..9] [--queue-wait <s>] [--out <file.json>] [--md <file.md>]',
         );
         process.exit(0);
       default:
@@ -506,7 +523,7 @@ function fmtDelta(onVal, offVal, unit = '') {
   return `${sign}${diff}${unit}${pct}`;
 }
 
-async function runSingle(label, injectOn, opts, probePath, tmpDir) {
+async function runSingle(label, injectOn, opts, probePath, tmpDir, leaseToken) {
   const outPath = path.join(tmpDir, `${label}.report.json`);
   const args = [
     '--probe', probePath,
@@ -516,6 +533,8 @@ async function runSingle(label, injectOn, opts, probePath, tmpDir) {
     '--delay', '2',
     '--wait', '120',
     '--window-size', opts.windowSize,
+    '--lease-token', leaseToken,
+    '--label', `bench:${label}`,
   ];
   if (!injectOn) args.push('--no-inject');
 
@@ -690,16 +709,36 @@ async function main() {
 
   const sequence = [];
   const runResults = [];
+  let lease = null;
+  const onSignal = () => {
+    try { lease?.release(); } catch {}
+    process.exit(1);
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
   try {
+    lease = await acquireLease({
+      priority: opts.priority,
+      label: 'bench',
+      worktree: REPO_ROOT,
+      queueWaitSec: opts.queueWait,
+      onWait: ({ position, waiting, ticketId }) => {
+        console.error(`[bench] queued (${ticketId}, position ${position}/${waiting}, priority=${opts.priority})`);
+      },
+    });
     for (let i = 1; i <= opts.runs; i += 1) {
       for (const [tag, injectOn] of [[`ON${i}`, true], [`OFF${i}`, false]]) {
         sequence.push(tag);
         console.error(`[bench] running ${tag} (inject=${injectOn ? 'ON' : 'OFF'}, window=${opts.windowSize})...`);
-        const res = await runSingle(tag, injectOn, opts, probePath, tmpDir);
+        const res = await runSingle(tag, injectOn, opts, probePath, tmpDir, lease.token);
         runResults.push(res);
       }
     }
   } finally {
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
+    try { lease?.release(); } catch {}
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
