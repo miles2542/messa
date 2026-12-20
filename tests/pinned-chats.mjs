@@ -382,6 +382,7 @@ check(
     createContext: (val) => ({ _val: val }),
     useContext: () => true,
     useSyncExternalStore: (_sub, snap) => snap(),
+    useLayoutEffect: (fn) => fn(),
     useMemo: (fn) => fn(),
     Suspense: () => null,
     Component: class {},
