@@ -333,7 +333,21 @@ fn configure<'a, R: Runtime, M: Manager<R>>(
     // Live checks (tests/app/live-check.sh): the page's traffic through a
     // local proxy that can cut the network. Debug builds only; on macOS also
     // the test-proxy feature.
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, windows))]
+    let builder = match crate::probe::proxy_url() {
+        Some(proxy) if crate::test_env::is_active() => {
+            let host = proxy.host_str().unwrap_or("127.0.0.1");
+            let port = proxy.port_or_known_default().unwrap_or(80);
+            let scheme = proxy.scheme();
+            // Chromium bypasses loopback by default; keep ipc.localhost direct so Tauri IPC survives proxy cuts.
+            builder.additional_browser_args(&format!(
+                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --proxy-server={scheme}://{host}:{port} --proxy-bypass-list=<-loopback>;ipc.localhost"
+            ))
+        }
+        Some(proxy) => builder.proxy_url(proxy),
+        None => builder,
+    };
+    #[cfg(all(debug_assertions, not(windows)))]
     let builder = match crate::probe::proxy_url() {
         Some(proxy) => builder.proxy_url(proxy),
         None => builder,

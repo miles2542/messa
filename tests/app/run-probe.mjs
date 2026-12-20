@@ -56,6 +56,7 @@ function parseArgs(argv) {
     windowSize: null,
     noInject: false,
     observePaint: false,
+    proxy: null,
     focus: false,
     queueWait: 120,
     exe: DEFAULT_EXE,
@@ -148,6 +149,9 @@ function parseArgs(argv) {
         break;
       case '--no-inject':
         opts.noInject = true;
+        break;
+      case '--proxy':
+        opts.proxy = next();
         break;
       case '--observe-paint':
         opts.observePaint = true;
@@ -307,6 +311,7 @@ function buildSanitizedEnv(opts, outPath, runId) {
   if (opts.redact) env.MESSA_SNAPSHOT_REDACT = '1';
   if (opts.perfMetrics) env.MESSA_PROBE_PERF_METRICS = '1';
   if (opts.noInject) env.MESSA_NO_INJECT = '1';
+  if (opts.proxy !== null) env.MESSA_PROXY = opts.proxy;
   if (opts.observePaint) env.MESSA_PROBE_OBSERVE_PAINT = '1';
   if (opts.testUrl !== null) env.MESSA_TEST_URL = opts.testUrl;
   if (opts.testProfile !== null) env.MESSA_TEST_PROFILE = opts.testProfile;

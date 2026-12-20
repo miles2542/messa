@@ -7,6 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const PROFILE_MARKER = 'io.github.miles2542.messa';
 const BYTES_PER_MIB = 1024 * 1024;
@@ -152,4 +153,9 @@ async function main() {
   }
 }
 
-main().catch((err) => fail(err?.message || String(err)));
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isDirectRun) {
+  main().catch((err) => fail(err?.message || String(err)));
+}
