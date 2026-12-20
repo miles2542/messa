@@ -51,7 +51,6 @@
     text-transform: uppercase;
     letter-spacing: 0.02em;
   }
-  /* Only the page's first heading; Calls opens a section of its own. */
   body > h2:first-child { margin-top: 0; }
   .group { background: var(--group); border-radius: 10px; overflow: hidden; }
   .row {
@@ -83,8 +82,7 @@
   .switch input:checked + span::after { transform: translateX(16px); }
   .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-  /* Flat controls: WebKit's own popup buttons keep a light gradient that
-     smears in the dark theme. */
+  /* Flat controls with consistent styling across light and dark mode. */
   select, button, input[type="text"] {
     font: inherit;
     color: var(--text);
@@ -186,7 +184,7 @@
         <option value="vi">Tiếng Việt</option>
       </select>
     </label>
-    <label class="row" data-not="macos">
+    <label class="row">
       <span class="label"><span data-i18n="spellCheck">Check spelling</span>
         <span class="hint" data-i18n="spellCheckHint">Underlines misspelled words as you type. If words in your language get underlined even when they're right, just turn this off.</span>
       </span>
@@ -350,7 +348,7 @@
     </label>
     <div class="row">
       <span class="label"><span data-i18n="appIcon">App icon</span>
-        <span class="hint" data-i18n="appIconHint">Use your own .png or .ico picture as Messa's icon in the Dock, taskbar and tray. The loading screen shows it from the next start.</span>
+        <span class="hint" data-i18n="appIconHint">Use your own .png or .ico picture as Messa's icon on the taskbar and tray. The loading screen shows it from the next start.</span>
       </span>
       <span class="controls">
         <button type="button" id="choose-icon" data-i18n="choose">Choose…</button>
@@ -359,7 +357,7 @@
     </div>
     <label class="row">
       <span class="label"><span data-i18n="appName">App name</span>
-        <span class="hint" data-i18n="appNameHint">Shown on Messa's windows and tray icon, and on Windows at the top of its notifications. The Dock, menu bar, Start menu and Finder keep the name Messa, as do notifications on a Mac.</span>
+        <span class="hint" data-i18n="appNameHint">Shown on Messa's windows, tray icon, and at the top of its notifications. The Start menu keeps the name Messa.</span>
       </span>
       <input type="text" data-key="appName" placeholder="Messa" maxlength="40" spellcheck="false" autocomplete="off">
     </label>
@@ -380,18 +378,6 @@
       </select>
     </label>
   </div>
-
-  <section data-only="macos" hidden>
-    <h2 data-i18n="calls">Calls</h2>
-    <div class="group">
-      <label class="row">
-        <span class="label"><span data-i18n="macCalls">Allow calls in encrypted chats</span>
-          <span class="hint" data-i18n="macCallsHint">Turns on call support Facebook already ships for Safari-like browsers but hasn't enabled for everyone. Turn it off if calls misbehave.</span>
-        </span>
-        <span class="switch"><input type="checkbox" data-key="macCalls"><span></span></span>
-      </label>
-    </div>
-  </section>
 
   <p id="error" role="alert"></p>
 
@@ -464,18 +450,15 @@
     themeIcon: 'Biểu tượng ứng dụng theo theme',
     themeIconHint: 'Với Zalo, WhatsApp hoặc Teams, biểu tượng là logo của app đó kèm huy hiệu Messa.',
     appIcon: 'Biểu tượng ứng dụng',
-    appIconHint: 'Dùng ảnh .png hoặc .ico của bạn làm biểu tượng Messa trên Dock, thanh tác vụ và khay hệ thống. Màn hình chờ sẽ đổi theo từ lần mở app sau.',
+    appIconHint: 'Dùng ảnh .png hoặc .ico của bạn làm biểu tượng Messa trên thanh tác vụ và khay hệ thống. Màn hình chờ sẽ đổi theo từ lần mở app sau.',
     choose: 'Chọn…',
     reset: 'Đặt lại',
     appName: 'Tên ứng dụng',
-    appNameHint: 'Tên hiện trên cửa sổ, khay hệ thống, và trên Windows là tên ở đầu mỗi thông báo. Dock, thanh menu, menu Start, Finder và thông báo trên Mac vẫn giữ tên Messa.',
+    appNameHint: 'Tên hiện trên cửa sổ, khay hệ thống và ở đầu mỗi thông báo. Menu Start vẫn giữ tên Messa.',
     hideAvatars: 'Ẩn ảnh đại diện',
     hideAvatarsHint: 'Chỉ hiện chữ cái đầu của tên, tiện khi người khác nhìn thấy màn hình.',
     darkMode: 'Chế độ tối',
     darkModeHint: 'Giao diện của Messenger. Tự động là theo hệ thống.',
-    calls: 'Cuộc gọi',
-    macCalls: 'Cho phép gọi trong đoạn chat mã hoá',
-    macCallsHint: 'Bật tính năng gọi Facebook đã có sẵn cho trình duyệt kiểu Safari nhưng chưa mở cho mọi người. Tắt đi nếu cuộc gọi bị trục trặc.',
   };
   // fMess passes its language before the page loads (webview.rs), so the
   // window opens in it; the settings say it again (render).
@@ -524,13 +507,10 @@
       row.classList.toggle('disabled', !enabled);
       row.querySelector('input').disabled = !enabled;
     }
-    const mac = view.platform === 'macos';
-    for (const el of document.querySelectorAll('[data-only="macos"]')) el.hidden = !mac;
-    for (const el of document.querySelectorAll('[data-not="macos"]')) el.hidden = mac;
     for (const el of document.querySelectorAll('[data-tray]')) {
-      el.textContent = mac ? say('menu bar', 'thanh menu') : say('tray', 'khay hệ thống');
+      el.textContent = say('tray', 'khay hệ thống');
     }
-    document.querySelector('[data-zoom-shortcuts]').textContent = mac ? '⌘+  ⌘−  ⌘0' : 'Ctrl+  Ctrl−  Ctrl+0';
+    document.querySelector('[data-zoom-shortcuts]').textContent = 'Ctrl+  Ctrl−  Ctrl+0';
     renderMessenger(view.messenger);
   }
 

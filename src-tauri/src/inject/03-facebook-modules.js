@@ -2,44 +2,23 @@
   // defines them. Each patch checks the module's shape first and leaves it
   // alone if Facebook changed it.
   //
-  // Calls in end-to-end encrypted chats need a frame transform. Facebook ships
-  // one for WebKit (RTCRtpScriptTransform) but keeps it behind gatekeeper
-  // 16078, and otherwise only accepts Chrome's createEncodedStreams, so every
-  // WebKit call button says "not supported on this browser". fMess answers
-  // that gatekeeper itself; its settings can turn this off.
-  //
   // Notifications: Messenger raises full ones (sender, text, picture; clicking
   // opens the chat) only when it runs as an installed app on messenger.com and
-  // the page is hidden. fMess is such an app, and like the old desktop app it
+  // the page is hidden. Messa is such an app, and like the old desktop app it
   // counts as away whenever its window isn't the active one. Only that one
   // check changes (FACTORY_REWRITES); patching isMessengerPWA or VisibilityAPI
   // themselves changed far more of the page and made it sluggish.
-  // fMess passes its settings in before this script (window.__fmessSettings);
-  // a change to this one reloads the page and comes through sessionStorage.
+  // Messa passes its settings in before this script (window.__fmessSettings);
+  // a change to showPinnedChats reloads the page and comes through sessionStorage.
   const settings = window.__fmessSettings ?? {};
-  let macCalls = settings.macCalls !== false;
-  try {
-    const changed = sessionStorage.getItem('fmess.macCalls');
-    if (changed !== null) macCalls = changed !== '0';
-  } catch {}
   let showPinnedChats = Boolean(settings.showPinnedChats);
   try {
     const changed = sessionStorage.getItem('fmess.showPinnedChats');
     if (changed !== null) showPinnedChats = changed === '1';
   } catch {}
-  const FORCED_GATES = macCalls ? { 16078: true } : {};
   // While above zero, a media element's play() is Messenger's own sound.
   let soundPlayerCalls = 0;
   const MODULE_PATCHES = {
-    gkx(exports) {
-      const gkx = exports.default;
-      if (typeof gkx?.add !== 'function') return false;
-      exports.default = Object.assign(
-        (id) => (Object.hasOwn(FORCED_GATES, id) ? FORCED_GATES[id] : gkx(id)),
-        gkx,
-      );
-      return true;
-    },
     // Facebook pops its own notifications (group posts, likes) over the page
     // unless the route asks it not to; in fMess no route wants them. The
     // notifications under the bell in Facebook's top bar stay.
@@ -191,11 +170,4 @@
       };
     },
   });
-
-  // WKWebView ignores window.close(), so the Close button of a call window did
-  // nothing. Navigate to a URL fMess watches for instead; it closes the window
-  // (and ignores the request in the main window). See CLOSE_WINDOW_URL in webview.rs.
-  window.close = () => {
-    location.href = 'fmess://close-window';
-  };
 

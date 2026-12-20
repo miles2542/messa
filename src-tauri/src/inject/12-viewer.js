@@ -56,8 +56,7 @@
   // Zooming the photo in the viewer, as in Preview: pinch on the trackpad
   // (Ctrl + scroll too), double-click to zoom in or back out, and scroll or
   // drag to move around the zoomed photo. Facebook's viewer has no zoom.
-  // WebKit hands a pinch to the page as gesture events (the page itself
-  // doesn't magnify); Chromium-based webviews send it as Ctrl + wheel.
+  // WebView2 sends a pinch as Ctrl + wheel.
   const ZOOM_MAX = 8;
   const ZOOM_DOUBLE_CLICK = 2.5;
   let zoom = null;
@@ -142,31 +141,8 @@
     applyZoom(next, x - zoom.base.left - next * pointX, y - zoom.base.top - next * pointY, animate);
   };
 
-  let pinchFrom = 1;
-  document.addEventListener(
-    'gesturestart',
-    (event) => {
-      if (!viewerOpen || !startZoom()) return;
-      event.preventDefault();
-      pinchFrom = zoom.scale;
-    },
-    true,
-  );
-  document.addEventListener(
-    'gesturechange',
-    (event) => {
-      // Pinching back to fit ends the zoom; pinching out again starts anew.
-      if (!viewerOpen || !startZoom()) return;
-      event.preventDefault();
-      zoomAt(pinchFrom * event.scale, event.clientX, event.clientY);
-    },
-    true,
-  );
-  document.addEventListener('gestureend', (event) => viewerOpen && zoom && event.preventDefault(), true);
-  // Only while the viewer is open: a wheel listener that may cancel scrolling
-  // makes WebKit hold the first event of every scroll gesture, anywhere in
-  // the page, until the page's main thread has run it (up to 50 ms; WebKit's
-  // ScrollingTree), which made each scroll of a chat start late.
+  // Only while the viewer is open, to avoid intercepting scroll wheel events
+  // across the rest of the page.
   function listenForViewerWheel(on) {
     if (on) window.addEventListener('wheel', onViewerWheel, { capture: true, passive: false });
     else window.removeEventListener('wheel', onViewerWheel, { capture: true });
@@ -202,7 +178,7 @@
     } else if (zoom) {
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1;
-      // WebKit pre-swaps Shift + wheel into deltaX; Chromium leaves it in deltaY.
+      // Chromium leaves Shift + wheel in deltaY.
       const swap = event.shiftKey && !event.deltaX;
       const dx = (swap ? event.deltaY : event.deltaX) * unit;
       const dy = (swap ? 0 : event.deltaY) * unit;

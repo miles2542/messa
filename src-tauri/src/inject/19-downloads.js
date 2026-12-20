@@ -47,8 +47,8 @@
 
   let downloadedHide = 0;
   let downloadedStays = false;
-  // The box at the bottom saying `message`, with Show in Finder for the
-  // download fMess knows as `id`. It hides after a while unless `stays`.
+  // The box at the bottom saying `message`, with Show in folder for the
+  // download Messa knows as `id`. It hides after a while unless `stays`.
   const showDownloadBox = (message, id, stays = false) => {
     let box = document.getElementById(DOWNLOADED);
     if (!box) {
@@ -67,9 +67,7 @@
     if (id != null) {
       const show = document.createElement('button');
       show.type = 'button';
-      show.textContent = navigator.platform.startsWith('Mac')
-        ? say('Show in Finder', 'Mở trong Finder')
-        : say('Show in folder', 'Mở thư mục');
+      show.textContent = say('Show in folder', 'Mở thư mục');
       show.addEventListener('click', () => {
         invoke('show_download', { id }).catch(() => {});
         hideDownloadedSoon(0);
@@ -95,8 +93,8 @@
   };
 
   // In a chat that isn't encrypted, Download links to the photo or video on
-  // Facebook's CDN, another site, so WebKit and WebView2 don't download it but
-  // open a new window, which fMess sent to the browser. The page fetches it
+  // Facebook's CDN, another site, so WebView2 doesn't download it but
+  // opens a new window, which Messa sent to the browser. The page fetches it
   // instead (the CDN allows that without cookies) and saves it from a blob:,
   // under the CDN's file name.
   const downloadFromCdn = async (href) => {
@@ -128,8 +126,7 @@
         downloadFromCdn(link.href);
       } else if (link.protocol === 'blob:' && !link.getAttribute('download')) {
         // A photo or video from an encrypted chat comes from a blob: URL with
-        // no file name, which WebKit saves as "Unknown", "Unknown (1)"...: it
-        // gets the blob's id instead, as in Chrome (WebKit adds the extension).
+        // no file name: it gets the blob's id instead, as in Chrome.
         link.setAttribute('download', link.href.split('/').pop());
       }
     },

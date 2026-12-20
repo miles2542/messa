@@ -19,8 +19,7 @@
 
   // SharedWorker breaks in WebView2 across page reloads (Edge issue #4852),
   // leaving chats on an infinite spinner. Suppressing it forces Messenger's
-  // worker (MAWSetupWorker) into its dedicated Worker fallback. Windows only:
-  // WebKit's reloads are fine with it (tests/app/live-check.sh).
+  // worker (MAWSetupWorker) into its dedicated Worker fallback.
   if (/^Win/.test(navigator.platform)) {
     try {
       Object.defineProperty(window, 'SharedWorker', { value: undefined, configurable: false, writable: false });
@@ -29,9 +28,7 @@
 
   // Debug builds (window.__fmessDebug, see webview.rs): note who adds wheel,
   // touch and scroll listeners and whether they can cancel scrolling, for
-  // probes (window.__fmessListenerLog). A wheel listener that isn't passive
-  // makes WebKit hold the first event of every scroll gesture until the page
-  // has run it.
+  // probes (window.__fmessListenerLog).
   let note = () => {};
   if (window.__fmessDebug) {
     const listenerLog = (window.__fmessListenerLog = []);
@@ -133,8 +130,7 @@
     };
   }
 
-  // WebView2 (Windows) runs this before the page has its <html> element;
-  // WebKit already has one. What needs it waits for it.
+  // WebView2 runs this before the page has its <html> element; wait for it.
   const withRoot = (use) => {
     if (document.documentElement) return use(document.documentElement);
     const wait = new MutationObserver(() => {

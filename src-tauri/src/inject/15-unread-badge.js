@@ -1,4 +1,4 @@
-  // The Dock badge counts unread chats in the list, muted ones left out (see
+  // The taskbar badge counts unread chats in the list, muted ones left out (see
   // unreadChats); the page title counts Facebook's own notifications instead.
   let lastUnread = -1;
   // Reading the list lays the page out, so it is read again only after the

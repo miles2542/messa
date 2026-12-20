@@ -1,6 +1,5 @@
   // Keyboard shortcuts in the spirit of the old desktop app (it showed
-  // "Search (⌘K)"). Selectors avoid aria-labels, which Facebook translates.
-  const isMac = /Mac/.test(navigator.platform);
+  // "Search (Ctrl+K)"). Selectors avoid aria-labels, which Facebook translates.
   const isVisible = (el) => {
     if (!el) return false;
     const rect = el.getBoundingClientRect();
@@ -29,7 +28,6 @@
       links[Math.max(0, Math.min(links.length - 1, current + step))]?.click();
     },
   };
-  // Also called from fMess's menu bar on macOS.
   window.__fmessShortcut = (name, arg) => onChatsPage() && shortcuts[name]?.(arg);
   // The menu bar's shortcuts (menu.rs), by key, with Ctrl.
   const MENU_KEYS = {
@@ -194,13 +192,13 @@
   window.addEventListener(
     'keydown',
     (event) => {
-      if (!isMac && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.code === 'F11') {
+      if (!event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && event.code === 'F11') {
         event.preventDefault();
         event.stopPropagation();
         invoke('menu_shortcut', { id: 'toggle-fullscreen' }).catch(() => {});
         return;
       }
-      const primary = isMac ? event.metaKey : event.ctrlKey;
+      const primary = event.ctrlKey && !event.metaKey;
       let action = null;
       if (primary && !event.shiftKey && !event.altKey && event.code === 'KeyK') action = ['search'];
       else if (primary && !event.shiftKey && !event.altKey && event.code === 'KeyN') action = ['newMessage'];
@@ -209,8 +207,8 @@
       else if (primary && event.shiftKey && event.code === 'BracketRight') action = ['moveChat', 1];
       else if (primary && event.shiftKey && event.code === 'BracketLeft') action = ['moveChat', -1];
       else if (event.ctrlKey && event.code === 'Tab') action = ['moveChat', event.shiftKey ? -1 : 1];
-      if (!action && !isMac && event.ctrlKey && !event.altKey && !event.metaKey) {
-        // Windows and Linux have no menu bar, so its shortcuts start here.
+      if (!action && event.ctrlKey && !event.altKey && !event.metaKey) {
+        // Window/app shortcuts forwarded to the Rust backend.
         const menu = event.shiftKey ? MENU_SHIFT_KEYS[event.code] : MENU_KEYS[event.code];
         if (menu) {
           event.preventDefault();

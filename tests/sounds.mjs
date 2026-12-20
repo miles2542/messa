@@ -1,7 +1,6 @@
-// Runs fMess's handling of Messenger's sounds (SoundPlayer's sounds through Web
-// Audio, so WebKit doesn't make fMess Now Playing) against fake media
-// elements and a fake Web Audio, and whether a notification rings on Windows
-// (shouldRing). `node tests/sounds.mjs`
+// Runs Messa's handling of Messenger's sounds (SoundPlayer's sounds through Web
+// Audio) against fake media elements and a fake Web Audio, and whether a
+// notification rings on Windows (shouldRing). `node tests/sounds.mjs`
 import { readdirSync, readFileSync } from 'node:fs';
 
 // The page script's parts, joined in file-name order as build.rs does.
@@ -20,7 +19,7 @@ const ring = src.match(/  const ringsHere = [\s\S]*?\n  };\n/)[0];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function world({ fetchFails = false, fetchDelay = 0, nativeFails = false, platform = 'MacIntel', soundsOn = true } = {}) {
+function world({ fetchFails = false, fetchDelay = 0, nativeFails = false, platform = 'Win32', soundsOn = true } = {}) {
   const w = { muted: false, sources: [] };
   class HTMLMediaElement {
     play() {
@@ -183,8 +182,8 @@ const check = (name, ok, detail) => results.push(`${ok ? 'PASS' : 'FAIL'} ${name
   check('Windows: a notification asking for silence is quiet', (await w.shouldRing({ silent: true })) === false);
 }
 {
-  const w = world({ platform: 'MacIntel' });
-  check('macOS: notifications stay silent (Messenger plays its own sound)', (await w.shouldRing()) === false);
+  const w = world({ platform: 'Linux x86_64' });
+  check('non-Windows: notifications stay silent (Messenger plays its own sound)', (await w.shouldRing()) === false);
 }
 
 console.log(results.join('\n'));
