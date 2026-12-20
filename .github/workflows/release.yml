@@ -1,8 +1,5 @@
 name: Release
 
-# Push a tag like v0.2.0 to build every platform into a draft GitHub release.
-# Publishing that draft makes it the release the app's updater offers
-# (releases/latest/download/latest.json).
 # Manual only until Messa has its own release pipeline and signing keys.
 on:
   workflow_dispatch:
@@ -30,7 +27,7 @@ jobs:
           # The new draft's id comes back from creating it: listing the
           # releases right after can miss it (v0.1.13's check had no id).
           if [ -z "$id" ]; then
-            id=$(gh api "repos/$REPO/releases" -f tag_name="$TAG" -f name="fMess $TAG" -f body="See the assets below to download fMess for your system." -F draft=true --jq .id)
+            id=$(gh api "repos/$REPO/releases" -f tag_name="$TAG" -f name="Messa $TAG" -f body="See the assets below to download Messa for your system." -F draft=true --jq .id)
           fi
           [ -n "$id" ] || { echo "No draft release for $TAG"; exit 1; }
           echo "id=$id" >> "$GITHUB_OUTPUT"
@@ -56,28 +53,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: lts/*
-          cache: npm
+          node-version: 24
+          cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
-      - run: npm ci
-      # On the ARM runner npm ci once skipped Tauri's CLI binary for the
-      # platform (an optional dependency) without failing (#84).
-      - name: Make sure Tauri's CLI binary is there
-        shell: bash
-        run: |
-          node -e "require('@tauri-apps/cli')" 2> /dev/null && exit 0
-          version=$(node -p "require('@tauri-apps/cli/package.json').version")
-          case "$RUNNER_OS-$RUNNER_ARCH" in
-            Linux-ARM64) npm install --no-save "@tauri-apps/cli-linux-arm64-gnu@$version" ;;
-            Linux-X64) npm install --no-save "@tauri-apps/cli-linux-x64-gnu@$version" ;;
-            *) npm ci ;;
-          esac
-          node -e "require('@tauri-apps/cli')"
+      - run: pnpm install --frozen-lockfile
+      - name: Verify Tauri CLI binary
+        run: pnpm exec tauri --version
 
       - uses: tauri-apps/tauri-action@v0
         id: tauri
@@ -89,8 +76,8 @@ jobs:
           releaseId: ${{ needs.create-release.outputs.id }}
           # Still set, so latest.json points at this version's files.
           tagName: ${{ github.ref_name }}
-          releaseName: fMess ${{ github.ref_name }}
-          releaseBody: See the assets below to download fMess for your system.
+          releaseName: Messa ${{ github.ref_name }}
+          releaseBody: See the assets below to download Messa for your system.
           releaseDraft: true
           includeUpdaterJson: true
 
@@ -104,13 +91,13 @@ jobs:
         run: |
           mkdir -p stable
           # The ARM Linux files get their own names, or they'd replace the x64 ones.
-          linux="fMess-linux"
-          if [ "$RUNNER_OS" = "Linux" ] && [ "$RUNNER_ARCH" = "ARM64" ]; then linux="fMess-linux-arm64"; fi
+          linux="Messa-linux"
+          if [ "$RUNNER_OS" = "Linux" ] && [ "$RUNNER_ARCH" = "ARM64" ]; then linux="Messa-linux-arm64"; fi
           echo "$PATHS" | jq -r '.[]' | while read -r path; do
             if command -v cygpath >/dev/null; then path=$(cygpath -u "$path"); fi
             case "$path" in
-              *-setup.exe) cp "$path" stable/fMess-windows-setup.exe ;;
-              *.msi) cp "$path" stable/fMess-windows.msi ;;
+              *-setup.exe) cp "$path" stable/Messa-windows-setup.exe ;;
+              *.msi) cp "$path" stable/Messa-windows.msi ;;
               *.AppImage) cp "$path" "stable/$linux.AppImage" ;;
               *.deb) cp "$path" "stable/$linux.deb" ;;
               *.rpm) cp "$path" "stable/$linux.rpm" ;;
@@ -121,7 +108,7 @@ jobs:
 
       # Windows also as one .exe that runs without installing, for computers
       # that don't allow installing software. Built again with FMESS_PORTABLE
-      # set (only fMess's own crate compiles again), so its update prompt
+      # set (only Messa's own crate compiles again), so its update prompt
       # downloads the new .exe instead of running the installer.
       - name: Attach the portable Windows app
         if: runner.os == 'Windows'
@@ -132,11 +119,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          npx tauri build --no-bundle
+          pnpm tauri build --no-bundle
           mkdir -p portable
-          cp src-tauri/target/release/fmess.exe portable/fMess-windows-portable.exe
+          cp src-tauri/target/release/messa.exe portable/Messa-windows-portable.exe
           ls -la portable
-          gh release upload "${{ github.ref_name }}" portable/fMess-windows-portable.exe --clobber --repo "${{ github.repository }}"
+          gh release upload "${{ github.ref_name }}" portable/Messa-windows-portable.exe --clobber --repo "${{ github.repository }}"
 
   # Each build adds its platforms to latest.json, the file the app's updater
   # reads; make sure none went missing before the draft is published.
@@ -157,4 +144,4 @@ jobs:
             jq -e ".platforms[\"$platform\"]" latest.json > /dev/null || { echo "latest.json has no $platform"; exit 1; }
           done
           jq -r '.platforms | keys | join(", ")' latest.json
-          gh api "repos/$REPO/releases/$ID" --jq '.assets[].name' | grep -qx fMess-windows-portable.exe || { echo "No fMess-windows-portable.exe"; exit 1; }
+          gh api "repos/$REPO/releases/$ID" --jq '.assets[].name' | grep -qx Messa-windows-portable.exe || { echo "No Messa-windows-portable.exe"; exit 1; }

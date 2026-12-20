@@ -233,18 +233,22 @@ assert.throws(() => parsePriority(10));
       processCreatedAt: null,
     });
     // Also simulate Windows PID reuse: live PID (ours) with a mismatched CreationDate.
-    const reusedTicket = createTicket({
-      queueDir: qdir,
-      priority: 'high',
-      label: 'reused-pid-ticket',
-      pid: process.pid,
-      processCreatedAt: '1999-01-01T00:00:00.0000000Z',
-    });
+    // Non-Windows stubs process CreationDate to null, so PID-reuse pruning is Windows-only.
+    const checkPidReuse = process.platform === 'win32';
+    const reusedTicket = checkPidReuse
+      ? createTicket({
+          queueDir: qdir,
+          priority: 'high',
+          label: 'reused-pid-ticket',
+          pid: process.pid,
+          processCreatedAt: '1999-01-01T00:00:00.0000000Z',
+        })
+      : null;
 
     assert.equal(fs.existsSync(deadTicket.ticketPath), true);
-    assert.equal(fs.existsSync(reusedTicket.ticketPath), true);
+    if (reusedTicket) assert.equal(fs.existsSync(reusedTicket.ticketPath), true);
 
-    // Waiter with normal priority should prune both dead high-priority tickets and acquire right after holder releases.
+    // Waiter with normal priority should prune dead high-priority tickets and acquire right after holder releases.
     const waiterP = acquireLease({
       queueDir: qdir,
       priority: 'normal',
@@ -255,7 +259,9 @@ assert.throws(() => parsePriority(10));
     await sleep(150);
 
     assert.equal(fs.existsSync(deadTicket.ticketPath), false, 'dead PID ticket should be pruned');
-    assert.equal(fs.existsSync(reusedTicket.ticketPath), false, 'PID-reused ticket should be pruned');
+    if (reusedTicket) {
+      assert.equal(fs.existsSync(reusedTicket.ticketPath), false, 'PID-reused ticket should be pruned');
+    }
     assert.equal(getLeaseInfo(qdir)?.token, holder.token, 'live holder lease must remain untouched');
 
     holder.release();

@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Unified verification gate for Messa.
 // Default mode is 100% offline with zero live-account risk:
-//   1. cargo test --manifest-path src-tauri/Cargo.toml
-//   2. cargo build --manifest-path src-tauri/Cargo.toml (skipped with --no-build)
-//   3. node --check on concatenated src-tauri/src/inject/*.js and all tests/**/*.mjs
-//   4. All tracked Node unit suites (tests/*.mjs)
-//   5. Parallel synthetic WebView2 E2E suite (tests/e2e/run-e2e.mjs)
-//   6. Synthetic resilience check (tests/app/live-resilience.mjs)
+//   1. tsc --noEmit (typecheck)
+//   2. cargo test --manifest-path src-tauri/Cargo.toml
+//   3. cargo build --manifest-path src-tauri/Cargo.toml (skipped with --no-build)
+//   4. esbuild inject bundle + circular import check + node --check on bundle, scripts/*.mjs, and tests/**/*.mjs
+//   5. All tracked Node unit suites (tests/*.mjs)
+//   6. Parallel synthetic WebView2 E2E suite (tests/e2e/run-e2e.mjs)
+//   7. Synthetic resilience check (tests/app/live-resilience.mjs)
 // Optional flags:
 //   --no-build     skips cargo build
 //   --with-toast   adds tests/app/toast-smoke.mjs
@@ -16,11 +17,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildInject, findCircularImports } from '../scripts/build-inject.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 function walkMjs(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) walkMjs(full, out);
@@ -92,7 +95,20 @@ async function main() {
 
   const results = [];
 
-  // 1. Rust unit tests
+  // 1. TypeScript typecheck
+  results.push(
+    await runStage('typecheck', async () => {
+      const tscBin = path.join(REPO_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
+      const res = await runCmd(process.execPath, [tscBin, '--noEmit'], { label: 'typecheck' });
+      return {
+        ok: res.ok,
+        note: res.ok ? '0 errors' : 'type errors',
+        detail: res.ok ? '' : (res.stderr || res.stdout).slice(-2000),
+      };
+    }),
+  );
+
+  // 2. Rust unit tests
   results.push(
     await runStage('cargo test', async () => {
       const res = await runCmd('cargo', ['test', '--manifest-path', 'src-tauri/Cargo.toml'], {
@@ -107,7 +123,7 @@ async function main() {
     }),
   );
 
-  // 2. Debug binary build (skipped with --no-build)
+  // 3. Debug binary build (skipped with --no-build)
   if (!noBuild) {
     results.push(
       await runStage('cargo build', async () => {
@@ -123,21 +139,18 @@ async function main() {
     );
   }
 
-  // 2. Syntax checks: concatenated inject bundle + all tests/**/*.mjs
+  // 4. esbuild inject bundle + circular import check + syntax checks on scripts/*.mjs and tests/**/*.mjs
   results.push(
     await runStage('syntax checks', async () => {
-      const injectDir = path.join(REPO_ROOT, 'src-tauri', 'src', 'inject');
-      const injectFiles = fs
-        .readdirSync(injectDir)
-        .filter((f) => f.endsWith('.js'))
-        .sort();
-      const joined = injectFiles
-        .map((f) => fs.readFileSync(path.join(injectDir, f), 'utf8'))
-        .join('');
-      const tmpInject = path.join(os.tmpdir(), `messa-inject-check-${process.pid}.js`);
-      fs.writeFileSync(tmpInject, joined, 'utf8');
-
+      const { code, metafile } = await buildInject();
+      const cycles = findCircularImports(metafile);
       const failures = [];
+      if (cycles.length > 0) {
+        failures.push(`circular imports:\n${cycles.map((c) => `  ${c.join(' -> ')}`).join('\n')}`);
+      }
+
+      const tmpInject = path.join(os.tmpdir(), `messa-inject-check-${process.pid}.js`);
+      fs.writeFileSync(tmpInject, code, 'utf8');
       try {
         const injCheck = await runCmd(process.execPath, ['--check', tmpInject]);
         if (!injCheck.ok) {
@@ -147,7 +160,10 @@ async function main() {
         fs.rmSync(tmpInject, { force: true });
       }
 
-      const mjsFiles = walkMjs(path.join(REPO_ROOT, 'tests')).sort();
+      const mjsFiles = [
+        ...walkMjs(path.join(REPO_ROOT, 'scripts')),
+        ...walkMjs(path.join(REPO_ROOT, 'tests')),
+      ].sort();
       for (const file of mjsFiles) {
         const c = await runCmd(process.execPath, ['--check', file]);
         if (!c.ok) {
@@ -155,15 +171,16 @@ async function main() {
         }
       }
 
+      const inputCount = Object.keys(metafile?.inputs ?? {}).length;
       return {
         ok: failures.length === 0,
-        note: `${injectFiles.length} inject + ${mjsFiles.length} mjs`,
+        note: `${inputCount} ts modules (0 cycles) + ${mjsFiles.length} mjs`,
         detail: failures.join('\n'),
       };
     }),
   );
 
-  // 3. All tracked Node unit suites (tests/*.mjs)
+  // 5. All tracked Node unit suites (tests/*.mjs)
   results.push(
     await runStage('node unit suites', async () => {
       const testsDir = path.join(REPO_ROOT, 'tests');
@@ -186,7 +203,7 @@ async function main() {
     }),
   );
 
-  // 4. Parallel synthetic WebView2 E2E suite
+  // 6. Parallel synthetic WebView2 E2E suite
   results.push(
     await runStage('synthetic e2e', async () => {
       const res = await runCmd(process.execPath, [path.join(REPO_ROOT, 'tests', 'e2e', 'run-e2e.mjs')], {
@@ -202,7 +219,7 @@ async function main() {
     }),
   );
 
-  // 5. Synthetic resilience check
+  // 7. Synthetic resilience check
   results.push(
     await runStage('synthetic resilience', async () => {
       const res = await runCmd(process.execPath, [path.join(REPO_ROOT, 'tests', 'app', 'live-resilience.mjs')], {

@@ -1,55 +1,98 @@
-use std::{env, fs, path::Path};
+use std::{env, fs, path::Path, process::Command};
+
+fn watch_tree(dir: &Path) {
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let entries =
+        fs::read_dir(dir).unwrap_or_else(|err| panic!("failed to read {}: {err}", dir.display()));
+    let mut paths: Vec<_> = entries
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|err| panic!("failed to read entry in {}: {err}", dir.display()))
+                .path()
+        })
+        .collect();
+    paths.sort();
+    for path in paths {
+        if path.is_dir() {
+            watch_tree(&path);
+        } else {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
+}
 
 fn main() {
-    // The script fMess runs in the Messenger page is written in parts
-    // (src/inject/), one per concern, sharing one function's scope; joined in
-    // file-name order they make the script webview.rs puts in the page.
-    let parts = Path::new("src/inject");
-    println!("cargo:rerun-if-changed={}", parts.display());
-    let mut files: Vec<_> = fs::read_dir(parts)
-        .expect("src/inject holds the page script's parts")
-        .filter_map(|entry| Some(entry.ok()?.path()))
-        .filter(|path| path.extension().is_some_and(|ext| ext == "js"))
-        .collect();
-    files.sort();
-    let script: String = files
-        .iter()
-        .map(|file| fs::read_to_string(file).unwrap_or_else(|err| panic!("{}: {err}", file.display())))
-        .collect();
+    // Bundle src/inject/index.ts into $OUT_DIR/inject.js using esbuild via Node.
+    println!("cargo:rerun-if-env-changed=MESSA_NODE");
+    let inject_dir = Path::new("src/inject");
+    watch_tree(inject_dir);
+    for extra in [
+        "../scripts/build-inject.mjs",
+        "../tsconfig.json",
+        "../package.json",
+        "../pnpm-lock.yaml",
+    ] {
+        println!("cargo:rerun-if-changed={extra}");
+    }
+
+    let node_bin = env::var("MESSA_NODE").unwrap_or_else(|_| "node".to_string());
     let out = Path::new(&env::var("OUT_DIR").expect("set by Cargo")).join("inject.js");
-    fs::write(out, script).expect("could not write the page script");
+    let manifest_dir =
+        Path::new(&env::var("CARGO_MANIFEST_DIR").expect("set by Cargo")).to_path_buf();
+    let script = manifest_dir
+        .join("..")
+        .join("scripts")
+        .join("build-inject.mjs");
+
+    let output = Command::new(&node_bin)
+        .arg(&script)
+        .arg(&out)
+        .output()
+        .unwrap_or_else(|err| {
+            panic!(
+                "failed to launch `{node_bin}` to run {}: {err}",
+                script.display()
+            )
+        });
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        panic!(
+            "inject bundle build failed (status {}):\n{}{}",
+            output.status, stderr, stdout
+        );
+    }
 
     // Declaring the app's commands turns on access control for them, which the
     // Messenger page needs before it may call them (see capabilities/).
-    tauri_build::try_build(
-        tauri_build::Attributes::new()
-            .app_manifest(tauri_build::AppManifest::new().commands(&[
-                "notify",
-                "clear_notifications",
-                "set_unread_count",
-                "get_settings",
-                "update_settings",
-                "show_account_menu",
-                "menu_shortcut",
-                "sync_messenger_prefs",
-                "set_pane_widths",
-                "get_pinned_chats",
-                "set_pinned_chats",
-                "set_messenger_pref",
-                "open_messenger_preferences",
-                "test_notification",
-                "open_settings",
-                "list_themes",
-                "add_theme",
-                "remove_theme",
-                "list_fonts",
-                "add_font",
-                "remove_font",
-                "choose_app_icon",
-                "reset_app_icon",
-                "show_download",
-                "restart_for_stuck_chats",
-            ])),
-    )
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "notify",
+            "clear_notifications",
+            "set_unread_count",
+            "get_settings",
+            "update_settings",
+            "show_account_menu",
+            "menu_shortcut",
+            "sync_messenger_prefs",
+            "set_pane_widths",
+            "get_pinned_chats",
+            "set_pinned_chats",
+            "set_messenger_pref",
+            "open_messenger_preferences",
+            "test_notification",
+            "open_settings",
+            "list_themes",
+            "add_theme",
+            "remove_theme",
+            "list_fonts",
+            "add_font",
+            "remove_font",
+            "choose_app_icon",
+            "reset_app_icon",
+            "show_download",
+            "restart_for_stuck_chats",
+        ]),
+    ))
     .expect("failed to run tauri-build");
 }
