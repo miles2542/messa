@@ -438,6 +438,10 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
   const requestServerRead = (session: PinSession): void => {
     if (session !== currentSession) return;
     if (!serverDb || !serverReQL) {
+      if (serverSyncAttempts >= MAX_SYNC_ATTEMPTS && !serverSyncConnecting) {
+        session.serverSettled = true;
+        return;
+      }
       void startServerPinnedSync();
       return;
     }
