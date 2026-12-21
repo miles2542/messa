@@ -144,7 +144,9 @@ const getPerfMetrics = async () => {
 
 const metricDelta = (before, after) => ({
   LayoutCount: round2((after.LayoutCount ?? 0) - (before.LayoutCount ?? 0)),
+  LayoutDurationMs: round2(((after.LayoutDuration ?? 0) - (before.LayoutDuration ?? 0)) * 1000),
   RecalcStyleCount: round2((after.RecalcStyleCount ?? 0) - (before.RecalcStyleCount ?? 0)),
+  RecalcStyleDurationMs: round2(((after.RecalcStyleDuration ?? 0) - (before.RecalcStyleDuration ?? 0)) * 1000),
   ScriptDurationMs: round2(((after.ScriptDuration ?? 0) - (before.ScriptDuration ?? 0)) * 1000),
   TaskDurationMs: round2(((after.TaskDuration ?? 0) - (before.TaskDuration ?? 0)) * 1000),
   NodesDelta: round2((after.Nodes ?? 0) - (before.Nodes ?? 0)),
@@ -605,13 +607,23 @@ function summarizeGroup(runs) {
     const phases = runs.map((r) => r.result.phases[key]);
     return {
       durationMs: mean(phases.map((p) => p.durationMs)),
+      rafCount: mean(phases.map((p) => p.rafCount)),
       rafP50Ms: mean(phases.map((p) => p.rafP50Ms)),
       rafP95Ms: mean(phases.map((p) => p.rafP95Ms)),
       rafMaxMs: mean(phases.map((p) => p.rafMaxMs)),
       longTaskCount: mean(phases.map((p) => p.longTaskCount)),
       longTaskTotalMs: mean(phases.map((p) => p.longTaskTotalMs)),
       LayoutCount: mean(phases.map((p) => p.perfDelta.LayoutCount)),
+      LayoutDurationMs: mean(phases.map((p) => p.perfDelta.LayoutDurationMs)),
       RecalcStyleCount: mean(phases.map((p) => p.perfDelta.RecalcStyleCount)),
+      RecalcStyleDurationMs: mean(phases.map((p) => p.perfDelta.RecalcStyleDurationMs)),
+      recalcPerFrame: mean(
+        phases.map((p) =>
+          p.rafCount > 0 && Number.isFinite(p.perfDelta.RecalcStyleCount)
+            ? p.perfDelta.RecalcStyleCount / p.rafCount
+            : null,
+        ),
+      ),
       ScriptDurationMs: mean(phases.map((p) => p.perfDelta.ScriptDurationMs)),
       TaskDurationMs: mean(phases.map((p) => p.perfDelta.TaskDurationMs)),
     };
@@ -631,7 +643,9 @@ function summarizeGroup(runs) {
     },
     overallPerfDelta: {
       LayoutCount: mean(runs.map((r) => r.result.overallPerfDelta.LayoutCount)),
+      LayoutDurationMs: mean(runs.map((r) => r.result.overallPerfDelta.LayoutDurationMs)),
       RecalcStyleCount: mean(runs.map((r) => r.result.overallPerfDelta.RecalcStyleCount)),
+      RecalcStyleDurationMs: mean(runs.map((r) => r.result.overallPerfDelta.RecalcStyleDurationMs)),
       ScriptDurationMs: mean(runs.map((r) => r.result.overallPerfDelta.ScriptDurationMs)),
       TaskDurationMs: mean(runs.map((r) => r.result.overallPerfDelta.TaskDurationMs)),
     },
@@ -658,7 +672,9 @@ function buildMarkdown(summary, meta) {
     ['Chat switch median settle', fmt(on.switchMedianMs, ' ms'), fmt(off.switchMedianMs, ' ms'), fmtDelta(on.switchMedianMs, off.switchMedianMs, ' ms')],
     ['Chat switch mean settle', fmt(on.switchMeanMs, ' ms'), fmt(off.switchMeanMs, ' ms'), fmtDelta(on.switchMeanMs, off.switchMeanMs, ' ms')],
     ['Overall LayoutCount Δ', fmt(on.overallPerfDelta.LayoutCount), fmt(off.overallPerfDelta.LayoutCount), fmtDelta(on.overallPerfDelta.LayoutCount, off.overallPerfDelta.LayoutCount)],
+    ['Overall LayoutDuration Δ', fmt(on.overallPerfDelta.LayoutDurationMs, ' ms'), fmt(off.overallPerfDelta.LayoutDurationMs, ' ms'), fmtDelta(on.overallPerfDelta.LayoutDurationMs, off.overallPerfDelta.LayoutDurationMs, ' ms')],
     ['Overall RecalcStyleCount Δ', fmt(on.overallPerfDelta.RecalcStyleCount), fmt(off.overallPerfDelta.RecalcStyleCount), fmtDelta(on.overallPerfDelta.RecalcStyleCount, off.overallPerfDelta.RecalcStyleCount)],
+    ['Overall RecalcStyleDuration Δ', fmt(on.overallPerfDelta.RecalcStyleDurationMs, ' ms'), fmt(off.overallPerfDelta.RecalcStyleDurationMs, ' ms'), fmtDelta(on.overallPerfDelta.RecalcStyleDurationMs, off.overallPerfDelta.RecalcStyleDurationMs, ' ms')],
     ['Overall ScriptDuration Δ', fmt(on.overallPerfDelta.ScriptDurationMs, ' ms'), fmt(off.overallPerfDelta.ScriptDurationMs, ' ms'), fmtDelta(on.overallPerfDelta.ScriptDurationMs, off.overallPerfDelta.ScriptDurationMs, ' ms')],
     ['Overall TaskDuration Δ', fmt(on.overallPerfDelta.TaskDurationMs, ' ms'), fmt(off.overallPerfDelta.TaskDurationMs, ' ms'), fmtDelta(on.overallPerfDelta.TaskDurationMs, off.overallPerfDelta.TaskDurationMs, ' ms')],
     ['End Nodes (gauge)', fmt(on.endGauges.Nodes), fmt(off.endGauges.Nodes), fmtDelta(on.endGauges.Nodes, off.endGauges.Nodes)],
@@ -683,15 +699,15 @@ function buildMarkdown(summary, meta) {
     '',
     '## Phase Breakdown (CDP `Performance.getMetrics` deltas & rAF)',
     '',
-    '| Phase | Mode | rAF p50/p95/max (ms) | LongTasks (n / ms) | Layout Δ | RecalcStyle Δ | Script Δ (ms) | Task Δ (ms) |',
-    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+    '| Phase | Mode | rAF (n) | rAF p50/p95/max (ms) | LongTasks (n / ms) | Layout Δ | Layout Δ (ms) | RecalcStyle Δ | Style Δ (ms) | Recalc/frame | Script Δ (ms) | Task Δ (ms) |',
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
   ];
 
   for (const phase of ['chatSwitch', 'typing', 'logScroll', 'listScroll']) {
     for (const [label, grp] of [['ON', on], ['OFF', off]]) {
       const p = grp.phases[phase];
       lines.push(
-        `| ${phase} | ${label} | ${fmt(p.rafP50Ms)} / ${fmt(p.rafP95Ms)} / ${fmt(p.rafMaxMs)} | ${fmt(p.longTaskCount)} / ${fmt(p.longTaskTotalMs)} | ${fmt(p.LayoutCount)} | ${fmt(p.RecalcStyleCount)} | ${fmt(p.ScriptDurationMs)} | ${fmt(p.TaskDurationMs)} |`,
+        `| ${phase} | ${label} | ${fmt(p.rafCount)} | ${fmt(p.rafP50Ms)} / ${fmt(p.rafP95Ms)} / ${fmt(p.rafMaxMs)} | ${fmt(p.longTaskCount)} / ${fmt(p.longTaskTotalMs)} | ${fmt(p.LayoutCount)} | ${fmt(p.LayoutDurationMs)} | ${fmt(p.RecalcStyleCount)} | ${fmt(p.RecalcStyleDurationMs)} | ${fmt(p.recalcPerFrame)} | ${fmt(p.ScriptDurationMs)} | ${fmt(p.TaskDurationMs)} |`,
       );
     }
   }
