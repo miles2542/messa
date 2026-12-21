@@ -1,5 +1,5 @@
 //! Themes change how Messenger looks: CSS that inject.js adds to the page,
-//! picked in Settings. Zalo, WhatsApp and Teams come with fMess; other themes
+//! picked in Settings. Zalo, WhatsApp and Teams come with Messa; other themes
 //! are .css files the user adds, kept in the app data folder. A theme is CSS
 //! and nothing more: no @import and no url() other than data: ones, so it
 //! can't load anything.

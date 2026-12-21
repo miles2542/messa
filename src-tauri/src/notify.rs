@@ -74,7 +74,7 @@ pub async fn notify<R: Runtime>(
 ) -> Result<(), String> {
     #[cfg(debug_assertions)]
     eprintln!(
-        "[fmess] notify #{id}: {title} (thread {:?}, group {}, sound {})",
+        "[messa] notify #{id}: {title} (thread {:?}, group {}, sound {})",
         message.as_ref().map(|message| &message.thread),
         message
             .as_ref()
@@ -159,7 +159,7 @@ fn resolve_app_id<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
 
 /// Windows shows notifications only from apps it knows by their app ID
 /// (AppUserModelID): the installer's Start menu shortcut carries it, but the
-/// MSI's doesn't, and a copy run from elsewhere has none. So fMess registers
+/// MSI's doesn't, and a copy run from elsewhere has none. So Messa registers
 /// the ID itself, with its name and icon, and runs under it. The name is the
 /// one at the top of each notification: the App name from Settings.
 #[cfg(windows)]

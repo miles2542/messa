@@ -1,7 +1,7 @@
-//! A picture chosen in Settings is fMess's icon. Otherwise, with the Zalo,
-//! WhatsApp or Teams theme, it becomes that app's logo with fMess's own as a
+//! A picture chosen in Settings is Messa's icon. Otherwise, with the Zalo,
+//! WhatsApp or Teams theme, it becomes that app's logo with Messa's own as a
 //! badge (branding/icon.py --themes), unless turned off in Settings; otherwise
-//! it is fMess's.
+//! it is Messa's.
 //! Only while Messa runs, on its windows, taskbar button and tray; Start and
 //! app launchers keep the icon it was installed with.
 
@@ -177,7 +177,7 @@ pub async fn choose_app_icon<R: Runtime>(app: AppHandle<R>) -> Result<bool, Stri
     Ok(true)
 }
 
-/// Goes back to fMess's icon, or the theme's.
+/// Goes back to Messa's icon, or the theme's.
 #[tauri::command]
 pub fn reset_app_icon<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     settings::set_custom_icon(&app, false)?;

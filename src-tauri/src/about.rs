@@ -5,9 +5,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 use crate::i18n::{self, Lang};
 
-pub const REPOSITORY: &str = "https://github.com/toanbku/fmess";
+pub const REPOSITORY: &str = "https://github.com/miles2542/messa";
 const AUTHOR: (&str, &str) = ("Toan Ho", "https://github.com/toanbku");
-const WEBSITE: &str = "https://fmess.app";
 
 pub fn show<R: Runtime>(app: &AppHandle<R>) {
     let lang = i18n::current(app);
@@ -19,10 +18,10 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) {
     let (name, _) = AUTHOR;
     let handle = app.clone();
     app.dialog()
-        .message(format!("{version}\n\n{}\n{WEBSITE}", based_on(lang, name)))
+        .message(format!("{version}\n\n{}", based_on(lang, name)))
         .title("Messa")
         .buttons(MessageDialogButtons::OkCancelCustom(
-            i18n::pick(lang, "Open fMess GitHub", "Mở GitHub fMess").into(),
+            i18n::pick(lang, "Open Messa GitHub", "Mở GitHub Messa").into(),
             i18n::pick(lang, "Close", "Đóng").into(),
         ))
         .show(move |open| {
@@ -37,7 +36,7 @@ pub fn show<R: Runtime>(app: &AppHandle<R>) {
 /// The credits' first line, attributing upstream fMess and its author.
 fn based_on(lang: Lang, name: &str) -> String {
     match lang {
-        Lang::En => format!("Based on fMess by {name}"),
-        Lang::Vi => format!("Dựa trên fMess của {name}"),
+        Lang::En => format!("Based on fMess by {name} (MIT)"),
+        Lang::Vi => format!("Dựa trên fMess của {name} (MIT)"),
     }
 }

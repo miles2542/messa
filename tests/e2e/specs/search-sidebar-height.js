@@ -30,8 +30,8 @@ for (let i = 0; i < 30; i += 1) {
   if (card && scroller) break;
   await sleep(80);
 }
-assert(card, 'search-card mark not stamped by 09-marks.js');
-assert(scroller, 'search-scroller mark not stamped by 09-marks.js');
+assert(card, 'search-card mark not stamped by dom/marks.ts');
+assert(scroller, 'search-scroller mark not stamped by dom/marks.ts');
 
 const searchTop = card.style.getPropertyValue('--fmess-search-top').trim();
 assert(searchTop, '--fmess-search-top CSS property not set on search-card');

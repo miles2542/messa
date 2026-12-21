@@ -60,13 +60,15 @@ Remotes: `origin` is `miles2542/messa`; `upstream` is `toanbku/fmess` (read-only
 
 - Every meaningful change must pass `node tests/run-all.mjs`.
 - Add or update synthetic E2E coverage in `tests/e2e/specs/` for new behavior.
-- Attach redacted visual evidence (or `tests/app/visual-diff.mjs` output) for UI/theme changes.
+- Live authenticated Messenger (Env #2) verification is mandatory on every PR (following the read-only safeguards above).
+- Attach redacted real-environment media (`--redact`) for UI/visual/theme changes (or `tests/app/visual-diff.mjs` output) — never synthetic fixture screenshots.
+- Include a scannable **Before / After / Delta** comparison table near the top of every PR description.
 - Capture `tests/app/bench.mjs` deltas for perf-sensitive changes.
 - Explicitly report any remaining live-only or human-only verification gaps.
 
 ## How It Works
 
-- Injection pipeline: `src-tauri/build.rs` runs `scripts/build-inject.mjs` (`esbuild`) to bundle `src-tauri/src/inject/index.ts` and its ES module DAG into `$OUT_DIR/inject.js`. `webview.rs` injects runtime config (`__fmessSettings`, `__fmessTitleBarInset`, splash logo) and `audio-idle.js` before page scripts.
+- Injection pipeline: `src-tauri/build.rs` runs `scripts/build-inject.mjs` (`esbuild`) to bundle `src-tauri/src/inject/index.ts` and its ES module DAG into `$OUT_DIR/inject.js`. `webview.rs` injects runtime config (`__fmessSettings`, splash logo) and `audio-idle.js` before page scripts.
 - Facebook module hooks: `src-tauri/src/inject/facebook/modules.ts` intercepts `window.__d` registrations for sounds, error screens, encrypted call transforms, and pinned-chat hydration (`features/pinned-chats.ts`).
 - Preferences, themes, fonts: local settings live in `settings.json` (`settings.rs`); Messenger prefs sync via Relay and `LSDatabaseSingleton` IndexedDB (`facebook/prefs.ts`). `themes.rs` validates CSS via `cssparser`; `tests/theme-contract.mjs` validates built-in and starter themes against `theme/contract.ts` via `css-tree`; `fonts.rs` discovers fonts via `fontdb`.
 - Notifications, privacy & recovery: `features/notifications.ts` + `features/notification-reply.ts` pair with `notify.rs`/`badge.rs`; `features/privacy.ts` handles Block Typing, Hide Avatars, and Redact Mode; `features/recover.ts` + `recover.rs` handle wake/offline/stuck-chat recovery (restart suppressed in probe/synthetic modes).
@@ -78,7 +80,7 @@ Remotes: `origin` is `miles2542/messa`; `upstream` is `toanbku/fmess` (read-only
 - `src-tauri/src/inject/` — Strict TypeScript page-script modules (`index.ts`, `dom/`, `facebook/`, `theme/`, `features/`).
 - `ui/` — Utility windows (`settings.html`, offline fallback `index.html`).
 - `themes/` — Theme sources compiling into `src-tauri/themes/`.
-- `tests/` — `run-all.mjs`, 9 unit suites (`*.mjs`), `fixture/` synthetic app & server, `e2e/` parallel WebView2 runner & specs, `app/` live & utility scripts.
+- `tests/` — `run-all.mjs`, unit suites (`tests/*.mjs`), `fixture/` synthetic app & server, `e2e/` parallel WebView2 runner & specs, `app/` live & utility scripts.
 
 ## Build Gotchas
 

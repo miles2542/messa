@@ -1,6 +1,6 @@
 //! Windows shows the chats with Microsoft's WebView2. Windows 10 and 11 come
-//! with it, but some trimmed-down builds remove it, and fMess's installer only
-//! adds it back while it runs. Without it no window can open, so fMess offers
+//! with it, but some trimmed-down builds remove it, and Messa's installer only
+//! adds it back while it runs. Without it no window can open, so Messa offers
 //! Microsoft's installer instead of Tauri's error, whose link can't be clicked.
 
 use windows_sys::Win32::UI::{
