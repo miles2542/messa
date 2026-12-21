@@ -100,7 +100,12 @@ export function installRoutes(rt: Runtime, deps: RoutesDeps): RoutesHandle {
     if (inViewer !== viewerOpen) {
       viewerOpen = inViewer;
       rt.clearInterval(viewerCloseTimer);
-      if (inViewer) viewerCloseTimer = rt.setInterval(deps.onViewerTick, 100);
+      if (inViewer) {
+        viewerCloseTimer = rt.setInterval(() => {
+          deps.onViewerTick();
+          checkViewer();
+        }, 100);
+      }
       deps.onViewerToggle(inViewer);
     }
     if (loc.pathname !== lastPath) {

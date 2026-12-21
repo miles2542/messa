@@ -86,7 +86,7 @@ export function createViewer(rt: Runtime): ViewerHandle {
   };
 
   const viewerBar = (): Element | null => {
-    if (!doc.querySelector('[role="dialog"]')) return null;
+    if (!doc.querySelector('a[download]')) return null;
     const link = [...doc.querySelectorAll('a[download]')].find((a) => {
       if (a.closest('[role="main"]')) return false;
       const box = a.getBoundingClientRect();
@@ -104,7 +104,6 @@ export function createViewer(rt: Runtime): ViewerHandle {
 
   const isViewerOpen = (): boolean => {
     if (loc.pathname.startsWith('/messenger_media')) return true;
-    if (!doc.querySelector('[role="dialog"]')) return false;
     return Boolean(viewerCloseBox() || viewerBar());
   };
 

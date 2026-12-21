@@ -258,12 +258,22 @@ export function createRuntime(env: RuntimeEnv = {}): Runtime {
   // Avoid calling require('CurrentUserInitialData') after __d is live but before it is registered,
   // which triggers Facebook's ErrorUtils three times during cold boot.
   const currentUserId = (): string | null => {
-    if (!sawFacebookLoader || currentUserDefined || currentUserRegistered) {
+    if (!sawFacebookLoader) return readCurrentUserIdFromRequire();
+    if (currentUserData?.userId) return currentUserData.userId;
+    let readyInMap = false;
+    try {
+      const entry = (
+        win.require?.('__debug') as
+          | { modulesMap?: Record<string, { exports?: unknown; defaultExport?: unknown; factoryFinished?: boolean }> }
+          | undefined
+      )?.modulesMap?.CurrentUserInitialData;
+      readyInMap = Boolean(entry?.factoryFinished);
+    } catch {}
+    if (currentUserDefined || currentUserRegistered || readyInMap) {
       const fresh = readCurrentUserIdFromRequire();
       if (fresh !== null) return fresh;
-      if (!sawFacebookLoader) return null;
     }
-    return currentUserData?.userId || null;
+    return null;
   };
 
   const setSawFacebookLoader = (saw: boolean): void => {

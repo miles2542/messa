@@ -26,8 +26,10 @@ const extractCurrentUser = (obj: Record<string, unknown>): { userId: string; nam
     if (!candidate || !Object.hasOwn(candidate, 'USER_ID')) continue;
     const rawId = candidate.USER_ID;
     if (rawId === undefined || rawId === null) continue;
+    const userId = String(rawId);
+    if (!userId) continue;
     return {
-      userId: String(rawId),
+      userId,
       name: typeof candidate.NAME === 'string' ? candidate.NAME : '',
     };
   }
@@ -153,12 +155,43 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
     (doc.head || doc.documentElement).append(script);
   };
 
+  let subscribedCurrentUserLazy = false;
+  const subscribeCurrentUserLazy = (loader?: Window['requireLazy']): void => {
+    const lazy = loader ?? win.requireLazy;
+    if (subscribedCurrentUserLazy || typeof lazy !== 'function') return;
+    subscribedCurrentUserLazy = true;
+    try {
+      lazy(['CurrentUserInitialData'], (mod: unknown) => {
+        rt.setCurrentUserRegistered(true);
+        if (mod && typeof mod === 'object') {
+          MODULE_PATCHES.CurrentUserInitialData?.(mod as Record<string, unknown>);
+        }
+      });
+    } catch {
+      subscribedCurrentUserLazy = false;
+    }
+  };
+
+  let requireLazyFn: Window['requireLazy'];
+  Object.defineProperty(win, 'requireLazy', {
+    configurable: true,
+    get: () => requireLazyFn,
+    set(loaderLazy: NonNullable<Window['requireLazy']>) {
+      requireLazyFn = loaderLazy;
+      if (typeof loaderLazy === 'function') {
+        rt.setSawFacebookLoader(true);
+        subscribeCurrentUserLazy(loaderLazy);
+      }
+    },
+  });
+
   let defineModule: Window['__d'];
   Object.defineProperty(win, '__d', {
     configurable: true,
     get: () => defineModule,
     set(loaderDefine: NonNullable<Window['__d']>) {
       rt.setSawFacebookLoader(true);
+      subscribeCurrentUserLazy();
       defineModule = function (
         this: unknown,
         name: string,
@@ -168,6 +201,9 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
       ) {
         if (name === 'CurrentUserInitialData') {
           rt.setCurrentUserRegistered(true);
+          if (factory && typeof factory === 'object') {
+            MODULE_PATCHES.CurrentUserInitialData?.(factory as Record<string, unknown>);
+          }
         }
         if (typeof factory === 'function' && Object.hasOwn(FACTORY_REWRITES, name)) {
           const originalFactory = factory;

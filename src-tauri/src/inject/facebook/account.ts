@@ -53,6 +53,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
   };
 
   const currentAccount = (): AccountInfo | null => {
+    if (!rt.currentUserId()) return null;
     try {
       const user = win.require?.('CurrentUserInitialData');
       let picture = contactPicture || '';

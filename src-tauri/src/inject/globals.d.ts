@@ -118,6 +118,7 @@ declare global {
     WebSocket: typeof WebSocket;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     require?: (name: string) => any;
+    requireLazy?: (modules: string[], callback: (...mods: unknown[]) => void) => void;
     navigation?: EventTarget;
     [key: `fmess:${string}`]: unknown;
   }
