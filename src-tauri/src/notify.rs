@@ -12,7 +12,10 @@ use crate::{
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
+    // Only logged in debug builds, but kept for IPC deserialization.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     thread: String,
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     group: Option<Group>,
 }
 

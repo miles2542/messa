@@ -23,7 +23,6 @@ base64 = "0.21"
 # Already part of Tauri: reads a theme the way the browser will.
 cssparser = "0.37"
 tauri-plugin-dialog = "2.7.3"
-tokio = { version = "1.53.3", features = ["time"] }
 # The system's preferred language, for fMess's own words (see i18n.rs).
 sys-locale = "0.3"
 # Settings › Font: the fonts the system has, and the names in a font file.
@@ -41,4 +40,4 @@ strip = true
 # The photo viewer turns WebView2's zoom gestures on and off (webview.rs).
 webview2-com = "0.39"
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
