@@ -1,9 +1,20 @@
 import type { Runtime } from '../runtime.ts';
-import { ATTR_MAIN, ATTR_OVERLAY_SCROLLBARS, ID_SCROLL_INDICATOR, bumpPerfStat } from '../theme/contract.ts';
+import {
+  ATTR_LIST_PANE,
+  ATTR_MAIN,
+  ATTR_OVERLAY_SCROLLBARS,
+  ATTR_UI,
+  ID_SCROLL_INDICATOR,
+  ID_SPLASH,
+  bumpPerfStat,
+} from '../theme/contract.ts';
 
 export interface ScrollbarsHandle {
   getLastScrollAt: () => number;
 }
+
+const OVERLAY_SELECTOR = `[role="dialog"], [role="menu"], [${ATTR_UI}="search-card"]`;
+const UNCOVERED_SCROLLER_SELECTOR = `[${ATTR_LIST_PANE}], [role="log"]`;
 
 export function installScrollbars(rt: Runtime): ScrollbarsHandle {
   const { win, doc, perf } = rt;
@@ -32,13 +43,12 @@ export function installScrollbars(rt: Runtime): ScrollbarsHandle {
   scrollStyle.textContent = `
     html[${ATTR_MAIN}][${ATTR_OVERLAY_SCROLLBARS}], html[${ATTR_MAIN}][${ATTR_OVERLAY_SCROLLBARS}] * { scrollbar-width: thin !important; }
     html[${ATTR_MAIN}]:not([${ATTR_OVERLAY_SCROLLBARS}]), html[${ATTR_MAIN}]:not([${ATTR_OVERLAY_SCROLLBARS}]) * { scrollbar-width: none !important; }
-    html[${ATTR_MAIN}]:not([${ATTR_OVERLAY_SCROLLBARS}]) ::-webkit-scrollbar, html[${ATTR_MAIN}]:not([${ATTR_OVERLAY_SCROLLBARS}])::-webkit-scrollbar { width: 0; height: 0; }
+    html[${ATTR_MAIN}]:not([${ATTR_OVERLAY_SCROLLBARS}]) ::-webkit-scrollbar, html[${ATTR_MAIN}]:not([${ATTR_OVERLAY_SCROLLBARS}])::-webkit-scrollbar { width: 0; height: 0; display: none; }
     #${ID_SCROLL_INDICATOR} {
       position: fixed; z-index: 2147483646; top: 0; left: 0; width: 6px; border-radius: 3px;
       background: rgba(128, 128, 128, 0.55); pointer-events: none;
       opacity: 0; transition: opacity 0.3s;
-      /* A layer of its own: moving it neither lays out nor repaints the page. */
-      will-change: transform, opacity;
+      contain: layout style size paint;
     }
   `;
   rt.withRoot((root) => root.append(scrollStyle));
@@ -55,48 +65,66 @@ export function installScrollbars(rt: Runtime): ScrollbarsHandle {
   let indicatorHeight = 0;
   let indicatorTransform = '';
   let coverScroller: Element | null = null;
-  let coverCheckedAt = -Infinity;
+  let coverChecked = false;
   let covered = false;
+
+  const isSplashActive = (): boolean => Boolean(doc.getElementById(ID_SPLASH)?.isConnected);
+
+  const resetCover = (): void => {
+    coverScroller = null;
+    coverChecked = false;
+    covered = false;
+  };
 
   const setIndicatorVisible = (visible: boolean): void => {
     if (indicatorVisible === visible) return;
     indicatorVisible = visible;
+    indicator.style.willChange = visible ? 'transform, opacity' : 'auto';
     indicator.style.opacity = visible ? '1' : '0';
     bumpPerfStat('scrollbarIndicatorWrites', win);
   };
 
-  const drawIndicator = (now: number): void => {
+  const drawIndicator = (): void => {
     indicatorFrame = 0;
     const scroller = scrolled;
     scrolled = null;
-    if (!scroller?.isConnected) {
+    if (!scroller?.isConnected || isSplashActive()) {
       rt.clearTimeout(hideIndicator);
-      coverScroller = null;
+      resetCover();
       setIndicatorVisible(false);
       return;
     }
     const range = scroller.scrollHeight - scroller.clientHeight;
     if (range <= 1) {
       rt.clearTimeout(hideIndicator);
-      coverScroller = null;
+      resetCover();
       setIndicatorVisible(false);
       return;
     }
     const box = scroller.getBoundingClientRect();
     const height = Math.max(24, (box.height * scroller.clientHeight) / scroller.scrollHeight);
     const top = box.top + ((box.height - height) * scroller.scrollTop) / range;
-    if (scroller !== coverScroller || now - coverCheckedAt > 500) {
+    if (scroller !== coverScroller) {
       coverScroller = scroller;
-      coverCheckedAt = now;
-      bumpPerfStat('scrollbarHitTests', win);
-      covered = [top + 2, top + height / 2, top + height - 2].some((y) => {
-        const el = doc.elementFromPoint(box.right - 6, y);
-        return Boolean(el && !scroller.contains(el));
-      });
+      coverChecked = false;
+      covered = false;
+    }
+    if (!coverChecked) {
+      const overlayOpen = Boolean(doc.querySelector(OVERLAY_SELECTOR)?.isConnected);
+      const isMainScroller = Boolean(scroller.closest(UNCOVERED_SCROLLER_SELECTOR));
+      if (overlayOpen || !isMainScroller) {
+        coverChecked = true;
+        bumpPerfStat('scrollbarHitTests', win);
+        covered = [top + 2, top + height / 2, top + height - 2].some((y) => {
+          const el = doc.elementFromPoint(box.right - 6, y);
+          return Boolean(el && !scroller.contains(el));
+        });
+      }
     }
     rt.clearTimeout(hideIndicator);
     if (covered) {
       setIndicatorVisible(false);
+      hideIndicator = rt.setTimeout(resetCover, 800);
       return;
     }
     if (height !== indicatorHeight) {
@@ -113,13 +141,14 @@ export function installScrollbars(rt: Runtime): ScrollbarsHandle {
     setIndicatorVisible(true);
     hideIndicator = rt.setTimeout(() => {
       setIndicatorVisible(false);
-      coverScroller = null;
+      resetCover();
     }, 800);
   };
 
   doc.addEventListener(
     'scroll',
     (event) => {
+      if (isSplashActive()) return;
       lastScrollAt = perf.now();
       if (overlayScrollbars || win.opener || !(event.target instanceof Element)) return;
       scrolled = event.target;
