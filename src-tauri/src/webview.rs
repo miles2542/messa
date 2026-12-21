@@ -57,12 +57,14 @@ pub fn create_main_window<R: Runtime>(
     let initial_url = Url::parse("about:blank").expect("about:blank is valid");
     #[cfg(not(windows))]
     let initial_url = messages_url();
+    let init_gen = settings::generation();
+    let init_custom_theme_stamp = crate::themes::custom_theme_stamp(app, settings.theme.as_deref());
     let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(initial_url))
         .title(settings.app_name())
         .inner_size(1100.0, 760.0)
         .min_inner_size(420.0, 520.0)
         .visible(!(launched_at_login && settings.start_hidden))
-        .on_page_load(|window, payload| match payload.event() {
+        .on_page_load(move |window, payload| match payload.event() {
             PageLoadEvent::Started => {
                 if payload.url().as_str() == "about:blank" {
                     return;
@@ -76,8 +78,16 @@ pub fn create_main_window<R: Runtime>(
                 if payload.url().as_str() == "about:blank" {
                     return;
                 }
-                // The settings may have changed since the window opened.
+                // Reloads replay the initialization_script baked at window creation,
+                // so re-apply only if settings changed or a custom theme file was edited on disk.
                 let settings = settings::current(window.app_handle());
+                let theme_file_changed = crate::themes::custom_theme_stamp(
+                    window.app_handle(),
+                    settings.theme.as_deref(),
+                ) != init_custom_theme_stamp;
+                if settings::generation() == init_gen && !theme_file_changed {
+                    return;
+                }
                 let _ = window.eval(settings::page_settings_script(
                     window.app_handle(),
                     &settings,

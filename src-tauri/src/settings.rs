@@ -2,7 +2,10 @@ use std::{
     collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
 };
 
 use serde::{Deserialize, Serialize};
@@ -252,6 +255,26 @@ impl Settings {
 
 pub struct SettingsState(Mutex<Settings>);
 
+/// Monotonic generation bumped whenever page-visible settings change, so
+/// `on_page_load(Finished)` skips redundant re-evals when nothing changed.
+static SETTINGS_GEN: AtomicU64 = AtomicU64::new(1);
+
+pub fn generation() -> u64 {
+    SETTINGS_GEN.load(Ordering::Relaxed)
+}
+
+pub fn bump_generation() -> u64 {
+    SETTINGS_GEN.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// Asks the open Settings window to re-read settings immediately instead of
+/// polling on an interval.
+pub fn notify_settings_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
+        let _ = window.eval("window.__messaRefreshSettings?.();");
+    }
+}
+
 /// Messenger's own Preferences, which belong to the account. The page reports
 /// them (sync_messenger_prefs) so the Settings window can show them.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -379,6 +402,10 @@ pub fn update_settings<R: Runtime>(
             let _ = window.set_title(webview::settings_title(lang));
         }
     }
+    let patch_script = page_settings_patch_script(&app, &previous, &settings, language_changed);
+    if patch_script.is_some() || settings.show_pinned_chats != previous.show_pinned_chats {
+        bump_generation();
+    }
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         if settings.zoom != previous.zoom {
             let _ = window.set_zoom(settings.zoom);
@@ -386,15 +413,8 @@ pub fn update_settings<R: Runtime>(
         if settings.badge != previous.badge {
             badge::refresh(&window);
         }
-        if settings.block_typing != previous.block_typing
-            || settings.hide_avatars != previous.hide_avatars
-            || settings.redact_mode != previous.redact_mode
-            || settings.spell_check != previous.spell_check
-            || settings.theme != previous.theme
-            || settings.font() != previous.font()
-            || language_changed
-        {
-            let _ = window.eval(page_settings_script(&app, &settings));
+        if let Some(script) = patch_script {
+            let _ = window.eval(script);
         }
         if settings.show_pinned_chats != previous.show_pinned_chats {
             let _ = window.eval(format!(
@@ -403,6 +423,7 @@ pub fn update_settings<R: Runtime>(
             ));
         }
     }
+    notify_settings_window(&app);
     Ok(view(&app, settings))
 }
 
@@ -423,23 +444,36 @@ pub fn sync_messenger_prefs<R: Runtime>(
     app: AppHandle<R>,
     prefs: MessengerPrefs,
 ) -> Result<(), String> {
-    let previous = app
+    let previous_prefs = app
         .state::<MessengerPrefsState>()
         .0
         .lock()
         .unwrap()
         .replace(prefs.clone());
-    if !matches!(previous, Some(previous) if previous.dark_mode == prefs.dark_mode) {
+    if !matches!(previous_prefs.as_ref(), Some(prev) if prev.dark_mode == prefs.dark_mode) {
         // fMess's windows (Settings, title bars, menus) look like Messenger.
         app.set_theme(messenger_theme(Some(&prefs.dark_mode)));
     }
-    if current(&app).messenger_dark_mode.as_deref() == Some(prefs.dark_mode.as_str()) {
-        return Ok(());
+    let dark_mode_changed =
+        current(&app).messenger_dark_mode.as_deref() != Some(prefs.dark_mode.as_str());
+    if dark_mode_changed {
+        change(&app, |settings| {
+            settings.messenger_dark_mode = Some(prefs.dark_mode.clone())
+        })?;
     }
-    change(&app, |settings| {
-        settings.messenger_dark_mode = Some(prefs.dark_mode)
-    })
-    .map(drop)
+    let prefs_changed = match previous_prefs {
+        None => true,
+        Some(prev) => {
+            prev.sounds_on != prefs.sounds_on
+                || prev.active_status_on != prefs.active_status_on
+                || prev.mute_until != prefs.mute_until
+                || prev.dark_mode != prefs.dark_mode
+        }
+    };
+    if prefs_changed || dark_mode_changed {
+        notify_settings_window(&app);
+    }
+    Ok(())
 }
 
 /// Called by inject.js when a pane has been dragged to a new width.
@@ -448,7 +482,9 @@ pub fn set_pane_widths<R: Runtime>(app: AppHandle<R>, widths: PaneWidths) -> Res
     if current(&app).pane_widths == widths {
         return Ok(());
     }
-    change(&app, |settings| settings.pane_widths = widths).map(drop)
+    change(&app, |settings| settings.pane_widths = widths)?;
+    bump_generation();
+    Ok(())
 }
 
 /// Returns local pinned-chat overrides for the currently logged-in account only,
@@ -591,6 +627,7 @@ pub fn zoom_by<R: Runtime>(app: &AppHandle<R>, step: i32) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.set_zoom(zoom);
     }
+    notify_settings_window(app);
 }
 
 /// The settings inject.js works with. Facebook clears localStorage keys it
@@ -630,6 +667,60 @@ pub fn popup_page_settings(settings: &Settings) -> String {
     .to_string()
 }
 
+fn build_settings_patch_json(
+    previous: &Settings,
+    next: &Settings,
+    language_changed: bool,
+    theme_value: impl FnOnce() -> serde_json::Value,
+    font_faces: impl FnOnce() -> Vec<crate::fonts::FontFace>,
+) -> Option<String> {
+    let mut patch = serde_json::Map::new();
+    if next.block_typing != previous.block_typing {
+        patch.insert("blockTyping".into(), serde_json::json!(next.block_typing));
+    }
+    if next.hide_avatars != previous.hide_avatars {
+        patch.insert("hideAvatars".into(), serde_json::json!(next.hide_avatars));
+    }
+    if next.redact_mode != previous.redact_mode {
+        patch.insert("redactMode".into(), serde_json::json!(next.redact_mode));
+    }
+    if next.spell_check != previous.spell_check {
+        patch.insert("spellCheck".into(), serde_json::json!(next.spell_check));
+    }
+    if language_changed {
+        patch.insert(
+            "lang".into(),
+            serde_json::json!(Lang::from_setting(next.language.as_deref())),
+        );
+    }
+    if next.theme != previous.theme {
+        patch.insert("theme".into(), theme_value());
+    }
+    if next.font() != previous.font() {
+        patch.insert("font".into(), serde_json::json!(next.font()));
+        patch.insert("fontFaces".into(), serde_json::json!(font_faces()));
+    }
+    (!patch.is_empty()).then(|| serde_json::Value::Object(patch).to_string())
+}
+
+/// Builds a minimal `__fmessApplySettings(patch)` script containing only
+/// fields that changed since `previous`, or `None` when no page-visible field changed.
+pub fn page_settings_patch_script<R: Runtime>(
+    app: &AppHandle<R>,
+    previous: &Settings,
+    next: &Settings,
+    language_changed: bool,
+) -> Option<String> {
+    build_settings_patch_json(
+        previous,
+        next,
+        language_changed,
+        || themes::for_page(app, next.theme.as_deref()),
+        || crate::fonts::faces_for(app, next.font()),
+    )
+    .map(|json| format!("window.__fmessApplySettings?.({json});"))
+}
+
 /// Hands the current settings to the loaded page.
 pub fn page_settings_script<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> String {
     format!(
@@ -641,16 +732,20 @@ pub fn page_settings_script<R: Runtime>(app: &AppHandle<R>, settings: &Settings)
 /// Goes back to Messenger's own look (the theme was removed).
 pub fn clear_theme<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     change(app, |settings| settings.theme = None)?;
+    bump_generation();
     icon::apply(app);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.eval(page_settings_script(app, &current(app)));
     }
+    notify_settings_window(app);
     Ok(())
 }
 
 /// Called by the icon commands (icon.rs), which keep the picture itself.
 pub fn set_custom_icon<R: Runtime>(app: &AppHandle<R>, on: bool) -> Result<(), String> {
-    change(app, |settings| settings.custom_icon = on).map(drop)
+    change(app, |settings| settings.custom_icon = on)?;
+    notify_settings_window(app);
+    Ok(())
 }
 
 /// Renames Messa's open windows and tray icon, and on Windows the name at the
@@ -919,5 +1014,105 @@ mod tests {
         assert_eq!(ok, Ok(true));
         assert_eq!(accounts.get("20002").unwrap().pinned, vec!["222"]);
         assert!(!accounts.contains_key("10001"));
+    }
+
+    #[test]
+    fn settings_patch_builds_minimal_delta() {
+        let base = Settings {
+            theme: Some("whatsapp".into()),
+            font: Some("Inter".into()),
+            ..Settings::default()
+        };
+
+        // No page-visible change produces None and skips theme/font builders.
+        let mut same = base.clone();
+        same.zoom = 1.25;
+        let none = build_settings_patch_json(
+            &base,
+            &same,
+            false,
+            || panic!("theme builder must not run"),
+            || panic!("font builder must not run"),
+        );
+        assert_eq!(none, None);
+
+        // Toggling block_typing sends only blockTyping (< 150 bytes with wrapper).
+        let mut toggled = base.clone();
+        toggled.block_typing = true;
+        let delta = build_settings_patch_json(
+            &base,
+            &toggled,
+            false,
+            || panic!("theme builder must not run"),
+            || panic!("font builder must not run"),
+        )
+        .expect("delta patch expected");
+        let script = format!("window.__fmessApplySettings?.({delta});");
+        assert!(
+            script.len() < 150,
+            "expected delta script < 150 bytes, got {}: {script}",
+            script.len()
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&delta).unwrap();
+        assert_eq!(parsed, serde_json::json!({ "blockTyping": true }));
+        assert!(parsed.get("theme").is_none());
+        assert!(parsed.get("fontFaces").is_none());
+
+        // Changing theme includes theme only.
+        let mut new_theme = base.clone();
+        new_theme.theme = Some("zalo".into());
+        let theme_delta = build_settings_patch_json(
+            &base,
+            &new_theme,
+            false,
+            || serde_json::json!({ "css": "body{}", "light": true }),
+            || panic!("font builder must not run"),
+        )
+        .expect("theme delta expected");
+        let theme_parsed: serde_json::Value = serde_json::from_str(&theme_delta).unwrap();
+        assert_eq!(
+            theme_parsed,
+            serde_json::json!({ "theme": { "css": "body{}", "light": true } })
+        );
+        assert!(theme_parsed.get("fontFaces").is_none());
+
+        // Changing font includes font and fontFaces only.
+        let mut new_font = base.clone();
+        new_font.font = Some("Roboto".into());
+        let font_delta = build_settings_patch_json(
+            &base,
+            &new_font,
+            false,
+            || panic!("theme builder must not run"),
+            Vec::new,
+        )
+        .expect("font delta expected");
+        let font_parsed: serde_json::Value = serde_json::from_str(&font_delta).unwrap();
+        assert_eq!(
+            font_parsed,
+            serde_json::json!({ "font": "Roboto", "fontFaces": [] })
+        );
+        assert!(font_parsed.get("theme").is_none());
+
+        // Language change includes lang only.
+        let mut new_lang = base.clone();
+        new_lang.language = Some("vi".into());
+        let lang_delta = build_settings_patch_json(
+            &base,
+            &new_lang,
+            true,
+            || panic!("theme builder must not run"),
+            || panic!("font builder must not run"),
+        )
+        .expect("lang delta expected");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&lang_delta).unwrap(),
+            serde_json::json!({ "lang": "vi" })
+        );
+
+        let before = generation();
+        let after = bump_generation();
+        assert!(after > before);
+        assert_eq!(generation(), after);
     }
 }

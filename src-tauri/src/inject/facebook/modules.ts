@@ -9,9 +9,7 @@ export interface FacebookModulesDeps {
   showPinnedChats: boolean;
   wrapSoundPlayer: (exports: Record<string, unknown>) => boolean;
   onRecover: (reason: string) => void;
-  readMessageDetails: (db: unknown, message: unknown) => Promise<unknown>;
   isOldNews: (db: unknown, message: unknown) => Promise<boolean>;
-  messageDetails: Map<string, Promise<unknown>>;
   pageMessages: Map<string, MessageNotificationMeta>;
   int64: (value: unknown) => bigint;
   wrapPinnedThreadListFactory: (factory: (...args: unknown[]) => unknown) => (...args: unknown[]) => unknown;
@@ -65,12 +63,6 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
         const notify = () => {
           const msg = message as { messageId?: unknown; threadKey?: unknown; timestampMs?: unknown } | null | undefined;
           const id = String(msg?.messageId);
-          const details = deps.readMessageDetails(db, message).catch(() => null);
-          deps.messageDetails.set(id, details);
-          if (deps.messageDetails.size > 50) {
-            const oldest = deps.messageDetails.keys().next().value;
-            if (oldest !== undefined) deps.messageDetails.delete(oldest);
-          }
           try {
             deps.pageMessages.set(id, {
               thread: String(deps.int64(msg?.threadKey)),

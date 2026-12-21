@@ -56,10 +56,9 @@ fn should_capture_synthetic() -> bool {
     crate::test_env::active().is_some_and(|env| env.aumid.is_none())
 }
 
-/// Called by inject.js whenever the page creates a web `Notification`. `icon`
-/// is its picture and `image` a photo in the message (base64); `message`
-/// says who wrote in which chat, when the page knows. `sound`: it rings with
-/// the system's sound (Windows only; see inject.js shouldRing).
+/// Called by inject.js whenever the page creates a web `Notification`.
+/// `sound` rings with the system's sound (Windows only; see inject.js shouldRing).
+/// `icon`, `image`, and `message` are kept optional and ignored for backward compatibility.
 // A command's arguments are the fields the page sends.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]

@@ -1,13 +1,6 @@
 import { chatLinks } from '../dom/queries.ts';
 import type { MessageNotificationMeta } from '../facebook/modules.ts';
-import { int64, int64Key, LATE_MS, moduleFunction, type Runtime } from '../runtime.ts';
-
-export interface MessageDetails {
-  thread: string;
-  sender: string;
-  senderPicture: string | null;
-  group: { name: string | null; picture: string | null } | null;
-}
+import { int64, int64Key, LATE_MS, type Runtime } from '../runtime.ts';
 
 export interface FMessNotificationLike {
   readonly fmessId: number;
@@ -127,16 +120,13 @@ export function createFallbackNotifier(env: FallbackNotifierEnv): () => Promise<
 
 export interface NotificationsDeps {
   isMuted: () => boolean;
-  isHideAvatars: () => boolean;
   shouldRing: (notification: { silent?: boolean }) => Promise<boolean>;
-  messageDetails: Map<string, Promise<unknown>>;
   pageMessages: Map<string, MessageNotificationMeta>;
 }
 
 export interface NotificationsHandle {
   shown: Map<number, FMessNotificationLike>;
   createNotification: (title: string, options?: NotificationOptions) => FMessNotificationLike;
-  readMessageDetails: (db: unknown, message: unknown) => Promise<MessageDetails | null>;
   isOldNews: (db: unknown, message: unknown) => Promise<boolean>;
   unreadChats: (rows: HTMLAnchorElement[]) => Promise<UnreadChatList>;
   notifyNewestChat: () => Promise<void>;
@@ -161,86 +151,13 @@ export function installNotifications(rt: Runtime, deps: NotificationsDeps): Noti
     return Boolean(chat && sent) && int64(chat.lastReadWatermarkTimestampMs) >= sent;
   };
 
-  const readMessageDetails = async (db: unknown, message: unknown): Promise<MessageDetails | null> => {
-    const msg = message as { threadKey?: unknown; senderId?: unknown };
-    const database = db as { tables: { threads: unknown; contacts: unknown; participants: unknown } };
-    const ReQL = win.require?.('ReQL');
-    const first = (table: unknown, ...key: unknown[]) =>
-      ReQL.firstAsync(ReQL.fromTableAscending(table).getKeyRange(...key));
-    const [thread, contact, participant] = await Promise.all([
-      first(database.tables.threads, msg.threadKey),
-      first(database.tables.contacts, msg.senderId),
-      first(database.tables.participants, msg.threadKey, msg.senderId),
-    ]);
-    if (!thread || !contact) return null;
-    const picture = (name: string, row: unknown): string | null => {
-      try {
-        return (moduleFunction(win.require?.(name)) as (r: unknown) => string | null | undefined)(row) ?? null;
-      } catch {
-        return null;
-      }
-    };
-    const isGroup = win.require?.('LSMessagingThreadTypeUtil').isGroup(thread.threadType);
-    return {
-      thread: String(int64(msg.threadKey)),
-      sender: participant?.nickname || contact.name || '',
-      senderPicture:
-        picture('getLSMediaContactProfilePictureLargeUrl', contact) ??
-        picture('getLSMediaContactProfilePictureUrl', contact),
-      group: isGroup ? { name: thread.threadName || null, picture: picture('getLSMediaThreadPictureUrl', thread) } : null,
-    };
-  };
-
-  const pictureData = async (url: string | null | undefined): Promise<string | null> => {
-    if (!url || typeof url !== 'string') return null;
-    try {
-      const response = await fetch(url);
-      const blob = response.ok ? await response.blob() : null;
-      if (!blob || blob.size > 4_000_000) return null;
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-      }
-      return btoa(binary);
-    } catch {
-      return null;
-    }
-  };
-
-  const sendNotification = async (notification: FMessNotificationLike): Promise<unknown> => {
-    const ring = deps.shouldRing(notification);
-    const details = (await rt.within(
-      deps.messageDetails.get(String(notification.tag)) ?? Promise.resolve(null),
-      2000,
-    )) as MessageDetails | null;
-    const pictures = !deps.isHideAvatars();
-    const [icon, image, senderPicture, groupPicture] =
-      (await rt.within(
-        Promise.all([
-          details || !pictures ? null : pictureData(notification.icon),
-          pictureData(notification.image),
-          details && pictures ? pictureData(details.senderPicture) : null,
-          details?.group && pictures ? pictureData(details.group.picture) : null,
-        ]),
-        3000,
-      )) ?? [];
-    const message = details && {
-      thread: details.thread,
-      sender: details.sender,
-      senderPicture: senderPicture ?? null,
-      group: details.group && { name: details.group.name, picture: groupPicture ?? null },
-    };
-    return rt.invoke('notify', {
+  const sendNotification = async (notification: FMessNotificationLike): Promise<unknown> =>
+    rt.invoke('notify', {
       id: notification.fmessId,
       title: notification.title,
       body: notification.body,
-      icon: icon ?? null,
-      image: image ?? null,
-      message: message || null,
-      sound: await ring,
+      sound: await deps.shouldRing(notification),
     });
-  };
 
   class FMessNotification extends EventTarget implements FMessNotificationLike {
     static get permission(): NotificationPermission {
@@ -428,7 +345,6 @@ export function installNotifications(rt: Runtime, deps: NotificationsDeps): Noti
   return {
     shown,
     createNotification: (title, options) => new FMessNotification(title, options),
-    readMessageDetails,
     isOldNews,
     unreadChats,
     notifyNewestChat,

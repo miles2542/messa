@@ -493,7 +493,7 @@
     document.getElementById('reset-icon').hidden = !view.customIcon;
     for (const input of inputs) {
       const value = view[input.dataset.key];
-      // The settings are read again every few seconds; don't undo typing.
+      // The settings are read again on focus or backend updates; don't undo typing.
       if (input.type === 'text' && input === document.activeElement) continue;
       // Its list is filled with it (fillFonts).
       if (input === fontSelect) continue;
@@ -587,9 +587,16 @@
     });
     return card;
   };
+  let shownThemes = null;
   function renderTheme() {
-    const all = [{ id: '', name: 'Messenger', preview: messengerPreview() }, ...themes];
-    themeCards.replaceChildren(...all.map(themeCard));
+    const selected = chosenTheme();
+    const fallbackPreview = messengerPreview();
+    const key = JSON.stringify([themes, selected, fallbackPreview, lang]);
+    if (key !== shownThemes) {
+      shownThemes = key;
+      const all = [{ id: '', name: 'Messenger', preview: fallbackPreview }, ...themes];
+      themeCards.replaceChildren(...all.map(themeCard));
+    }
     document.getElementById('remove-theme').hidden = !themes.some((theme) => theme.id === current?.theme && !theme.builtIn);
   }
   async function loadThemes() {
@@ -635,6 +642,9 @@
     }
   });
 
+  let renderSeq = 0;
+  let inFlightSaves = 0;
+
   async function save() {
     const { launchAtLogin, messenger, lang: _, ...settings } = current;
     for (const input of inputs) {
@@ -649,12 +659,18 @@
       settings[key] = value;
     }
     const wantsLaunchAtLogin = document.querySelector('[data-key="launchAtLogin"]').checked;
+    const seq = ++renderSeq;
+    inFlightSaves += 1;
     try {
-      render(await invoke('update_settings', { settings, launchAtLogin: wantsLaunchAtLogin }));
+      const view = await invoke('update_settings', { settings, launchAtLogin: wantsLaunchAtLogin });
+      if (seq === renderSeq) render(view);
       errorBox.textContent = '';
     } catch (err) {
       errorBox.textContent = String(err);
-      render(await invoke('get_settings'));
+      const view = await invoke('get_settings');
+      if (seq === renderSeq) render(view);
+    } finally {
+      inFlightSaves -= 1;
     }
   }
 
@@ -771,12 +787,22 @@
   invoke('plugin:app|version').then((version) => {
     document.getElementById('version').textContent = `Messa ${version}.`;
   }, () => {});
-  invoke('get_settings').then(render, (err) => { errorBox.textContent = String(err); });
-  // Messenger's preferences may change while this is
-  // open: on the phone, in Messenger's own dialog, or by a change made here.
-  const refresh = () => invoke('get_settings').then(render, () => {});
+  const refresh = () => {
+    if (inFlightSaves > 0) return;
+    const seq = ++renderSeq;
+    invoke('get_settings').then((view) => {
+      if (seq === renderSeq && inFlightSaves === 0) render(view);
+    }, () => {});
+  };
+  invoke('get_settings').then((view) => {
+    const seq = ++renderSeq;
+    if (seq === renderSeq && inFlightSaves === 0) render(view);
+  }, (err) => { errorBox.textContent = String(err); });
+  // Messenger's preferences or Messa's settings may change while this window
+  // is open; Rust invokes __messaRefreshSettings() on updates, and focus
+  // refreshes as a backstop for OS-level changes (e.g. launch at login).
+  window.__messaRefreshSettings = refresh;
   window.addEventListener('focus', refresh);
-  setInterval(() => document.hidden || refresh(), 2000);
 </script>
 </body>
 </html>

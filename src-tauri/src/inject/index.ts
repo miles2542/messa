@@ -69,7 +69,6 @@ function boot(): void {
   let onRecover: (reason: string) => void = () => {};
   let isMuted: () => boolean = () => false;
   let getSoundsOn: () => boolean | undefined = () => undefined;
-  let readMessageDetails: (db: unknown, message: unknown) => Promise<unknown> = async () => null;
   let isOldNews: (db: unknown, message: unknown) => Promise<boolean> = async () => false;
   let clearOpenChatNotifications: () => void = () => {};
   let onRouteChange: () => void = () => {};
@@ -78,7 +77,6 @@ function boot(): void {
   let viewerTick: () => void = () => {};
   let viewerToggle: (open: boolean) => void = () => {};
 
-  const messageDetails = new Map<string, Promise<unknown>>();
   const pageMessages = new Map<string, MessageNotificationMeta>();
 
   const soundController = createSoundController({
@@ -96,9 +94,7 @@ function boot(): void {
     showPinnedChats,
     wrapSoundPlayer: (exports) => soundController.wrapSoundPlayer(exports),
     onRecover: (reason) => onRecover(reason),
-    readMessageDetails: (db, message) => readMessageDetails(db, message),
     isOldNews: (db, message) => isOldNews(db, message),
-    messageDetails,
     pageMessages,
     int64,
     wrapPinnedThreadListFactory: (factory) => wrapPinnedFactory(factory),
@@ -180,12 +176,9 @@ function boot(): void {
   // 12. Notifications & fallback notifier
   const notifications = installNotifications(rt, {
     isMuted: prefs.isMuted,
-    isHideAvatars: () => privacy.state.hideAvatars,
     shouldRing: soundController.shouldRing,
-    messageDetails,
     pageMessages,
   });
-  readMessageDetails = notifications.readMessageDetails;
   isOldNews = notifications.isOldNews;
 
   // 13. Taskbar unread badge
@@ -244,25 +237,40 @@ function boot(): void {
     onScheduleSearchSync: marker.scheduleSearchSync,
   });
 
-  rt.win.__fmessApplySettings = (next: FMessSettings) => {
-    try {
-      if (typeof next.showPinnedChats === 'boolean') {
-        sessionStorage.setItem('fmess.showPinnedChats', next.showPinnedChats ? '1' : '0');
-      }
-    } catch {}
-    privacy.setBlockTyping(Boolean(next.blockTyping));
-    rt.setLocale(next.lang);
-    privacy.setHideAvatars(Boolean(next.hideAvatars));
-    privacy.setRedactMode(Boolean(next.redactMode));
-    selection.setSpellCheck(next.spellCheck !== false);
-    const currentTheme = themeApply.getTheme();
-    if (next.theme?.css !== currentTheme?.css || Boolean(next.theme?.light) !== Boolean(currentTheme?.light)) {
-      themeApply.applyTheme(next.theme);
+  rt.win.__fmessApplySettings = (next: Partial<FMessSettings>) => {
+    if (!next || typeof next !== 'object') return;
+    if ('showPinnedChats' in next) {
+      try {
+        if (typeof next.showPinnedChats === 'boolean') {
+          sessionStorage.setItem('fmess.showPinnedChats', next.showPinnedChats ? '1' : '0');
+        }
+      } catch {}
     }
-    themeApply.applyFont(next.font, next.fontFaces);
-    try {
-      pinned.applySettings();
-    } catch {}
+    if ('blockTyping' in next) privacy.setBlockTyping(Boolean(next.blockTyping));
+    if ('lang' in next) rt.setLocale(next.lang);
+    if ('hideAvatars' in next) privacy.setHideAvatars(Boolean(next.hideAvatars));
+    if ('redactMode' in next) privacy.setRedactMode(Boolean(next.redactMode));
+    if ('spellCheck' in next) selection.setSpellCheck(next.spellCheck !== false);
+    if ('paneWidths' in next) panes.setWidths(next.paneWidths);
+    if ('theme' in next) {
+      const currentTheme = themeApply.getTheme();
+      if (next.theme?.css !== currentTheme?.css || Boolean(next.theme?.light) !== Boolean(currentTheme?.light)) {
+        themeApply.applyTheme(next.theme);
+      }
+    }
+    if ('font' in next || 'fontFaces' in next) {
+      const mergedFont = 'font' in next ? next.font : rt.win.__fmessSettings?.font;
+      const mergedFaces = 'fontFaces' in next ? next.fontFaces : rt.win.__fmessSettings?.fontFaces;
+      themeApply.applyFont(mergedFont, mergedFaces);
+    }
+    if (rt.win.__fmessSettings) {
+      Object.assign(rt.win.__fmessSettings, next);
+    }
+    if ('showPinnedChats' in next) {
+      try {
+        pinned.applySettings();
+      } catch {}
+    }
   };
 }
 

@@ -58,6 +58,33 @@ export interface ThemeApplyHandle {
 export function installTheme(rt: Runtime, settings: FMessSettings, deps: ThemeApplyDeps): ThemeApplyHandle {
   const { win, doc } = rt;
   let theme: FMessThemeConfig | null = null;
+  let hasAppliedFont = false;
+  let lastFont: string | null | undefined;
+  let lastFaces: FMessFontFace[] | undefined;
+  let lastFontCss: string | null = null;
+
+  const sameFontInput = (font: string | null | undefined, faces: FMessFontFace[] | undefined): boolean => {
+    if ((font ?? null) !== (lastFont ?? null)) return false;
+    if (faces === lastFaces) return true;
+    const a = faces ?? [];
+    const b = lastFaces ?? [];
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const fa = a[i];
+      const fb = b[i];
+      if (!fa || !fb) return false;
+      if (
+        fa.family !== fb.family ||
+        fa.weight !== fb.weight ||
+        fa.style !== fb.style ||
+        fa.src.length !== fb.src.length ||
+        fa.src !== fb.src
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
 
   const lightColours = (): string => {
     let colours = '';
@@ -91,8 +118,9 @@ export function installTheme(rt: Runtime, settings: FMessSettings, deps: ThemeAp
           style = doc.createElement('style');
           style.id = ID_THEME;
         }
-        style.textContent = (theme.light ? lightColours() : '') + UNDER_EVERY_THEME + (theme.css ?? '');
-        root.append(style);
+        const css = (theme.light ? lightColours() : '') + UNDER_EVERY_THEME + (theme.css ?? '');
+        if (style.textContent !== css) style.textContent = css;
+        if (!style.isConnected) root.append(style);
       }
       try {
         deps.onThemeApplied(active);
@@ -104,7 +132,14 @@ export function installTheme(rt: Runtime, settings: FMessSettings, deps: ThemeAp
   };
 
   const applyFont = (font: string | null | undefined, faces: FMessFontFace[] | undefined): void => {
+    if (hasAppliedFont && sameFontInput(font, faces)) {
+      if (!lastFontCss || doc.getElementById(ID_FONT)?.isConnected) return;
+    }
     const css = buildFontCss(font, faces);
+    hasAppliedFont = true;
+    lastFont = font;
+    lastFaces = faces;
+    lastFontCss = css;
     rt.withRoot((root) => {
       let style = doc.getElementById(ID_FONT) as HTMLStyleElement | null;
       if (!css) {
@@ -122,7 +157,7 @@ export function installTheme(rt: Runtime, settings: FMessSettings, deps: ThemeAp
 
   applyTheme(settings.theme);
   win.addEventListener('load', () => {
-    if (theme) applyTheme(theme);
+    if (theme?.light === true) applyTheme(theme);
   });
   applyFont(settings.font, settings.fontFaces);
 

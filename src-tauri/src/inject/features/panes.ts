@@ -7,6 +7,7 @@ const MIN_CHAT_WIDTH = 360;
 
 export interface PanesHandle {
   attachEdges: (snapshot: SurfaceSnapshot) => void;
+  setWidths: (widths: FMessSettings['paneWidths']) => void;
 }
 
 export function installPanes(rt: Runtime, settings: FMessSettings): PanesHandle {
@@ -128,6 +129,12 @@ export function installPanes(rt: Runtime, settings: FMessSettings): PanesHandle 
       if (list && listEdge.parentElement !== list) list.append(listEdge);
       if (details && detailsEdge.parentElement !== details) details.append(detailsEdge);
       else if (!details) detailsEdge.remove();
+    },
+    setWidths(widths) {
+      if (!widths || typeof widths !== 'object') return;
+      for (const key of Object.keys(paneWidths)) delete paneWidths[key];
+      Object.assign(paneWidths, widths);
+      showPaneWidths();
     },
   };
 }
