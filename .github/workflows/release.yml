@@ -107,19 +107,13 @@ jobs:
           gh release upload "${{ github.ref_name }}" stable/* --clobber --repo "${{ github.repository }}"
 
       # Windows also as one .exe that runs without installing, for computers
-      # that don't allow installing software. Built again with FMESS_PORTABLE
-      # set (only Messa's own crate compiles again), so its update prompt
-      # downloads the new .exe instead of running the installer.
+      # that don't allow installing software. Reuse the binary built above.
       - name: Attach the portable Windows app
         if: runner.os == 'Windows'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FMESS_PORTABLE: '1'
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          pnpm tauri build --no-bundle
           mkdir -p portable
           cp src-tauri/target/release/messa.exe portable/Messa-windows-portable.exe
           ls -la portable
