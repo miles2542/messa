@@ -14,6 +14,7 @@ export const UI_MARKS = {
     'search-scroller',
     'pinned-banner',
     'pinned-chats',
+    'viewer-close',
   ],
   theme: [
     'audio-call',

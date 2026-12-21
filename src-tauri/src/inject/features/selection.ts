@@ -14,11 +14,9 @@ export function installSelection(rt: Runtime, settings: FMessSettings): Selectio
 
   const selectStyle = doc.createElement('style');
   selectStyle.textContent = `
-    html[${ATTR_CHATS}] body,
-    html[${ATTR_CHATS}] body * { -webkit-user-select: none !important; user-select: none !important; }
+    html[${ATTR_CHATS}] body { -webkit-user-select: none !important; user-select: none !important; }
     html[${ATTR_CHATS}] :is([role="main"], [role="dialog"]) [dir="auto"],
-    html[${ATTR_CHATS}] :is([role="main"], [role="dialog"]) [dir="auto"] *,
-    html[${ATTR_CHATS}] :is(input, textarea, [contenteditable="true"], [contenteditable="true"] *) {
+    html[${ATTR_CHATS}] :is(input, textarea, [contenteditable="true"]) {
       -webkit-user-select: text !important;
       user-select: text !important;
     }

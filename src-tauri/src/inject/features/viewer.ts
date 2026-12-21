@@ -1,4 +1,5 @@
 import type { Runtime } from '../runtime.ts';
+import { markAttr, unmarkAttr } from '../theme/contract.ts';
 
 export interface ViewerZoomState {
   img: HTMLImageElement;
@@ -74,15 +75,25 @@ const setStyle = (el: HTMLElement, prop: string, value: string): void => {
 export function createViewer(rt: Runtime): ViewerHandle {
   const { win, doc, loc } = rt;
   let viewerOpen = false;
+  let markedCloseBox: HTMLElement | null = null;
   let zoom: ViewerZoomState | null = null;
   let drag: { x: number; y: number; fromX: number; fromY: number } | null = null;
   let dragged = false;
+
+  const setMarkedCloseBox = (next: HTMLElement | null): void => {
+    if (next === markedCloseBox) return;
+    if (markedCloseBox) unmarkAttr(markedCloseBox, 'viewer-close', win);
+    markedCloseBox = next;
+    if (next) markAttr(next, 'viewer-close', win);
+  };
 
   const viewerCloseBox = (): HTMLElement | null => {
     const box = [...doc.querySelectorAll('[role="dialog"] > div > a[href="/"]')]
       .map((logo) => logo.parentElement)
       .find((el): el is HTMLElement => Boolean(el && el.getBoundingClientRect().width > 0));
-    return box?.querySelector('[role="button"]') ? box : null;
+    const found = box?.querySelector('[role="button"]') ? box : null;
+    setMarkedCloseBox(found);
+    return found;
   };
 
   const viewerBar = (): Element | null => {
@@ -355,6 +366,8 @@ export function createViewer(rt: Runtime): ViewerHandle {
     listenForViewerWheel,
     setViewerOpen: (open) => {
       viewerOpen = open;
+      if (open) viewerCloseBox();
+      else setMarkedCloseBox(null);
     },
   };
 }

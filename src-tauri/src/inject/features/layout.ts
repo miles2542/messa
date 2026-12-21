@@ -1,5 +1,5 @@
 import type { Runtime } from '../runtime.ts';
-import { ATTR_CHATS, ATTR_LOGGED_OUT, ATTR_MEDIA } from '../theme/contract.ts';
+import { ATTR_CHATS, ATTR_LOGGED_OUT, ATTR_MEDIA, ATTR_UI } from '../theme/contract.ts';
 
 export function installLayout(rt: Runtime): void {
   const { win, doc } = rt;
@@ -17,11 +17,11 @@ export function installLayout(rt: Runtime): void {
   const layoutStyle = doc.createElement('style');
   layoutStyle.textContent = `
     ${BAR_HIDDEN} div[role="banner"] { display: none !important; }
-    ${BAR_HIDDEN}, ${BAR_HIDDEN} * { --header-height: 0px !important; }
-    :is(${BAR_SHOWN}), :is(${BAR_SHOWN}) * { --header-height: 56px !important; }
+    ${BAR_HIDDEN}, ${BAR_HIDDEN} .__fb-dark-mode, ${BAR_HIDDEN} .__fb-light-mode { --header-height: 0px !important; }
+    :is(${BAR_SHOWN}), :is(${BAR_SHOWN}) .__fb-dark-mode, :is(${BAR_SHOWN}) .__fb-light-mode { --header-height: 56px !important; }
     /* Logged out, Facebook's pages have no top bar to make room for. */
-    html[${ATTR_LOGGED_OUT}], html[${ATTR_LOGGED_OUT}] * { --header-height: 0px !important; }
-    html[${ATTR_CHATS}], html[${ATTR_CHATS}] * {
+    html[${ATTR_LOGGED_OUT}], html[${ATTR_LOGGED_OUT}] .__fb-dark-mode, html[${ATTR_LOGGED_OUT}] .__fb-light-mode { --header-height: 0px !important; }
+    html[${ATTR_CHATS}], html[${ATTR_CHATS}] .__fb-dark-mode, html[${ATTR_CHATS}] .__fb-light-mode {
       --messenger-card-spacing: 0px !important;
       --messenger-card-corner-radius: 0px !important;
       --messenger-card-box-shadow: none !important;
@@ -36,21 +36,23 @@ export function installLayout(rt: Runtime): void {
     /* The photo/video viewer centres its top bar (close, download, forward)
        in a band --header-height tall, made for Facebook's 56px bar; without
        it the buttons sit off the top. */
-    html[${ATTR_MEDIA}] [role="dialog"], html[${ATTR_MEDIA}] [role="dialog"] * { --header-height: 56px !important; }
+    html[${ATTR_MEDIA}] [role="dialog"],
+    html[${ATTR_MEDIA}] [role="dialog"] .__fb-dark-mode,
+    html[${ATTR_MEDIA}] [role="dialog"] .__fb-light-mode { --header-height: 56px !important; }
     /* Facebook shows the viewer's close button and logo in its top bar,
        which fMess hides, and keeps the viewer's own copy transparent. Show
        that copy's close button (placeViewerClose moves it) without the logo. */
-    html[${ATTR_MEDIA}] [role="dialog"] > div:has(> a[href="/"]) {
+    html[${ATTR_MEDIA}] [${ATTR_UI}="viewer-close"] {
       opacity: 1 !important;
       /* Above the dark gradient the viewer lays over the photo's top edge,
          which download and forward sit above too; under it, close looked grey. */
       z-index: 2147483000 !important;
     }
-    html[${ATTR_MEDIA}] [role="dialog"] > div:has(> a[href="/"]) > a[href="/"] { display: none !important; }
+    html[${ATTR_MEDIA}] [${ATTR_UI}="viewer-close"] > a[href="/"] { display: none !important; }
     /* Its thin X looks out of place beside the solid download and forward
        icons; draw a bold white one instead (the viewer is always dark). */
-    html[${ATTR_MEDIA}] [role="dialog"] > div:has(> a[href="/"]) [role="button"] svg { display: none !important; }
-    html[${ATTR_MEDIA}] [role="dialog"] > div:has(> a[href="/"]) [role="button"]::after {
+    html[${ATTR_MEDIA}] [${ATTR_UI}="viewer-close"] [role="button"] svg { display: none !important; }
+    html[${ATTR_MEDIA}] [${ATTR_UI}="viewer-close"] [role="button"]::after {
       content: '';
       width: 20px;
       height: 20px;
@@ -58,7 +60,7 @@ export function installLayout(rt: Runtime): void {
     }
     /* Download and forward show their name on hover; so does close, using
        the label Facebook gives it (translated with the rest of the page). */
-    html[${ATTR_MEDIA}] [role="dialog"] > div:has(> a[href="/"]) [role="button"]::before {
+    html[${ATTR_MEDIA}] [${ATTR_UI}="viewer-close"] [role="button"]::before {
       content: attr(aria-label);
       position: absolute;
       top: calc(100% + 8px);
@@ -74,7 +76,7 @@ export function installLayout(rt: Runtime): void {
       pointer-events: none;
       transition: opacity 0.15s;
     }
-    html[${ATTR_MEDIA}] [role="dialog"] > div:has(> a[href="/"]) [role="button"]:hover::before { opacity: 1; }
+    html[${ATTR_MEDIA}] [${ATTR_UI}="viewer-close"] [role="button"]:hover::before { opacity: 1; }
     /* Pressing Escape in an empty composer focuses a row in Messenger's
        grid, drawing a full-width browser focus ring across the chat pane. */
     html[${ATTR_CHATS}] [role="main"] :is([data-scope="messages_table"], [role="row"], [role="gridcell"]):focus,
