@@ -26,6 +26,7 @@ tests while `scripts/build-inject.mjs` bundles `index.ts` via `esbuild` into
 | `facebook/modules.ts` | Synchronous `window.__d` hook preserving `this`, return values, and factory `.length` |
 | `facebook/prefs.ts` | Messenger prefs sync, dark mode, and shared Web Audio `SoundController` |
 | `facebook/account.ts` | Profile button, avatar variable, and account logout helper |
+| `dom/activity.ts` | Passive user-activity tracker (`isIdle`, `waitUntilIdle`, interaction/switch timestamps) |
 | `dom/queries.ts` | Shared semantic DOM queries (`chatLinks`, `findComposerTextbox`, `isVisible`, `onChatsPage`) |
 | `dom/surfaces.ts` | Pane geometry snapshot (`main`/`list`/`log`/`details`) and unified marker scheduling |
 | `dom/marks.ts` | Core `data-fmess-ui` markers (`composer`, `composer-bar`, `record-cancel`, `details`, `chat-header`, `reactions`, `search-card`, `search-scroller`), stale composer/reply/edit cleanup, and search portal tracker |

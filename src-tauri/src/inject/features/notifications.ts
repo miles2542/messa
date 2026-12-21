@@ -132,9 +132,19 @@ export interface NotificationsHandle {
   notifyNewestChat: () => Promise<void>;
 }
 
+const MAX_SHOWN_NOTIFICATIONS = 50;
+const SHOWN_TTL_MS = 60 * 60 * 1000;
+const MAX_PAGE_NOTIFIED_UP_TO = 200;
+
+export const isMutedChat = (chat: { muteExpireTimeMs?: unknown }, serverNowMs: number): boolean => {
+  const until = int64(chat.muteExpireTimeMs);
+  return until === -1n || until > BigInt(Math.floor(serverNowMs));
+};
+
 export function installNotifications(rt: Runtime, deps: NotificationsDeps): NotificationsHandle {
   const { win, doc, nav } = rt;
   const shown = new Map<number, FMessNotificationLike>();
+  const shownAt = new Map<number, number>();
   let nextId = Math.floor(Math.random() * 1e9);
   let lastPageNotification = 0;
   let raisingFallback = false;
@@ -203,13 +213,30 @@ export function installNotifications(rt: Runtime, deps: NotificationsDeps): Noti
         const message = deps.pageMessages.get(String(this.tag));
         if (message && !raisingFallback && message.sent > (pageNotifiedUpTo.get(message.thread) ?? 0)) {
           pageNotifiedUpTo.set(message.thread, message.sent);
+          if (pageNotifiedUpTo.size > MAX_PAGE_NOTIFIED_UP_TO) {
+            const oldest = pageNotifiedUpTo.keys().next().value;
+            if (oldest !== undefined) pageNotifiedUpTo.delete(oldest);
+          }
         }
       }
       this.fmessId = nextId++ % 0x7fffffff;
+      const now = Date.now();
+      const cutoff = now - SHOWN_TTL_MS;
+      for (const [id, at] of shownAt) {
+        if (at < cutoff) {
+          shownAt.delete(id);
+          shown.delete(id);
+        } else {
+          break;
+        }
+      }
       shown.set(this.fmessId, this);
-      if (shown.size > 100) {
+      shownAt.set(this.fmessId, now);
+      while (shown.size > MAX_SHOWN_NOTIFICATIONS) {
         const oldest = shown.keys().next().value;
-        if (oldest !== undefined) shown.delete(oldest);
+        if (oldest === undefined) break;
+        shown.delete(oldest);
+        shownAt.delete(oldest);
       }
       sendNotification(this).then(
         () => this.fmessFire('show'),
@@ -218,6 +245,7 @@ export function installNotifications(rt: Runtime, deps: NotificationsDeps): Noti
     }
 
     close(): void {
+      shownAt.delete(this.fmessId);
       if (shown.delete(this.fmessId)) this.fmessFire('close');
     }
 
@@ -273,11 +301,6 @@ export function installNotifications(rt: Runtime, deps: NotificationsDeps): Noti
     return name >= 0 && texts.slice(name + 1).some((part) => !part.visible);
   };
 
-  const isMutedChat = (chat: { muteExpireTimeMs?: unknown }): boolean => {
-    const until = int64(chat.muteExpireTimeMs);
-    return until === -1n || until > BigInt(Math.floor(rt.serverNow()));
-  };
-
   const unreadChats = async (rows: HTMLAnchorElement[]): Promise<UnreadChatList> => {
     let isUnreadInMessenger: ((thread: string) => Promise<boolean | undefined>) | null = null;
     try {
@@ -286,23 +309,30 @@ export function installNotifications(rt: Runtime, deps: NotificationsDeps): Noti
       const db = await win.require?.('LSDatabaseSingleton').LSDatabaseSingleton;
       const { isThreadUnreadForViewer } = win.require?.('MWPIsThreadUnread');
       if (typeof isThreadUnreadForViewer === 'function') {
+        const nowMs = rt.serverNow();
         isUnreadInMessenger = async (thread: string) => {
           const chat = await ReQL.firstAsync(ReQL.fromTableAscending(db.tables.threads).getKeyRange(int64Key(thread)));
-          return chat ? isThreadUnreadForViewer(chat) && !isMutedChat(chat) : undefined;
+          return chat ? isThreadUnreadForViewer(chat) && !isMutedChat(chat, nowMs) : undefined;
         };
       }
     } catch {}
     const counted = new Set<string | null>();
-    const unread: UnreadChatList = [];
+    const uniqueRows: HTMLAnchorElement[] = [];
     for (const row of rows) {
       const href = row.getAttribute('href');
       if (counted.has(href)) continue;
       counted.add(href);
-      const thread = href?.match(/\/t\/(\d+)/)?.[1];
-      const known =
-        thread && isUnreadInMessenger ? await isUnreadInMessenger(thread).catch(() => undefined) : undefined;
-      if (known ?? isUnreadChat(row)) unread.push(row);
+      uniqueRows.push(row);
     }
+    const matches = await Promise.all(
+      uniqueRows.map(async (row) => {
+        const thread = row.getAttribute('href')?.match(/\/t\/(\d+)/)?.[1];
+        const known =
+          thread && isUnreadInMessenger ? await isUnreadInMessenger(thread).catch(() => undefined) : undefined;
+        return known ?? isUnreadChat(row);
+      }),
+    );
+    const unread: UnreadChatList = uniqueRows.filter((_, index) => matches[index]);
     unread.fromMessenger = Boolean(isUnreadInMessenger);
     return unread;
   };

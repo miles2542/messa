@@ -1,5 +1,6 @@
 // Messa page script: keeps the window on Messenger chats, integrates native
 // desktop features, and applies user themes/settings at document start.
+import { createActivityTracker } from './dom/activity.ts';
 import { createMarker } from './dom/marks.ts';
 import { createSurfaceTracker } from './dom/surfaces.ts';
 import { installAccount } from './facebook/account.ts';
@@ -26,6 +27,7 @@ import { installLayout } from './features/layout.ts';
 import type { FMessSettings } from './globals.ts';
 import { createRuntime, int64 } from './runtime.ts';
 import { installTheme } from './theme/apply.ts';
+import { ATTR_LIST_PANE } from './theme/contract.ts';
 import { installThemeHooks } from './theme/hooks.ts';
 
 function readInitialShowPinned(settings: FMessSettings): boolean {
@@ -43,6 +45,7 @@ function boot(): void {
 
   // Capture bound native timers immediately before any Facebook script runs.
   const rt = createRuntime();
+  const activity = createActivityTracker(rt);
 
   // SharedWorker breaks in WebView2 across page reloads (Edge issue #4852),
   // leaving chats on an infinite spinner. Suppressing it forces Messenger's
@@ -71,6 +74,7 @@ function boot(): void {
   let getSoundsOn: () => boolean | undefined = () => undefined;
   let isOldNews: (db: unknown, message: unknown) => Promise<boolean> = async () => false;
   let clearOpenChatNotifications: () => void = () => {};
+  let onListReady: () => void = () => {};
   let onRouteChange: () => void = () => {};
   let onSearchInputChange: (placeholder: string) => void = () => {};
   let syncAccountButton: (force?: boolean) => void = () => {};
@@ -139,6 +143,7 @@ function boot(): void {
     onDialogMutation: () => routes.checkViewer(),
     onUpdate(snapshot, meta) {
       if (meta.changed || meta.forced) panes.attachEdges(snapshot);
+      if (snapshot.list) onListReady();
       marker.markUi(snapshot.main, snapshot.list, snapshot.log, snapshot.details, {
         hasMenu: meta.hasMenu,
       });
@@ -146,6 +151,7 @@ function boot(): void {
     },
   });
   onRouteChange = () => {
+    activity.markSwitch();
     surfaces.invalidateRow();
     surfaces.scheduleSync();
   };
@@ -188,6 +194,7 @@ function boot(): void {
 
   // 13. Taskbar unread badge
   installUnreadBadge(rt, {
+    activity,
     onChatsPage: routes.onChatsPage,
     getLastScrollAt: scrollbars.getLastScrollAt,
     unreadChats: notifications.unreadChats,
@@ -195,7 +202,12 @@ function boot(): void {
   });
 
   // 14. Read-ahead preloading
-  installReadAhead(rt, settings, { onChatsPage: routes.onChatsPage });
+  const readAhead = installReadAhead(rt, settings, {
+    activity,
+    onChatsPage: routes.onChatsPage,
+  });
+  onListReady = readAhead.onListReady;
+  if (rt.doc.querySelector(`[${ATTR_LIST_PANE}]`)) readAhead.onListReady();
 
   // 15. Pinned chats (zero wrappers/reads/timers when disabled)
   const pinned = createPinnedChatsController(rt, {

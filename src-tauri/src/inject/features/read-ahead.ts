@@ -1,4 +1,4 @@
-import { chatLinks } from '../dom/queries.ts';
+import type { ActivityTracker } from '../dom/activity.ts';
 import type { FMessSettings } from '../globals.ts';
 import { int64, moduleFunction, type Runtime } from '../runtime.ts';
 
@@ -10,6 +10,13 @@ const WARM = {
   plainPerHour: 60,
   plainAgainMs: 5 * 60 * 1000,
   secureGapMs: 200,
+  secureAgainMs: 10 * 60 * 1000,
+  securePruneMs: 30 * 60 * 1000,
+  bootDelayMs: 15_000,
+  idleMs: 3_000,
+  idleSliceTimeoutMs: 2_000,
+  retryMs: 5_000,
+  minGapMs: 20_000,
 };
 
 const WARM_MODULES = [
@@ -25,11 +32,18 @@ const AUTHORITATIVE = 80n;
 const HIDDEN_ROW = 2n;
 
 export interface ReadAheadDeps {
+  activity: Pick<ActivityTracker, 'isIdle' | 'waitUntilIdle'>;
   onChatsPage: () => boolean;
+  now?: () => number;
 }
 
-export function installReadAhead(rt: Runtime, settings: FMessSettings, deps: ReadAheadDeps): void {
+export interface ReadAheadHandle {
+  onListReady: () => void;
+}
+
+export function installReadAhead(rt: Runtime, settings: FMessSettings, deps: ReadAheadDeps): ReadAheadHandle {
   const { win, doc, nav, loc } = rt;
+  const now = deps.now ?? Date.now;
   let warmChats = settings.warmChats !== false;
   try {
     const changed = localStorage.getItem('fmess.warmChats');
@@ -37,10 +51,24 @@ export function installReadAhead(rt: Runtime, settings: FMessSettings, deps: Rea
   } catch {}
 
   const askedAt = new Map<string, number>();
+  const warmedSecureAt = new Map<string, { at: number; activity: bigint }>();
   const asks: number[] = [];
   let warming = false;
+  let started = false;
   let warmTimer: ReturnType<typeof rt.setTimeout> | null = null;
   let lastWarm = 0;
+  let skipGap = false;
+
+  const canWarmNow = (): boolean => !doc.hidden && deps.activity.isIdle(WARM.idleMs);
+
+  const pruneCaches = (ts: number): void => {
+    for (const [key, at] of askedAt) {
+      if (ts - at > WARM.plainAgainMs) askedAt.delete(key);
+    }
+    for (const [key, entry] of warmedSecureAt) {
+      if (ts - entry.at > WARM.securePruneMs) warmedSecureAt.delete(key);
+    }
+  };
 
   const recentChats = async (db: { tables: Record<string, unknown> }, ReQL: typeof window.require extends undefined ? never : ReturnType<NonNullable<typeof window.require>>) => {
     const util = win.require?.('LSMessagingThreadTypeUtil');
@@ -78,19 +106,21 @@ export function installReadAhead(rt: Runtime, settings: FMessSettings, deps: Rea
     db: { tables: Record<string, unknown>; runInTransaction: (fn: (tx: unknown) => unknown, mode: string) => Promise<unknown> },
     ReQL: ReturnType<NonNullable<typeof window.require>>,
     chat: Record<string, unknown>,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     for (let round = 0; round < WARM.plainRounds; round++) {
+      if (!canWarmNow()) return false;
       const range = (await newestRange(db, ReQL, chat)) as {
         hasMoreBefore?: boolean;
         isLoadingBefore?: boolean;
         minTimestampMs?: unknown;
       } | null;
-      if (!range || !range.hasMoreBefore || range.isLoadingBefore) return;
-      if ((await rowsInRange(db, ReQL, chat, range)) >= WARM.messages) return;
-      while (asks[0] !== undefined && asks[0] < Date.now() - 3600e3) asks.shift();
-      if (asks.length >= WARM.plainPerHour) return;
-      asks.push(Date.now());
-      askedAt.set(String(int64(chat.threadKey)), Date.now());
+      if (!range || !range.hasMoreBefore || range.isLoadingBefore) return true;
+      if ((await rowsInRange(db, ReQL, chat, range)) >= WARM.messages) return true;
+      const ts = now();
+      while (asks[0] !== undefined && asks[0] < ts - 3600e3) asks.shift();
+      if (asks.length >= WARM.plainPerHour) return true;
+      asks.push(ts);
+      askedAt.set(String(int64(chat.threadKey)), ts);
       const query = moduleFunction(win.require?.('LSIssueMessagesRangeQueryStoredProcedure')) as (
         store: unknown,
         args: unknown,
@@ -106,30 +136,65 @@ export function installReadAhead(rt: Runtime, settings: FMessSettings, deps: Rea
         wait < 20 && ((await newestRange(db, ReQL, chat)) as { isLoadingBefore?: boolean } | null)?.isLoadingBefore;
         wait++
       ) {
+        if (!canWarmNow()) return false;
         await rt.pause(300);
       }
       await rt.pause(WARM.plainGapMs);
     }
+    return true;
   };
 
   const warmSecureChat = async (
     db: { tables: Record<string, unknown> },
     ReQL: ReturnType<NonNullable<typeof window.require>>,
     chat: Record<string, unknown>,
+    key: string,
   ): Promise<void> => {
+    const ts = now();
+    const activity = int64(chat.lastActivityTimestampMs);
+    const cached = warmedSecureAt.get(key);
+    if (cached && cached.activity === activity && ts - cached.at < WARM.secureAgainMs) return;
     if (!(await ReQL.firstAsync(ReQL.fromTableAscending(db.tables.mi_act_mapping_table).getKeyRange(chat.threadKey)))) return;
     const { preloadSecureMessages } = win.require?.('MAWPreloadSecureMessages');
     await Promise.race([
       preloadSecureMessages(db, chat.threadKey, WARM.messages, chat.authorityLevel),
       rt.pause(15000),
     ]);
+    warmedSecureAt.set(key, { at: now(), activity });
     await rt.pause(WARM.secureGapMs);
+  };
+
+  const scheduleWarm = (delay: number, bypassGap = false): void => {
+    if (!warmChats || warmTimer) return;
+    if (bypassGap) skipGap = true;
+    warmTimer = rt.setTimeout(() => {
+      warmTimer = null;
+      const bypass = skipGap;
+      skipGap = false;
+      if (!canWarmNow()) {
+        scheduleWarm(WARM.retryMs, true);
+        return;
+      }
+      const wait = bypass ? 0 : lastWarm + WARM.minGapMs - now();
+      if (wait > 0) {
+        scheduleWarm(wait);
+        return;
+      }
+      lastWarm = now();
+      void warmRecentChats();
+    }, delay);
   };
 
   const warmRecentChats = async (): Promise<void> => {
     if (warming || !deps.onChatsPage() || nav.onLine === false) return;
+    if (!canWarmNow()) {
+      scheduleWarm(WARM.retryMs, true);
+      return;
+    }
     warming = true;
+    let requeue = false;
     try {
+      pruneCaches(now());
       await rt.loadModules(WARM_MODULES);
       const ReQL = win.require?.('ReQL');
       const db = await win.require?.('LSDatabaseSingleton').LSDatabaseSingleton;
@@ -138,46 +203,49 @@ export function installReadAhead(rt: Runtime, settings: FMessSettings, deps: Rea
         () => false,
       );
       for (const { chat, secure } of await recentChats(db, ReQL)) {
+        if (!canWarmNow()) {
+          requeue = true;
+          break;
+        }
+        const idleOk = await deps.activity.waitUntilIdle(WARM.idleMs, WARM.idleSliceTimeoutMs);
+        if (!idleOk || !canWarmNow()) {
+          requeue = true;
+          break;
+        }
         const key = String(int64(chat.threadKey));
         if (loc.pathname.match(/\/t\/(\d+)/)?.[1] === key) continue;
         if (secure) {
-          if (secureReady) await warmSecureChat(db, ReQL, chat);
-        } else if (Date.now() - (askedAt.get(key) ?? 0) > WARM.plainAgainMs) {
-          await warmPlainChat(db, ReQL, chat);
+          if (secureReady) await warmSecureChat(db, ReQL, chat, key);
+        } else if (now() - (askedAt.get(key) ?? 0) > WARM.plainAgainMs) {
+          if (!(await warmPlainChat(db, ReQL, chat))) {
+            requeue = true;
+            break;
+          }
         }
       }
     } catch {
     } finally {
       warming = false;
+      if (requeue) scheduleWarm(WARM.retryMs, true);
     }
   };
 
-  const scheduleWarm = (delay: number): void => {
-    if (!warmChats || warmTimer) return;
-    warmTimer = rt.setTimeout(() => {
-      warmTimer = null;
-      const wait = lastWarm + 20000 - Date.now();
-      if (wait > 0) {
-        scheduleWarm(wait);
-        return;
-      }
-      lastWarm = Date.now();
-      warmRecentChats();
-    }, delay);
+  const startWarming = async (): Promise<void> => {
+    scheduleWarm(WARM.bootDelayMs);
+    win.addEventListener('blur', () => scheduleWarm(2000));
+    rt.setInterval(() => scheduleWarm(0), 4 * 60 * 1000);
+    try {
+      await rt.loadModules(['ReQL', 'LSDatabaseSingleton']);
+      const db = await win.require?.('LSDatabaseSingleton').LSDatabaseSingleton;
+      win.require?.('ReQL').fromTableAscending(db.tables.threads).subscribe(() => scheduleWarm(WARM.retryMs));
+    } catch {}
   };
 
-  if (warmChats && !win.opener) {
-    const start = rt.setInterval(async () => {
-      if (!chatLinks(doc).length) return;
-      rt.clearInterval(start);
-      scheduleWarm(8000);
-      win.addEventListener('blur', () => scheduleWarm(2000));
-      rt.setInterval(() => scheduleWarm(0), 4 * 60 * 1000);
-      try {
-        await rt.loadModules(['ReQL', 'LSDatabaseSingleton']);
-        const db = await win.require?.('LSDatabaseSingleton').LSDatabaseSingleton;
-        win.require?.('ReQL').fromTableAscending(db.tables.threads).subscribe(() => scheduleWarm(5000));
-      } catch {}
-    }, 1000);
-  }
+  const onListReady = (): void => {
+    if (started || !warmChats || win.opener) return;
+    started = true;
+    void startWarming();
+  };
+
+  return { onListReady };
 }
