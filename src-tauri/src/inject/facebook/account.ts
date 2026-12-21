@@ -14,6 +14,7 @@ export interface AccountDeps {
 
 export interface AccountHandle {
   currentAccount: () => AccountInfo | null;
+  syncButton: (force?: boolean) => void;
 }
 
 export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
@@ -47,7 +48,8 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     contactPicture = (await db.tables.contacts.get(int64Key(me)))?.profilePictureUrl || contactPicture;
     const root = doc.documentElement;
     if (contactPicture) root.style.setProperty(CSS_AVATAR, `url("${contactPicture}")`);
-    deps.setAccountName(win.require?.('CurrentUserInitialData').NAME || '');
+    deps.setAccountName(win.require?.('CurrentUserInitialData')?.NAME || '');
+    syncButton(true);
   };
 
   const currentAccount = (): AccountInfo | null => {
@@ -84,11 +86,13 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     rt.invoke('show_account_menu', { name: account.name, x: box.left, y: box.bottom + 4 }).catch(() => {});
   };
 
-  rt.setInterval(() => {
+  const syncButton = (force = false): void => {
     if (win.opener || doc.hidden || !deps.onChatsPage()) return;
+    const connected = cachedButton?.isConnected ?? false;
+    if (!force && connected && cachedButton?.parentElement?.isConnected) return;
     account = currentAccount() || account;
     if (!account) return;
-    let button = cachedButton?.isConnected ? cachedButton : doc.getElementById(ID_ACCOUNT);
+    let button = connected ? cachedButton : doc.getElementById(ID_ACCOUNT);
     let header: Element | null =
       button?.isConnected && button.parentElement?.isConnected ? button.parentElement : null;
     if (!header) {
@@ -119,7 +123,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       button.style.backgroundImage = account.picture ? `url("${account.picture}")` : '';
       button.textContent = account.picture ? '' : account.initial;
     }
-  }, 1000);
+  };
 
   win.__fmessLogOut = () => {
     const form = doc.querySelector<HTMLFormElement>('form[action^="/logout.php"]');
@@ -129,5 +133,5 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     return true;
   };
 
-  return { currentAccount };
+  return { currentAccount, syncButton };
 }

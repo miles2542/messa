@@ -9,19 +9,33 @@ export interface SurfaceSnapshot {
   row: Element | null;
 }
 
+export interface SurfaceUpdateMeta {
+  changed: boolean;
+  forced: boolean;
+  hasMenu: boolean;
+  listChanged: boolean;
+}
+
 export interface SurfaceTrackerDeps {
   onChatsPage: () => boolean;
-  onUpdate: (snapshot: SurfaceSnapshot) => void;
+  onUpdate: (snapshot: SurfaceSnapshot, meta: SurfaceUpdateMeta) => void;
+  onDialogMutation?: () => void;
 }
 
 export interface SurfaceTracker {
-  sync: () => void;
+  sync: (force?: boolean) => void;
   scheduleSync: () => void;
   invalidateRow: () => void;
   getChatRow: () => Element | null;
 }
 
 const ACTIONABLE_CLICK_SELECTOR = `[role="button"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="tab"], [role="link"], [role="row"], [role="gridcell"], a[href], [${ATTR_UI}="chat-header"]`;
+
+const nodeMatchesRole = (node: Node, selector: string): boolean => {
+  if (node.nodeType !== 1) return false;
+  const el = node as Element;
+  return Boolean(el.matches?.(selector) || el.querySelector?.(selector));
+};
 
 export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): SurfaceTracker {
   const { win, doc } = rt;
@@ -55,6 +69,10 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
   let observedMain: Element | null = null;
   let observedRow: Element | null = null;
   let observedBody: Element | null = null;
+  let lastSnapshot: SurfaceSnapshot | null = null;
+  let pendingForce = false;
+  let menuPending = false;
+  let dialogPending = false;
 
   const scheduleSync = (): void => {
     if (syncFrame || win.opener || !deps.onChatsPage()) return;
@@ -64,7 +82,32 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
     });
   };
 
-  const containerObserver = ObserverCtor ? new ObserverCtor(() => scheduleSync()) : null;
+  const containerObserver = ObserverCtor
+    ? new ObserverCtor((mutations) => {
+        let shouldSync = false;
+        let sawDialog = false;
+        let sawMenu = false;
+        for (const m of mutations) {
+          if (m.target === observedBody) {
+            for (const list of [m.addedNodes, m.removedNodes]) {
+              for (const node of list) {
+                if (!sawDialog && nodeMatchesRole(node, '[role="dialog"]')) sawDialog = true;
+                if (!sawMenu && nodeMatchesRole(node, '[role="menu"]')) sawMenu = true;
+              }
+            }
+            if (sawDialog || sawMenu) shouldSync = true;
+          } else {
+            shouldSync = true;
+          }
+        }
+        if (sawDialog) {
+          dialogPending = true;
+          deps.onDialogMutation?.();
+        }
+        if (sawMenu) menuPending = true;
+        if (shouldSync) scheduleSync();
+      })
+    : null;
 
   const watchContainers = (main: Element | null, row: Element | null): void => {
     if (!containerObserver) return;
@@ -80,7 +123,7 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
     if (nextBody) containerObserver.observe(nextBody, { childList: true });
   };
 
-  const sync = (): void => {
+  const sync = (force = false): void => {
     if (win.opener || !deps.onChatsPage()) return;
     bumpPerfStat('surfaceSyncs', win);
     const main = doc.querySelector('[role="main"]');
@@ -107,7 +150,25 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
 
     watchContainers(main, row);
     const details = row && log && row.contains(log) && row.children.length > 1 ? (row.children[1] ?? null) : null;
-    deps.onUpdate({ main, list, log, details, row });
+    const listChanged = !lastSnapshot || lastSnapshot.list !== list;
+    const changed =
+      !lastSnapshot ||
+      lastSnapshot.main !== main ||
+      listChanged ||
+      lastSnapshot.log !== log ||
+      lastSnapshot.details !== details ||
+      lastSnapshot.row !== row;
+    const forced = force || pendingForce;
+    pendingForce = false;
+    const sawMenu = menuPending;
+    menuPending = false;
+    const hasMenu = sawMenu || Boolean(doc.querySelector('[role="menu"]'));
+    if (dialogPending) {
+      dialogPending = false;
+      deps.onDialogMutation?.();
+    }
+    lastSnapshot = { main, list, log, details, row };
+    deps.onUpdate(lastSnapshot, { changed, forced, hasMenu, listChanged });
   };
 
   const invalidateRow = (): void => {
@@ -131,10 +192,12 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
       if (hitHeader || !currentRow?.isConnected || (log && !currentRow.contains(log))) {
         searchedLog = null;
       }
+      pendingForce = true;
       scheduleSync();
       rt.clearTimeout(clickFollowupTimer);
       clickFollowupTimer = rt.setTimeout(() => {
         clickFollowupTimer = 0;
+        pendingForce = true;
         scheduleSync();
       }, 150);
     },
@@ -147,10 +210,12 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
       if (event.key !== 'Escape' && event.key !== 'Enter') return;
       if (!(event.target instanceof Element)) return;
       if (event.target.closest(`[${ATTR_UI}="edit-composer"]`)) {
+        pendingForce = true;
         scheduleSync();
         rt.clearTimeout(clickFollowupTimer);
         clickFollowupTimer = rt.setTimeout(() => {
           clickFollowupTimer = 0;
+          pendingForce = true;
           scheduleSync();
         }, 150);
       }
@@ -162,6 +227,7 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
     'resize',
     () => {
       invalidateRow();
+      pendingForce = true;
       scheduleSync();
     },
     { passive: true },

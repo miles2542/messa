@@ -38,12 +38,17 @@ export interface MarkerEnv {
   onSearchInputChange?: (placeholder: string) => void;
 }
 
+export interface MarkUiOptions {
+  hasMenu?: boolean;
+}
+
 export interface MarkerHandle {
   markUi: (
     main: Element | null | undefined,
     list: Element | null | undefined,
     log: Element | null | undefined,
     details: Element | null | undefined,
+    options?: MarkUiOptions,
   ) => void;
   markReactions: () => void;
   syncSearch: (list?: Element | null) => void;
@@ -360,6 +365,7 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
     list: Element | null | undefined,
     log: Element | null | undefined,
     details: Element | null | undefined,
+    options?: MarkUiOptions,
   ): void => {
     bumpPerfStat('coreMarkRuns', win);
     const textbox = main?.querySelector('[role="textbox"][contenteditable="true"]');
@@ -409,7 +415,7 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
         if (themeActive) markThemeHeader(header, info, win);
       }
     }
-    markReactions();
+    if (options?.hasMenu !== false) markReactions();
     syncSearch(list);
   };
 

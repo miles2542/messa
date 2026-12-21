@@ -14,6 +14,7 @@ export interface RoutesHandle {
   onChatsPage: () => boolean;
   isViewerOpen: () => boolean;
   syncRoute: () => void;
+  checkViewer: () => void;
 }
 
 const IN_APP_PATHS = ['/messages', '/messenger_media', '/groupcall', '/videocall'];
@@ -26,26 +27,70 @@ export function installRoutes(rt: Runtime, deps: RoutesDeps): RoutesHandle {
   let chatVisit = 0;
   let viewerOpen = false;
   let viewerCloseTimer: ReturnType<typeof rt.setInterval> | undefined;
-  let focusTimer: ReturnType<typeof rt.setInterval> | undefined;
+  let focusCleanup: (() => void) | null = null;
 
   const focusComposer = (): void => {
-    rt.clearInterval(focusTimer);
+    focusCleanup?.();
+    focusCleanup = null;
     const previous = findComposerTextbox(doc);
     const startedIn = fieldWithCursor(doc);
-    let tries = 0;
-    const timer = (focusTimer = rt.setInterval(() => {
-      tries += 1;
+    const startedAt = Date.now();
+    let frame = 0;
+    let done = false;
+    let timeout: ReturnType<typeof rt.setTimeout> | 0 = 0;
+    const ObserverCtor =
+      (win as unknown as { MutationObserver?: typeof MutationObserver }).MutationObserver ??
+      (typeof MutationObserver === 'function' ? MutationObserver : undefined);
+    let observer: MutationObserver | null = null;
+
+    const stop = (): void => {
+      if (done) return;
+      done = true;
+      if (frame) {
+        rt.cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      if (timeout) {
+        rt.clearTimeout(timeout);
+        timeout = 0;
+      }
+      observer?.disconnect();
+      observer = null;
+      if (focusCleanup === stop) focusCleanup = null;
+    };
+
+    const check = (timedOut = false): void => {
+      if (done) return;
       const box = findComposerTextbox(doc);
       const field = fieldWithCursor(doc);
       if (field && field !== box && field !== previous && field !== startedIn) {
-        rt.clearInterval(timer);
+        stop();
         return;
       }
-      if ((box && (box !== previous || tries > 10)) || tries > 60) {
-        rt.clearInterval(timer);
-        if (box && doc.activeElement !== box) box.focus();
+      if (box && (box !== previous || Date.now() - startedAt > 500 || timedOut)) {
+        if (doc.activeElement !== box) box.focus();
+        stop();
+        return;
       }
-    }, 50));
+      if (timedOut) stop();
+    };
+
+    const schedule = (): void => {
+      if (done || frame) return;
+      frame = rt.requestAnimationFrame(() => {
+        frame = 0;
+        check(false);
+      });
+    };
+
+    focusCleanup = stop;
+    const target = doc.querySelector('[role="main"]') ?? doc.body ?? doc.documentElement;
+    if (ObserverCtor && target) {
+      observer = new ObserverCtor(schedule);
+      observer.observe(target, { childList: true, subtree: true });
+    }
+    timeout = rt.setTimeout(() => check(true), 1500);
+    schedule();
   };
 
   const syncRoute = (): void => {
@@ -77,6 +122,11 @@ export function installRoutes(rt: Runtime, deps: RoutesDeps): RoutesHandle {
     }
   };
 
+  const checkViewer = (): void => {
+    if (!doc.documentElement) return;
+    if (viewerOpen !== deps.isViewerOpen()) syncRoute();
+  };
+
   for (const method of ['pushState', 'replaceState'] as const) {
     const original = history[method];
     history[method] = function (this: History, ...args: Parameters<History['pushState']>) {
@@ -87,9 +137,6 @@ export function installRoutes(rt: Runtime, deps: RoutesDeps): RoutesHandle {
   }
   win.addEventListener('popstate', syncRoute);
   win.navigation?.addEventListener('currententrychange', syncRoute);
-  rt.setInterval(() => {
-    if (doc.documentElement && viewerOpen !== deps.isViewerOpen()) syncRoute();
-  }, 200);
   rt.withRoot(syncRoute);
 
   doc.addEventListener(
@@ -111,5 +158,6 @@ export function installRoutes(rt: Runtime, deps: RoutesDeps): RoutesHandle {
     onChatsPage: () => onChatsPage(loc),
     isViewerOpen: deps.isViewerOpen,
     syncRoute,
+    checkViewer,
   };
 }

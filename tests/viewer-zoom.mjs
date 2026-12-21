@@ -53,6 +53,21 @@ const times = (n, value) => Array.from({ length: n }, () => value);
   const out = w.zoomBy([100]);
   check('zooming out is the same step back', near(out, 2 ** -0.2), out);
 }
+{
+  const added = [];
+  const removed = [];
+  const win = {
+    addEventListener: (type, listener) => added.push({ type, listener }),
+    removeEventListener: (type, listener) => removed.push({ type, listener }),
+  };
+  const zoomFactor = createZoomFactorController(win, { lazy: true });
+  check('lazy mode attaches zero listeners initially', added.length === 0, added.length);
+  zoomFactor.setActive(true);
+  const countOn = added.length;
+  check('setActive(true) attaches keydown/keyup/mousemove/blur listeners', countOn === 4, added.map((a) => a.type));
+  zoomFactor.setActive(false);
+  check('setActive(false) removes all 4 listeners', removed.length === countOn, removed.length);
+}
 
 console.log(results.join('\n'));
 if (results.some((line) => line.startsWith('FAIL'))) process.exit(1);

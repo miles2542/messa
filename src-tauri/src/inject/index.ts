@@ -73,6 +73,7 @@ function boot(): void {
   let clearOpenChatNotifications: () => void = () => {};
   let onRouteChange: () => void = () => {};
   let onSearchInputChange: (placeholder: string) => void = () => {};
+  let syncAccountButton: (force?: boolean) => void = () => {};
   let viewerIsOpen: () => boolean = () => false;
   let viewerTick: () => void = () => {};
   let viewerToggle: (open: boolean) => void = () => {};
@@ -135,9 +136,13 @@ function boot(): void {
   });
   const surfaces = createSurfaceTracker(rt, {
     onChatsPage: routes.onChatsPage,
-    onUpdate(snapshot) {
-      panes.attachEdges(snapshot);
-      marker.markUi(snapshot.main, snapshot.list, snapshot.log, snapshot.details);
+    onDialogMutation: () => routes.checkViewer(),
+    onUpdate(snapshot, meta) {
+      if (meta.changed || meta.forced) panes.attachEdges(snapshot);
+      marker.markUi(snapshot.main, snapshot.list, snapshot.log, snapshot.details, {
+        hasMenu: meta.hasMenu,
+      });
+      syncAccountButton(meta.listChanged || meta.forced);
     },
   });
   onRouteChange = () => {
@@ -207,6 +212,8 @@ function boot(): void {
     onChatsPage: routes.onChatsPage,
     setAccountName: privacy.setAccountName,
   });
+  syncAccountButton = account.syncButton;
+  rt.onCurrentUserReady(() => account.syncButton(true));
 
   // 17. Theme hooks (buttons, search box, quick reactions)
   const themeHooks = installThemeHooks(rt, {
@@ -234,7 +241,7 @@ function boot(): void {
     onThemeApplied(active) {
       marker.setThemeActive(active);
       themeHooks.setActive(active);
-      if (active) surfaces.sync();
+      if (active) surfaces.sync(true);
     },
     onScheduleSearchSync: marker.scheduleSearchSync,
   });

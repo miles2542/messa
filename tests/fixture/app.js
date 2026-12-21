@@ -1485,6 +1485,7 @@
     if (viewerLayerEl) viewerLayerEl.remove();
     const layer = document.createElement('div');
     layer.className = 'fx-viewer-layer';
+    layer.setAttribute('role', 'dialog');
 
     const backdrop = document.createElement('img');
     backdrop.src = src;
@@ -1511,7 +1512,7 @@
     photo.alt = 'Shared photo';
 
     layer.append(backdrop, bar, photo);
-    root.append(layer);
+    document.body.append(layer);
     viewerLayerEl = layer;
   }
 
