@@ -40,19 +40,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: ubuntu-22.04
-          # Linux on ARM (Asahi, Raspberry Pi, ARM laptops), built natively on
-          # GitHub's ARM runner (#78).
-          - platform: ubuntu-22.04-arm
           - platform: windows-latest
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install Linux dependencies
-        if: startsWith(matrix.platform, 'ubuntu')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -81,8 +72,8 @@ jobs:
           releaseDraft: true
           includeUpdaterJson: true
 
-      # The same installers under names without the version, so the website can
-      # link to releases/latest/download/<name> and always get the newest one.
+      # The same installers under names without the version, so links can
+      # point to releases/latest/download/<name> and always get the newest one.
       - name: Attach installers under stable names
         shell: bash
         env:
@@ -90,17 +81,11 @@ jobs:
           PATHS: ${{ steps.tauri.outputs.artifactPaths }}
         run: |
           mkdir -p stable
-          # The ARM Linux files get their own names, or they'd replace the x64 ones.
-          linux="Messa-linux"
-          if [ "$RUNNER_OS" = "Linux" ] && [ "$RUNNER_ARCH" = "ARM64" ]; then linux="Messa-linux-arm64"; fi
           echo "$PATHS" | jq -r '.[]' | while read -r path; do
             if command -v cygpath >/dev/null; then path=$(cygpath -u "$path"); fi
             case "$path" in
               *-setup.exe) cp "$path" stable/Messa-windows-setup.exe ;;
               *.msi) cp "$path" stable/Messa-windows.msi ;;
-              *.AppImage) cp "$path" "stable/$linux.AppImage" ;;
-              *.deb) cp "$path" "stable/$linux.deb" ;;
-              *.rpm) cp "$path" "stable/$linux.rpm" ;;
             esac
           done
           ls -la stable
@@ -119,8 +104,8 @@ jobs:
           ls -la portable
           gh release upload "${{ github.ref_name }}" portable/Messa-windows-portable.exe --clobber --repo "${{ github.repository }}"
 
-  # Each build adds its platforms to latest.json, the file the app's updater
-  # reads; make sure none went missing before the draft is published.
+  # Make sure the draft contains the Windows updater entry and portable binary
+  # before it is published.
   check:
     needs: [create-release, build]
     permissions:
@@ -134,8 +119,6 @@ jobs:
         run: |
           asset=$(gh api "repos/$REPO/releases/$ID" --jq '.assets[] | select(.name == "latest.json") | .id')
           gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$asset" > latest.json
-          for platform in linux-x86_64 linux-aarch64 windows-x86_64; do
-            jq -e ".platforms[\"$platform\"]" latest.json > /dev/null || { echo "latest.json has no $platform"; exit 1; }
-          done
+          jq -e '.platforms["windows-x86_64"]' latest.json > /dev/null || { echo "latest.json has no windows-x86_64"; exit 1; }
           jq -r '.platforms | keys | join(", ")' latest.json
           gh api "repos/$REPO/releases/$ID" --jq '.assets[].name' | grep -qx Messa-windows-portable.exe || { echo "No Messa-windows-portable.exe"; exit 1; }
