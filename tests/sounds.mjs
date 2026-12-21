@@ -6,7 +6,7 @@ import { createSoundController } from '../src-tauri/src/inject/facebook/prefs.ts
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function world({ fetchFails = false, fetchDelay = 0, nativeFails = false, platform = 'Win32', soundsOn = true } = {}) {
-  const w = { muted: false, sources: [] };
+  const w = { muted: false, sources: [], fetches: [] };
   class HTMLMediaElement {
     play() {
       this.nativePlays = (this.nativePlays ?? 0) + 1;
@@ -52,7 +52,8 @@ function world({ fetchFails = false, fetchDelay = 0, nativeFails = false, platfo
       return source;
     }
   }
-  const fetchFn = async () => {
+  const fetchFn = async (url) => {
+    w.fetches.push(url);
     await sleep(fetchDelay);
     if (fetchFails) throw new Error('offline');
     return { ok: true, arrayBuffer: async () => 'bytes' };
@@ -174,6 +175,26 @@ const check = (name, ok, detail) => results.push(`${ok ? 'PASS' : 'FAIL'} ${name
 {
   const w = world({ platform: 'Linux x86_64' });
   check('non-Windows: notifications stay silent (Messenger plays its own sound)', (await w.shouldRing()) === false);
+}
+{
+  const w = world();
+  const url = (i) => `https://static.xx.fbcdn.net/rsrc.php/sound-${i}.ogg`;
+  await w.soundPlayer.play(w.audio(url(0)));
+  await w.soundPlayer.play(w.audio(url(0)));
+  const cachedHits = w.fetches.length === 1;
+  for (let i = 1; i <= 20; i += 1) {
+    await w.soundPlayer.play(w.audio(url(i)));
+  }
+  const beforeReplay = w.fetches.length;
+  await w.soundPlayer.play(w.audio(url(20)));
+  const recentStillCached = w.fetches.length === beforeReplay;
+  await w.soundPlayer.play(w.audio(url(0)));
+  const oldestEvicted = w.fetches.length === beforeReplay + 1;
+  check(
+    'soundBuffers caps at 20 entries and evicts oldest rotated CDN URLs',
+    cachedHits && recentStillCached && oldestEvicted,
+    { cachedHits, recentStillCached, oldestEvicted, fetches: w.fetches.length },
+  );
 }
 
 console.log(results.join('\n'));

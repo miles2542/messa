@@ -152,6 +152,10 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
       URL.revokeObjectURL(script.src);
       script.remove();
     };
+    script.onerror = () => {
+      URL.revokeObjectURL(script.src);
+      script.remove();
+    };
     (doc.head || doc.documentElement).append(script);
   };
 

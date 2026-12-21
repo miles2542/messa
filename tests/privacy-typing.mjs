@@ -2,7 +2,7 @@
 // non-typing Lightspeed WebSocket frames must bypass JSON parse/stringify, while
 // typing indicator frames are rewritten to is_typing: 0.
 // `node tests/privacy-typing.mjs`
-import { editTypingFrame } from '../src-tauri/src/inject/features/privacy.ts';
+import { createInitialPictureCache, editTypingFrame } from '../src-tauri/src/inject/features/privacy.ts';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -116,6 +116,18 @@ try {
 
   // 5. Truncated frame returns null safely.
   check('truncated frame returns null', editTypingFrame(new Uint8Array([0x0d, 0x00])) === null);
+
+  // 6. Initial picture SVG cache caps at 200 entries with FIFO eviction across Unicode/CJK initials.
+  const cache = createInitialPictureCache();
+  let lastUrl = '';
+  for (let i = 0; i < 250; i += 1) {
+    lastUrl = cache.get(String.fromCodePoint(0x4e00 + i));
+  }
+  check(
+    'initialPictures cache caps at 200 entries across diverse Unicode/CJK names',
+    cache.size === 200 && lastUrl.startsWith('data:image/svg+xml,'),
+    { size: cache.size, prefix: lastUrl.slice(0, 24) },
+  );
 } finally {
   JSON.parse = origParse;
   JSON.stringify = origStringify;
