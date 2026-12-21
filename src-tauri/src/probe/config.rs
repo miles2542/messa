@@ -258,7 +258,9 @@ pub struct ProbeConfig {
     pub max_reloads: usize,
     pub no_focus: bool,
     pub window_size: Option<(f64, f64)>,
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub snapshot_path: Option<PathBuf>,
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub snapshot_redact: bool,
     pub perf_metrics: bool,
     pub run_id: Option<String>,
