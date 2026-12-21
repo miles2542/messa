@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startFixtureServer } from '../fixture/server.mjs';
+import { rmDirWithRetry, runCmd } from '../lib/proc.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -38,45 +38,8 @@ function parseArgs(argv) {
   return opts;
 }
 
-function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-async function rmDirWithRetry(dir, attempts = 8) {
-  for (let i = 0; i < attempts; i += 1) {
-    try {
-      fs.rmSync(dir, { recursive: true, force: true });
-      if (!fs.existsSync(dir)) return true;
-    } catch {
-      await sleep(250 * (i + 1));
-    }
-  }
-  return !fs.existsSync(dir);
-}
-
 function spawnRunProbe(args) {
-  return new Promise((resolve) => {
-    const start = Date.now();
-    const child = spawn(process.execPath, [RUN_PROBE, ...args], {
-      cwd: REPO_ROOT,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (d) => (stdout += d.toString()));
-    child.stderr.on('data', (d) => (stderr += d.toString()));
-    child.once('close', (code) => {
-      resolve({
-        code: code ?? 1,
-        stdout,
-        stderr,
-        wallMs: Date.now() - start,
-        startedAt: start,
-        endedAt: Date.now(),
-      });
-    });
-  });
+  return runCmd(process.execPath, [RUN_PROBE, ...args], { cwd: REPO_ROOT });
 }
 
 function buildSpecs(tempRoot) {

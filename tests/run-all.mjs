@@ -9,15 +9,17 @@
 //   6. Parallel synthetic WebView2 E2E suite (tests/e2e/run-e2e.mjs)
 //   7. Synthetic resilience check (tests/app/live-resilience.mjs)
 // Optional flags:
+//   --unit-only    runs only typecheck, syntax checks, and Node unit suites (no Cargo/WebView2)
+//   --lint         adds cargo fmt --check and cargo clippy -D warnings
 //   --no-build     skips cargo build
 //   --with-toast   adds tests/app/toast-smoke.mjs
 //   --with-bench   adds tests/app/bench.mjs --runs 1
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildInject, findCircularImports } from '../scripts/build-inject.mjs';
+import { runCmd } from './lib/proc.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -32,39 +34,18 @@ function walkMjs(dir, out = []) {
   return out;
 }
 
-function runCmd(cmd, args, { label } = {}) {
-  return new Promise((resolve) => {
-    const t0 = Date.now();
-    const child = spawn(cmd, args, {
-      cwd: REPO_ROOT,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (d) => (stdout += d.toString()));
-    child.stderr.on('data', (d) => (stderr += d.toString()));
-    child.once('close', (code) => {
-      resolve({
-        label,
-        ok: code === 0,
-        code: code ?? 1,
-        wallMs: Date.now() - t0,
-        stdout,
-        stderr,
-      });
-    });
-    child.once('error', (err) => {
-      resolve({
-        label,
-        ok: false,
-        code: 1,
-        wallMs: Date.now() - t0,
-        stdout,
-        stderr: String(err?.message || err),
-      });
-    });
+async function runPool(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let nextIdx = 0;
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= items.length) return;
+      results[idx] = await worker(items[idx]);
+    }
   });
+  await Promise.all(runners);
+  return results;
 }
 
 async function runStage(name, fn) {
@@ -89,6 +70,8 @@ async function runStage(name, fn) {
 
 async function main() {
   const args = new Set(process.argv.slice(2));
+  const unitOnly = args.has('--unit-only');
+  const withLint = args.has('--lint');
   const noBuild = args.has('--no-build');
   const withToast = args.has('--with-toast');
   const withBench = args.has('--with-bench');
@@ -108,23 +91,55 @@ async function main() {
     }),
   );
 
-  // 2. Rust unit tests
-  results.push(
-    await runStage('cargo test', async () => {
-      const res = await runCmd('cargo', ['test', '--manifest-path', 'src-tauri/Cargo.toml'], {
-        label: 'cargo test',
-      });
-      const summary = res.stdout.match(/test result: .+/g)?.pop() || '';
-      return {
-        ok: res.ok,
-        note: summary,
-        detail: res.ok ? '' : (res.stderr || res.stdout).slice(-2000),
-      };
-    }),
-  );
+  // Optional lint: cargo fmt --check + cargo clippy
+  if (!unitOnly && withLint) {
+    results.push(
+      await runStage('cargo fmt --check', async () => {
+        const res = await runCmd('cargo', ['fmt', '--manifest-path', 'src-tauri/Cargo.toml', '--check'], {
+          label: 'cargo fmt --check',
+        });
+        return {
+          ok: res.ok,
+          note: res.ok ? 'formatted' : 'formatting diff',
+          detail: res.ok ? '' : (res.stderr || res.stdout).slice(-2000),
+        };
+      }),
+    );
+    results.push(
+      await runStage('cargo clippy', async () => {
+        const res = await runCmd(
+          'cargo',
+          ['clippy', '--manifest-path', 'src-tauri/Cargo.toml', '--all-targets', '--', '-D', 'warnings'],
+          { label: 'cargo clippy' },
+        );
+        return {
+          ok: res.ok,
+          note: res.ok ? '0 warnings' : 'clippy errors',
+          detail: res.ok ? '' : (res.stderr || res.stdout).slice(-2000),
+        };
+      }),
+    );
+  }
 
-  // 3. Debug binary build (skipped with --no-build)
-  if (!noBuild) {
+  // 2. Rust unit tests
+  if (!unitOnly) {
+    results.push(
+      await runStage('cargo test', async () => {
+        const res = await runCmd('cargo', ['test', '--manifest-path', 'src-tauri/Cargo.toml'], {
+          label: 'cargo test',
+        });
+        const summary = res.stdout.match(/test result: .+/g)?.pop() || '';
+        return {
+          ok: res.ok,
+          note: summary,
+          detail: res.ok ? '' : (res.stderr || res.stdout).slice(-2000),
+        };
+      }),
+    );
+  }
+
+  // 3. Debug binary build (skipped with --no-build or --unit-only)
+  if (!unitOnly && !noBuild) {
     results.push(
       await runStage('cargo build', async () => {
         const res = await runCmd('cargo', ['build', '--manifest-path', 'src-tauri/Cargo.toml'], {
@@ -139,7 +154,7 @@ async function main() {
     );
   }
 
-  // 4. esbuild inject bundle + circular import check + syntax checks on scripts/*.mjs and tests/**/*.mjs
+  // 4. esbuild inject bundle + circular import check + parallel syntax checks on scripts/*.mjs and tests/**/*.mjs
   results.push(
     await runStage('syntax checks', async () => {
       const { code, metafile } = await buildInject();
@@ -164,10 +179,13 @@ async function main() {
         ...walkMjs(path.join(REPO_ROOT, 'scripts')),
         ...walkMjs(path.join(REPO_ROOT, 'tests')),
       ].sort();
-      for (const file of mjsFiles) {
-        const c = await runCmd(process.execPath, ['--check', file]);
-        if (!c.ok) {
-          failures.push(`${path.relative(REPO_ROOT, file)}: ${(c.stderr || c.stdout).trim()}`);
+      const checks = await runPool(mjsFiles, 6, async (file) => ({
+        file,
+        res: await runCmd(process.execPath, ['--check', file]),
+      }));
+      for (const { file, res } of checks) {
+        if (!res.ok) {
+          failures.push(`${path.relative(REPO_ROOT, file)}: ${(res.stderr || res.stdout).trim()}`);
         }
       }
 
@@ -180,7 +198,7 @@ async function main() {
     }),
   );
 
-  // 5. All tracked Node unit suites (tests/*.mjs)
+  // 5. All tracked Node unit suites (tests/*.mjs) in parallel
   results.push(
     await runStage('node unit suites', async () => {
       const testsDir = path.join(REPO_ROOT, 'tests');
@@ -188,9 +206,14 @@ async function main() {
         .readdirSync(testsDir)
         .filter((f) => f.endsWith('.mjs') && f !== 'run-all.mjs')
         .sort();
+      const suiteResults = await Promise.all(
+        unitFiles.map(async (file) => ({
+          file,
+          res: await runCmd(process.execPath, [path.join(testsDir, file)], { label: file }),
+        })),
+      );
       const failures = [];
-      for (const file of unitFiles) {
-        const res = await runCmd(process.execPath, [path.join(testsDir, file)], { label: file });
+      for (const { file, res } of suiteResults) {
         if (!res.ok) {
           failures.push(`${file}: ${(res.stderr || res.stdout).trim()}`);
         }
@@ -203,52 +226,33 @@ async function main() {
     }),
   );
 
-  // 6. Parallel synthetic WebView2 E2E suite
-  results.push(
-    await runStage('synthetic e2e', async () => {
-      const res = await runCmd(process.execPath, [path.join(REPO_ROOT, 'tests', 'e2e', 'run-e2e.mjs')], {
-        label: 'synthetic e2e',
-      });
-      const passCount = (res.stdout.match(/\| PASS \|/g) || []).length;
-      const failCount = (res.stdout.match(/\| FAIL \|/g) || []).length;
-      return {
-        ok: res.ok,
-        note: `${passCount}/${passCount + failCount} passed`,
-        detail: res.ok ? '' : `${res.stdout}\n${res.stderr}`.slice(-3000),
-      };
-    }),
-  );
-
-  // 7. Synthetic resilience check
-  results.push(
-    await runStage('synthetic resilience', async () => {
-      const res = await runCmd(process.execPath, [path.join(REPO_ROOT, 'tests', 'app', 'live-resilience.mjs')], {
-        label: 'synthetic resilience',
-      });
-      let note = '';
-      try {
-        const parsed = JSON.parse(res.stdout);
-        note = `reload=+${parsed.timeOriginDeltaMs}ms, cut=${parsed.cutFailedCleanly}, restore=${parsed.restoreStatus}`;
-      } catch {}
-      return {
-        ok: res.ok,
-        note,
-        detail: res.ok ? '' : `${res.stdout}\n${res.stderr}`.slice(-2000),
-      };
-    }),
-  );
-
-  // Optional: Windows toast AUMID smoke check
-  if (withToast) {
+  if (!unitOnly) {
+    // 6. Parallel synthetic WebView2 E2E suite
     results.push(
-      await runStage('toast smoke', async () => {
-        const res = await runCmd(process.execPath, [path.join(REPO_ROOT, 'tests', 'app', 'toast-smoke.mjs')], {
-          label: 'toast smoke',
+      await runStage('synthetic e2e', async () => {
+        const res = await runCmd(process.execPath, [path.join(REPO_ROOT, 'tests', 'e2e', 'run-e2e.mjs')], {
+          label: 'synthetic e2e',
+        });
+        const passCount = (res.stdout.match(/\| PASS \|/g) || []).length;
+        const failCount = (res.stdout.match(/\| FAIL \|/g) || []).length;
+        return {
+          ok: res.ok,
+          note: `${passCount}/${passCount + failCount} passed`,
+          detail: res.ok ? '' : `${res.stdout}\n${res.stderr}`.slice(-3000),
+        };
+      }),
+    );
+
+    // 7. Synthetic resilience check
+    results.push(
+      await runStage('synthetic resilience', async () => {
+        const res = await runCmd(process.execPath, [path.join(REPO_ROOT, 'tests', 'app', 'live-resilience.mjs')], {
+          label: 'synthetic resilience',
         });
         let note = '';
         try {
           const parsed = JSON.parse(res.stdout);
-          note = `aumid=${parsed.aumid}, prodUntouched=${parsed.productionKeyUntouched}`;
+          note = `reload=+${parsed.timeOriginDeltaMs}ms, cut=${parsed.cutFailedCleanly}, restore=${parsed.restoreStatus}`;
         } catch {}
         return {
           ok: res.ok,
@@ -257,24 +261,45 @@ async function main() {
         };
       }),
     );
-  }
 
-  // Optional: Live ON vs OFF benchmark (--runs 1)
-  if (withBench) {
-    results.push(
-      await runStage('live bench (1 pair)', async () => {
-        const res = await runCmd(
-          process.execPath,
-          [path.join(REPO_ROOT, 'tests', 'app', 'bench.mjs'), '--runs', '1'],
-          { label: 'live bench' },
-        );
-        return {
-          ok: res.ok,
-          note: res.ok ? '1 ON/OFF pair' : 'failed',
-          detail: res.ok ? '' : `${res.stdout}\n${res.stderr}`.slice(-2000),
-        };
-      }),
-    );
+    // Optional: Windows toast AUMID smoke check
+    if (withToast) {
+      results.push(
+        await runStage('toast smoke', async () => {
+          const res = await runCmd(process.execPath, [path.join(REPO_ROOT, 'tests', 'app', 'toast-smoke.mjs')], {
+            label: 'toast smoke',
+          });
+          let note = '';
+          try {
+            const parsed = JSON.parse(res.stdout);
+            note = `aumid=${parsed.aumid}, prodUntouched=${parsed.productionKeyUntouched}`;
+          } catch {}
+          return {
+            ok: res.ok,
+            note,
+            detail: res.ok ? '' : `${res.stdout}\n${res.stderr}`.slice(-2000),
+          };
+        }),
+      );
+    }
+
+    // Optional: Live ON vs OFF benchmark (--runs 1)
+    if (withBench) {
+      results.push(
+        await runStage('live bench (1 pair)', async () => {
+          const res = await runCmd(
+            process.execPath,
+            [path.join(REPO_ROOT, 'tests', 'app', 'bench.mjs'), '--runs', '1'],
+            { label: 'live bench' },
+          );
+          return {
+            ok: res.ok,
+            note: res.ok ? '1 ON/OFF pair' : 'failed',
+            detail: res.ok ? '' : `${res.stdout}\n${res.stderr}`.slice(-2000),
+          };
+        }),
+      );
+    }
   }
 
   console.log('\n| Stage | Result | Duration | Notes |');

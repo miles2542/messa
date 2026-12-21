@@ -30,20 +30,12 @@ jobs:
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: rustfmt, clippy
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run typecheck
+      - run: node tests/run-all.mjs --unit-only
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-      - name: Run Node unit suites
-        shell: bash
-        run: |
-          shopt -s nullglob
-          for suite in tests/*.mjs; do
-            [ "$(basename "$suite")" = "run-all.mjs" ] && continue
-            echo "=== $suite ==="
-            node "$suite"
-          done
