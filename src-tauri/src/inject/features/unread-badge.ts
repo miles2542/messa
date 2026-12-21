@@ -78,7 +78,7 @@ export function installUnreadBadge(rt: Runtime, deps: UnreadBadgeDeps): void {
     rt.clearTimeout(reqlDebounce);
     reqlDebounce = rt.setTimeout(() => {
       reqlDebounce = 0;
-      if (doc.hidden || !deps.activity.isIdle(BADGE_IDLE_MS)) {
+      if (!deps.activity.isIdle(BADGE_IDLE_MS)) {
         scheduleReqlCount(BADGE_IDLE_MS);
         return;
       }
@@ -146,16 +146,6 @@ export function installUnreadBadge(rt: Runtime, deps: UnreadBadgeDeps): void {
     void tryInstallReql();
   });
 
-  if (typeof doc.addEventListener === 'function') {
-    doc.addEventListener(
-      'visibilitychange',
-      () => {
-        if (!doc.hidden && reqlActive && reqlDirty) scheduleReqlCount(0);
-      },
-      { passive: true },
-    );
-  }
-
   // DOM fallback used only when ReQL/LS thread APIs are unavailable (e.g. synthetic fixture).
   fallbackPoll = rt.setInterval(async () => {
     if (reqlActive) return;
@@ -165,7 +155,6 @@ export function installUnreadBadge(rt: Runtime, deps: UnreadBadgeDeps): void {
     if (
       counting ||
       !deps.onChatsPage() ||
-      doc.hidden ||
       !deps.activity.isIdle(BADGE_IDLE_MS) ||
       perf.now() - deps.getLastScrollAt() < 1000
     ) {

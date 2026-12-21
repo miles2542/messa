@@ -348,9 +348,13 @@ function makeReadAheadWorld(chats, { onBeforePreload } = {}) {
   w.doc.hidden = true;
   w.handle.onListReady();
   await w.clock.advance(16_000);
-  check('hidden tab skips warming', w.preloadCalls.length === 0, w.preloadCalls);
+  check('hidden tab skips warming without looping timers', w.preloadCalls.length === 0 && w.clock.timers.size === 0, {
+    preloadCalls: w.preloadCalls,
+    timers: w.clock.timers.size,
+  });
 
   w.doc.hidden = false;
+  w.doc.emit('visibilitychange');
   await w.clock.advance(5_000);
   check('warms chat 201 and bails before chat 202 when user becomes active mid-loop', w.preloadCalls.join(',') === '201', w.preloadCalls);
 

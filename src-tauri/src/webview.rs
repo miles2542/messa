@@ -211,7 +211,11 @@ fn configure_webview2<R: Runtime>(window: &tauri::WebviewWindow<R>) {
 
 /// Hints WebView2 to trim or restore memory usage without throttling JS, timers, or WebSockets.
 #[cfg(windows)]
-pub fn set_memory_usage_low<R: Runtime>(window: &tauri::WebviewWindow<R>, low: bool) {
+pub fn set_memory_usage_low<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    low: bool,
+    expected_gen: Option<u64>,
+) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
@@ -224,6 +228,11 @@ pub fn set_memory_usage_low<R: Runtime>(window: &tauri::WebviewWindow<R>, low: b
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
     };
     let _ = window.with_webview(move |webview| unsafe {
+        if let Some(gen) = expected_gen {
+            if MEMORY_TARGET_GEN.load(Ordering::Relaxed) != gen {
+                return;
+            }
+        }
         let Ok(core) = webview.controller().CoreWebView2() else {
             return;
         };
@@ -234,13 +243,18 @@ pub fn set_memory_usage_low<R: Runtime>(window: &tauri::WebviewWindow<R>, low: b
 }
 
 #[cfg(not(windows))]
-pub fn set_memory_usage_low<R: Runtime>(_window: &tauri::WebviewWindow<R>, _low: bool) {}
+pub fn set_memory_usage_low<R: Runtime>(
+    _window: &tauri::WebviewWindow<R>,
+    _low: bool,
+    _expected_gen: Option<u64>,
+) {
+}
 
 /// Cancels any pending low-memory grace timer and restores the main webview to normal memory usage.
 pub fn restore_normal_memory<R: Runtime>(app: &AppHandle<R>) {
     MEMORY_TARGET_GEN.fetch_add(1, Ordering::Relaxed);
     if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
-        set_memory_usage_low(&main, false);
+        set_memory_usage_low(&main, false, None);
     }
 }
 
@@ -266,7 +280,7 @@ pub fn schedule_low_memory_if_hidden<R: Runtime>(app: &AppHandle<R>) {
         if has_popup {
             return;
         }
-        set_memory_usage_low(&main, true);
+        set_memory_usage_low(&main, true, Some(gen));
     });
 }
 

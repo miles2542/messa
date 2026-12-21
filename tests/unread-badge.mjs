@@ -103,13 +103,15 @@ try {
     { threadKey: 7n, folderName: 'inbox', threadType: 1, isHidden: false, isUnread: false, muteExpireTimeMs: 0n }, // read
   ];
 
+  let focused = true;
+  let notifyCalls = 0;
   const doc = {
     hidden: false,
     documentElement: {
       setAttribute: (k, v) => attrs.set(k, v),
       removeAttribute: (k) => attrs.delete(k),
     },
-    hasFocus: () => true,
+    hasFocus: () => focused,
     addEventListener() {},
     querySelector: () => null,
   };
@@ -183,7 +185,9 @@ try {
       unreadChats: async () => {
         throw new Error('DOM fallback must not run on ReQL path');
       },
-      notifyNewestChat: async () => {},
+      notifyNewestChat: async () => {
+        notifyCalls += 1;
+      },
     },
   );
 
@@ -211,6 +215,25 @@ try {
     queryCount,
     invoked,
   });
+
+  // Hidden in tray: badge and fallback notification still fire on new unread messages
+  doc.hidden = true;
+  focused = false;
+  threadsRows.push({
+    threadKey: 8n,
+    folderName: 'inbox',
+    threadType: 1,
+    isHidden: false,
+    isUnread: true,
+    muteExpireTimeMs: 0n,
+  });
+  subscriber();
+  await clock.advance(3_000);
+  check(
+    'ReQL updates badge and fires fallback notification while hidden in tray',
+    queryCount === 3 && invoked.at(-1)?.args?.count === 4 && notifyCalls === 1,
+    { queryCount, count: invoked.at(-1)?.args?.count, notifyCalls },
+  );
 
   // 2. Fallback path drops attributes: true when ReQL helpers are missing
   moObserveCalls = [];
@@ -267,7 +290,9 @@ try {
         fbUnreadCalls += 1;
         return [];
       },
-      notifyNewestChat: async () => {},
+      notifyNewestChat: async () => {
+        notifyCalls += 1;
+      },
     },
   );
   fbUserReady('100', 'Test');

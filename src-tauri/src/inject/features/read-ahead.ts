@@ -171,6 +171,7 @@ export function installReadAhead(rt: Runtime, settings: FMessSettings, deps: Rea
       warmTimer = null;
       const bypass = skipGap;
       skipGap = false;
+      if (doc.hidden) return;
       if (!canWarmNow()) {
         scheduleWarm(WARM.retryMs, true);
         return;
@@ -186,7 +187,7 @@ export function installReadAhead(rt: Runtime, settings: FMessSettings, deps: Rea
   };
 
   const warmRecentChats = async (): Promise<void> => {
-    if (warming || !deps.onChatsPage() || nav.onLine === false) return;
+    if (warming || !deps.onChatsPage() || nav.onLine === false || doc.hidden) return;
     if (!canWarmNow()) {
       scheduleWarm(WARM.retryMs, true);
       return;
@@ -226,14 +227,27 @@ export function installReadAhead(rt: Runtime, settings: FMessSettings, deps: Rea
     } catch {
     } finally {
       warming = false;
-      if (requeue) scheduleWarm(WARM.retryMs, true);
+      if (requeue && !doc.hidden) scheduleWarm(WARM.retryMs, true);
     }
   };
 
   const startWarming = async (): Promise<void> => {
     scheduleWarm(WARM.bootDelayMs);
-    win.addEventListener('blur', () => scheduleWarm(2000));
-    rt.setInterval(() => scheduleWarm(0), 4 * 60 * 1000);
+    win.addEventListener('blur', () => {
+      if (!doc.hidden) scheduleWarm(2000);
+    });
+    if (typeof doc.addEventListener === 'function') {
+      doc.addEventListener(
+        'visibilitychange',
+        () => {
+          if (!doc.hidden) scheduleWarm(WARM.retryMs);
+        },
+        { passive: true },
+      );
+    }
+    rt.setInterval(() => {
+      if (!doc.hidden) scheduleWarm(0);
+    }, 4 * 60 * 1000);
     try {
       await rt.loadModules(['ReQL', 'LSDatabaseSingleton']);
       const db = await win.require?.('LSDatabaseSingleton').LSDatabaseSingleton;
