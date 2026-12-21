@@ -42,11 +42,11 @@ export function findCircularImports(metafile) {
 }
 
 /**
- * Bundles src-tauri/src/inject/index.ts into a browser IIFE without minification.
- * @param {{ entryPoint?: string }} [options]
+ * Bundles src-tauri/src/inject/index.ts into a browser IIFE.
+ * @param {{ entryPoint?: string, minify?: boolean }} [options]
  * @returns {Promise<{ code: string, bytes: Uint8Array, metafile: import('esbuild').Metafile }>}
  */
-export async function buildInject({ entryPoint = INJECT_ENTRY } = {}) {
+export async function buildInject({ entryPoint = INJECT_ENTRY, minify = false } = {}) {
   const result = await esbuild.build({
     entryPoints: [entryPoint],
     bundle: true,
@@ -55,7 +55,7 @@ export async function buildInject({ entryPoint = INJECT_ENTRY } = {}) {
     target: 'chrome120',
     write: false,
     metafile: true,
-    minify: false,
+    minify,
     charset: 'utf8',
     absWorkingDir: REPO_ROOT,
   });
@@ -82,8 +82,21 @@ function writeIfChanged(outPath, bytes) {
 }
 
 async function main() {
-  const outPath = process.argv[2];
-  const { bytes, metafile } = await buildInject();
+  const args = process.argv.slice(2);
+  let minify = false;
+  let outPath = null;
+  for (const arg of args) {
+    if (arg === '--minify') {
+      minify = true;
+    } else if (arg.startsWith('-')) {
+      throw new Error(`Unknown option: ${arg}`);
+    } else if (!outPath) {
+      outPath = arg;
+    } else {
+      throw new Error(`Unexpected extra argument: ${arg}`);
+    }
+  }
+  const { bytes, metafile } = await buildInject({ minify });
   const cycles = findCircularImports(metafile);
   if (cycles.length > 0) {
     const formatted = cycles.map((cycle) => `  ${cycle.join(' -> ')}`).join('\n');

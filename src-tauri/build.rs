@@ -24,6 +24,7 @@ fn watch_tree(dir: &Path) {
 fn main() {
     // Bundle src/inject/index.ts into $OUT_DIR/inject.js using esbuild via Node.
     println!("cargo:rerun-if-env-changed=MESSA_NODE");
+    println!("cargo:rerun-if-env-changed=PROFILE");
     let inject_dir = Path::new("src/inject");
     watch_tree(inject_dir);
     for extra in [
@@ -44,16 +45,17 @@ fn main() {
         .join("scripts")
         .join("build-inject.mjs");
 
-    let output = Command::new(&node_bin)
-        .arg(&script)
-        .arg(&out)
-        .output()
-        .unwrap_or_else(|err| {
-            panic!(
-                "failed to launch `{node_bin}` to run {}: {err}",
-                script.display()
-            )
-        });
+    let mut command = Command::new(&node_bin);
+    command.arg(&script);
+    if env::var("PROFILE").as_deref() == Ok("release") {
+        command.arg("--minify");
+    }
+    let output = command.arg(&out).output().unwrap_or_else(|err| {
+        panic!(
+            "failed to launch `{node_bin}` to run {}: {err}",
+            script.display()
+        )
+    });
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
