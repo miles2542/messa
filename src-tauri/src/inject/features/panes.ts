@@ -87,7 +87,7 @@ export function installPanes(rt: Runtime, settings: FMessSettings): PanesHandle 
           frame = 0;
           el.style.setProperty('flex', `0 0 ${width}px`, 'important');
           el.style.setProperty('width', `${width}px`, 'important');
-          el.style.setProperty('max-width', paneCaps[pane], 'important');
+          el.style.setProperty('max-width', paneCaps[pane] ?? null, 'important');
         });
       }
     };

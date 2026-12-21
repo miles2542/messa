@@ -129,13 +129,15 @@ export const mergeVisibleOrder = (
   let cursor = 0;
   for (const id of prevClean) {
     if (reorderedSet.has(id)) {
-      if (cursor < reorderedClean.length) merged.push(reorderedClean[cursor++]);
+      const next = reorderedClean[cursor++];
+      if (next !== undefined) merged.push(next);
     } else {
       merged.push(id);
     }
   }
   while (cursor < reorderedClean.length) {
-    merged.push(reorderedClean[cursor++]);
+    const next = reorderedClean[cursor++];
+    if (next !== undefined) merged.push(next);
   }
   return merged.length > maxOrder ? null : merged;
 };
@@ -194,7 +196,10 @@ export const isServerPinnedThread = (
 
 type AnyFn = (...args: unknown[]) => unknown;
 
-const hasMethods = (value: unknown, names: string[]): value is Record<string, AnyFn> =>
+const hasMethods = <const K extends string>(
+  value: unknown,
+  names: readonly K[],
+): value is Record<K, AnyFn> & Record<string, unknown> =>
   Boolean(
     value &&
       (typeof value === 'object' || typeof value === 'function') &&
@@ -609,7 +614,11 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
     const target = index + delta;
     if (index < 0 || target < 0 || target >= ids.length) return false;
     const reordered = [...ids];
-    [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+    const a = reordered[index];
+    const b = reordered[target];
+    if (a === undefined || b === undefined) return false;
+    reordered[index] = b;
+    reordered[target] = a;
     const merged = mergeVisibleOrder(session.local.order, reordered, MAX_PINNED_ORDER);
     if (!merged) return false;
     persistLocalPins(session, { pinned: session.local.pinned, hidden: session.local.hidden, order: merged });
@@ -1047,7 +1056,7 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
     if (direct && THREAD_ID_RE.test(direct)) return direct;
     const href = row?.querySelector?.('a[href*="/t/"]')?.getAttribute('href') ?? '';
     const match = href.match(/\/t\/(\d+)/);
-    return match ? match[1] : null;
+    return match?.[1] ?? null;
   };
 
   const stopMenuWatch = (): void => {

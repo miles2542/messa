@@ -444,7 +444,11 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
         continue;
       }
       if (pos + 6 > bytes.length) return null;
-      const end = pos + 6 + (bytes[pos + 3] | (bytes[pos + 4] << 8) | (bytes[pos + 5] << 16));
+      const b3 = bytes[pos + 3];
+      const b4 = bytes[pos + 4];
+      const b5 = bytes[pos + 5];
+      if (b3 === undefined || b4 === undefined || b5 === undefined) return null;
+      const end = pos + 6 + (b3 | (b4 << 8) | (b5 << 16));
       if (end > bytes.length) return null;
       let part = bytes.subarray(pos, end);
       const json =
