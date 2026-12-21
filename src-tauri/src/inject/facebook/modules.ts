@@ -114,8 +114,10 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
 
   const rewrittenFactories: Record<string, ModuleFactory> = {};
   const rewriteFactory = (name: string, factory: ModuleFactory): void => {
+    const rewrites = FACTORY_REWRITES[name];
+    if (!rewrites) return;
     let source = factory.toString();
-    for (const [pattern, replacement] of FACTORY_REWRITES[name]) {
+    for (const [pattern, replacement] of rewrites) {
       if (source.match(new RegExp(pattern.source, 'g'))?.length !== 1) return;
       source = source.replace(pattern, replacement);
     }
@@ -152,17 +154,20 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
             return (rewrittenFactories[name] ?? originalFactory).apply(this, args);
           };
         } else if (typeof factory === 'function' && Object.hasOwn(FACTORY_WRAPPERS, name)) {
-          factory = FACTORY_WRAPPERS[name](factory);
+          const wrapper = FACTORY_WRAPPERS[name];
+          if (wrapper) factory = wrapper(factory);
         } else if (typeof factory === 'function' && Object.hasOwn(MODULE_PATCHES, name)) {
           const patch = MODULE_PATCHES[name];
-          const originalFactory = factory;
-          factory = function (this: unknown, ...args: unknown[]) {
-            const result = originalFactory.apply(this, args);
-            args.some((arg) => arg && typeof arg === 'object' && arg !== win && patch(arg as Record<string, unknown>));
-            return result;
-          };
-          // The loader passes a factory's extra arguments (fbt, for one) only when it declares them.
-          Object.defineProperty(factory, 'length', { value: originalFactory.length });
+          if (patch) {
+            const originalFactory = factory;
+            factory = function (this: unknown, ...args: unknown[]) {
+              const result = originalFactory.apply(this, args);
+              args.some((arg) => arg && typeof arg === 'object' && arg !== win && patch(arg as Record<string, unknown>));
+              return result;
+            };
+            // The loader passes a factory's extra arguments (fbt, for one) only when it declares them.
+            Object.defineProperty(factory, 'length', { value: originalFactory.length });
+          }
         }
         return loaderDefine.call(this, name, depsList, factory, ...rest);
       };

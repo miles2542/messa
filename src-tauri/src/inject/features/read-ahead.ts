@@ -87,7 +87,7 @@ export function installReadAhead(rt: Runtime, settings: FMessSettings, deps: Rea
       } | null;
       if (!range || !range.hasMoreBefore || range.isLoadingBefore) return;
       if ((await rowsInRange(db, ReQL, chat, range)) >= WARM.messages) return;
-      while (asks.length && asks[0] < Date.now() - 3600e3) asks.shift();
+      while (asks[0] !== undefined && asks[0] < Date.now() - 3600e3) asks.shift();
       if (asks.length >= WARM.plainPerHour) return;
       asks.push(Date.now());
       askedAt.set(String(int64(chat.threadKey)), Date.now());

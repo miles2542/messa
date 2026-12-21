@@ -106,7 +106,7 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
     }
 
     watchContainers(main, row);
-    const details = row && log && row.contains(log) && row.children.length > 1 ? row.children[1] : null;
+    const details = row && log && row.contains(log) && row.children.length > 1 ? (row.children[1] ?? null) : null;
     deps.onUpdate({ main, list, log, details, row });
   };
 
