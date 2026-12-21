@@ -12,7 +12,7 @@ import { installNotificationReply } from './features/notification-reply.ts';
 import { installNotifications } from './features/notifications.ts';
 import { installPanes } from './features/panes.ts';
 import { installPasskeys } from './features/passkeys.ts';
-import { createPinnedChatsController } from './features/pinned-chats.ts';
+import { createPinnedChatsController } from './features/pinned/index.ts';
 import { installPrivacy } from './features/privacy.ts';
 import { installReadAhead } from './features/read-ahead.ts';
 import { installRecover } from './features/recover.ts';
