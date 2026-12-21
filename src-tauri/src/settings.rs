@@ -482,7 +482,9 @@ pub fn set_pane_widths<R: Runtime>(app: AppHandle<R>, widths: PaneWidths) -> Res
     if current(&app).pane_widths == widths {
         return Ok(());
     }
-    change(&app, |settings| settings.pane_widths = widths).map(drop)
+    change(&app, |settings| settings.pane_widths = widths)?;
+    bump_generation();
+    Ok(())
 }
 
 /// Returns local pinned-chat overrides for the currently logged-in account only,

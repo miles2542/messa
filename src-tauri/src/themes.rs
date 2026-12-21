@@ -43,7 +43,7 @@ const BUILT_IN: &[(&str, &str)] = &[
 const MAX_SIZE: usize = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct FileStamp {
+pub(crate) struct FileStamp {
     len: u64,
     modified: Option<SystemTime>,
 }
@@ -75,6 +75,20 @@ fn invalidate_theme(path: &Path) {
     if let Ok(mut cache) = theme_cache().lock() {
         cache.remove(path);
     }
+}
+
+/// Returns the on-disk stamp for a custom theme, or `None` for built-in/unset themes
+/// (zero disk I/O when no custom theme is active).
+pub(crate) fn custom_theme_stamp<R: Runtime>(
+    app: &AppHandle<R>,
+    id: Option<&str>,
+) -> Option<FileStamp> {
+    let id = id?;
+    if !is_id(id) || BUILT_IN.iter().any(|(built_in, _)| *built_in == id) {
+        return None;
+    }
+    let path = folder(app)?.join(format!("{id}.css"));
+    FileStamp::of(&path)
 }
 
 fn load_custom_theme_with_cache(

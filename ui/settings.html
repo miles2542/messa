@@ -642,6 +642,9 @@
     }
   });
 
+  let renderSeq = 0;
+  let inFlightSaves = 0;
+
   async function save() {
     const { launchAtLogin, messenger, lang: _, ...settings } = current;
     for (const input of inputs) {
@@ -656,12 +659,18 @@
       settings[key] = value;
     }
     const wantsLaunchAtLogin = document.querySelector('[data-key="launchAtLogin"]').checked;
+    const seq = ++renderSeq;
+    inFlightSaves += 1;
     try {
-      render(await invoke('update_settings', { settings, launchAtLogin: wantsLaunchAtLogin }));
+      const view = await invoke('update_settings', { settings, launchAtLogin: wantsLaunchAtLogin });
+      if (seq === renderSeq) render(view);
       errorBox.textContent = '';
     } catch (err) {
       errorBox.textContent = String(err);
-      render(await invoke('get_settings'));
+      const view = await invoke('get_settings');
+      if (seq === renderSeq) render(view);
+    } finally {
+      inFlightSaves -= 1;
     }
   }
 
@@ -778,11 +787,20 @@
   invoke('plugin:app|version').then((version) => {
     document.getElementById('version').textContent = `Messa ${version}.`;
   }, () => {});
-  invoke('get_settings').then(render, (err) => { errorBox.textContent = String(err); });
+  const refresh = () => {
+    if (inFlightSaves > 0) return;
+    const seq = ++renderSeq;
+    invoke('get_settings').then((view) => {
+      if (seq === renderSeq && inFlightSaves === 0) render(view);
+    }, () => {});
+  };
+  invoke('get_settings').then((view) => {
+    const seq = ++renderSeq;
+    if (seq === renderSeq && inFlightSaves === 0) render(view);
+  }, (err) => { errorBox.textContent = String(err); });
   // Messenger's preferences or Messa's settings may change while this window
   // is open; Rust invokes __messaRefreshSettings() on updates, and focus
   // refreshes as a backstop for OS-level changes (e.g. launch at login).
-  const refresh = () => invoke('get_settings').then(render, () => {});
   window.__messaRefreshSettings = refresh;
   window.addEventListener('focus', refresh);
 </script>

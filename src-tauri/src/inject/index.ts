@@ -251,6 +251,7 @@ function boot(): void {
     if ('hideAvatars' in next) privacy.setHideAvatars(Boolean(next.hideAvatars));
     if ('redactMode' in next) privacy.setRedactMode(Boolean(next.redactMode));
     if ('spellCheck' in next) selection.setSpellCheck(next.spellCheck !== false);
+    if ('paneWidths' in next) panes.setWidths(next.paneWidths);
     if ('theme' in next) {
       const currentTheme = themeApply.getTheme();
       if (next.theme?.css !== currentTheme?.css || Boolean(next.theme?.light) !== Boolean(currentTheme?.light)) {
