@@ -20,30 +20,48 @@ export interface ViewerHandle {
   setViewerOpen: (open: boolean) => void;
 }
 
+export interface ZoomFactorController {
+  (event: { deltaY: number; deltaMode: number; ctrlKey: boolean }): number;
+  setActive: (on: boolean) => void;
+}
+
 /** Tracks Ctrl key state and converts wheel/pinch events into zoom scale multipliers. */
-export function createZoomFactorController(win: Pick<Window, 'addEventListener'>): (event: {
-  deltaY: number;
-  deltaMode: number;
-  ctrlKey: boolean;
-}) => number {
+export function createZoomFactorController(
+  win: Pick<Window, 'addEventListener'> & Partial<Pick<Window, 'removeEventListener'>>,
+  options?: { lazy?: boolean },
+): ZoomFactorController {
   let ctrlKeyDown = false;
-  for (const type of ['keydown', 'keyup', 'mousemove'] as const) {
-    win.addEventListener(
-      type,
-      (event: Event) => {
-        ctrlKeyDown = Boolean((event as { ctrlKey?: boolean }).ctrlKey);
-      },
-      { capture: true, passive: true },
-    );
-  }
-  win.addEventListener('blur', () => {
+  let active = false;
+  const onKeyOrMove = (event: Event): void => {
+    ctrlKeyDown = Boolean((event as { ctrlKey?: boolean }).ctrlKey);
+  };
+  const onBlur = (): void => {
     ctrlKeyDown = false;
-  });
-  return (event) => {
+  };
+  const setActive = (on: boolean): void => {
+    if (on === active) return;
+    active = on;
+    if (on) {
+      for (const type of ['keydown', 'keyup', 'mousemove'] as const) {
+        win.addEventListener(type, onKeyOrMove, { capture: true, passive: true });
+      }
+      win.addEventListener('blur', onBlur);
+    } else {
+      ctrlKeyDown = false;
+      for (const type of ['keydown', 'keyup', 'mousemove'] as const) {
+        win.removeEventListener?.(type, onKeyOrMove, { capture: true });
+      }
+      win.removeEventListener?.('blur', onBlur);
+    }
+  };
+  if (!options?.lazy) setActive(true);
+  const factor = ((event: { deltaY: number; deltaMode: number; ctrlKey: boolean }) => {
     const pixels = event.deltaY * (event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1);
     if (!ctrlKeyDown && Math.abs(pixels) < 50) return Math.exp(-pixels / 100);
     return 2 ** (-Math.min(Math.max(pixels, -120), 120) * 0.002);
-  };
+  }) as ZoomFactorController;
+  factor.setActive = setActive;
+  return factor;
 }
 
 const ZOOM_MAX = 8;
@@ -68,6 +86,7 @@ export function createViewer(rt: Runtime): ViewerHandle {
   };
 
   const viewerBar = (): Element | null => {
+    if (!doc.querySelector('a[download]')) return null;
     const link = [...doc.querySelectorAll('a[download]')].find((a) => {
       if (a.closest('[role="main"]')) return false;
       const box = a.getBoundingClientRect();
@@ -83,8 +102,10 @@ export function createViewer(rt: Runtime): ViewerHandle {
     return null;
   };
 
-  const isViewerOpen = (): boolean =>
-    loc.pathname.startsWith('/messenger_media') || Boolean(viewerCloseBox() || viewerBar());
+  const isViewerOpen = (): boolean => {
+    if (loc.pathname.startsWith('/messenger_media')) return true;
+    return Boolean(viewerCloseBox() || viewerBar());
+  };
 
   const placeViewerClose = (): void => {
     const closeBox = viewerCloseBox();
@@ -123,9 +144,39 @@ export function createViewer(rt: Runtime): ViewerHandle {
     return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
   };
 
-  const resetZoom = (animate?: boolean): void => {
+  let transformFrame = 0;
+  let pendingAnimate = false;
+
+  const cancelTransformFrame = (): void => {
+    if (transformFrame) {
+      rt.cancelAnimationFrame(transformFrame);
+      transformFrame = 0;
+    }
+    pendingAnimate = false;
+  };
+
+  const flushZoomTransform = (): void => {
+    transformFrame = 0;
     if (!zoom) return;
-    Object.assign(zoom.img.style, { transition: animate ? 'transform 0.2s' : '', transform: '', cursor: '' });
+    const animate = pendingAnimate;
+    pendingAnimate = false;
+    Object.assign(zoom.img.style, {
+      transition: animate ? 'transform 0.2s' : '',
+      transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,
+      willChange: zoom.scale > 1 ? 'transform' : '',
+      cursor: drag ? 'grabbing' : 'grab',
+    });
+  };
+
+  const resetZoom = (animate?: boolean): void => {
+    cancelTransformFrame();
+    if (!zoom) return;
+    Object.assign(zoom.img.style, {
+      transition: animate ? 'transform 0.2s' : '',
+      transform: '',
+      willChange: '',
+      cursor: '',
+    });
     zoom = null;
   };
 
@@ -169,11 +220,15 @@ export function createViewer(rt: Runtime): ViewerHandle {
     const { base, stage } = zoom;
     zoom.x = clampOffset(x, base.left, base.width * zoom.scale, stage.left, stage.right);
     zoom.y = clampOffset(y, base.top, base.height * zoom.scale, stage.top, stage.bottom);
-    Object.assign(zoom.img.style, {
-      transition: animate ? 'transform 0.2s' : '',
-      transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,
-      cursor: drag ? 'grabbing' : 'grab',
-    });
+    if (animate) {
+      cancelTransformFrame();
+      pendingAnimate = true;
+      flushZoomTransform();
+      return;
+    }
+    if (!transformFrame) {
+      transformFrame = rt.requestAnimationFrame(flushZoomTransform);
+    }
   };
 
   const zoomAt = (scale: number, x: number, y: number, animate?: boolean): void => {
@@ -184,7 +239,7 @@ export function createViewer(rt: Runtime): ViewerHandle {
     applyZoom(next, x - zoom.base.left - next * pointX, y - zoom.base.top - next * pointY, animate);
   };
 
-  const zoomFactor = createZoomFactorController(win);
+  const zoomFactor = createZoomFactorController(win, { lazy: true });
 
   const onViewerWheel = (event: WheelEvent): void => {
     if (!viewerOpen) return;
@@ -206,6 +261,7 @@ export function createViewer(rt: Runtime): ViewerHandle {
   };
 
   const listenForViewerWheel = (on: boolean): void => {
+    zoomFactor.setActive(on);
     if (on) win.addEventListener('wheel', onViewerWheel, { capture: true, passive: false });
     else win.removeEventListener('wheel', onViewerWheel, { capture: true });
   };

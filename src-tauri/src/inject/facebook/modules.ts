@@ -9,11 +9,32 @@ export interface FacebookModulesDeps {
   showPinnedChats: boolean;
   wrapSoundPlayer: (exports: Record<string, unknown>) => boolean;
   onRecover: (reason: string) => void;
+  onCurrentUserReady?: (userId: string, name: string) => void;
   isOldNews: (db: unknown, message: unknown) => Promise<boolean>;
   pageMessages: Map<string, MessageNotificationMeta>;
   int64: (value: unknown) => bigint;
   wrapPinnedThreadListFactory: (factory: (...args: unknown[]) => unknown) => (...args: unknown[]) => unknown;
 }
+
+const extractCurrentUser = (obj: Record<string, unknown>): { userId: string; name: string } | null => {
+  const candidates = [
+    obj,
+    obj.default && typeof obj.default === 'object' ? (obj.default as Record<string, unknown>) : null,
+    obj.exports && typeof obj.exports === 'object' ? (obj.exports as Record<string, unknown>) : null,
+  ];
+  for (const candidate of candidates) {
+    if (!candidate || !Object.hasOwn(candidate, 'USER_ID')) continue;
+    const rawId = candidate.USER_ID;
+    if (rawId === undefined || rawId === null) continue;
+    const userId = String(rawId);
+    if (!userId) continue;
+    return {
+      userId,
+      name: typeof candidate.NAME === 'string' ? candidate.NAME : '',
+    };
+  }
+  return null;
+};
 
 type ModulePatchFn = (exports: Record<string, unknown>) => boolean;
 type ModuleFactory = (...args: unknown[]) => unknown;
@@ -32,6 +53,13 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
   const { win, doc } = rt;
 
   const MODULE_PATCHES: Record<string, ModulePatchFn> = {
+    CurrentUserInitialData(exports) {
+      const user = extractCurrentUser(exports);
+      if (!user) return false;
+      rt.setCurrentUserData(user.userId, user.name);
+      deps.onCurrentUserReady?.(user.userId, user.name);
+      return true;
+    },
     SoundPlayer(exports) {
       return deps.wrapSoundPlayer(exports);
     },
@@ -127,11 +155,43 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
     (doc.head || doc.documentElement).append(script);
   };
 
+  let subscribedCurrentUserLazy = false;
+  const subscribeCurrentUserLazy = (loader?: Window['requireLazy']): void => {
+    const lazy = loader ?? win.requireLazy;
+    if (subscribedCurrentUserLazy || typeof lazy !== 'function') return;
+    subscribedCurrentUserLazy = true;
+    try {
+      lazy(['CurrentUserInitialData'], (mod: unknown) => {
+        rt.setCurrentUserRegistered(true);
+        if (mod && typeof mod === 'object') {
+          MODULE_PATCHES.CurrentUserInitialData?.(mod as Record<string, unknown>);
+        }
+      });
+    } catch {
+      subscribedCurrentUserLazy = false;
+    }
+  };
+
+  let requireLazyFn: Window['requireLazy'];
+  Object.defineProperty(win, 'requireLazy', {
+    configurable: true,
+    get: () => requireLazyFn,
+    set(loaderLazy: NonNullable<Window['requireLazy']>) {
+      requireLazyFn = loaderLazy;
+      if (typeof loaderLazy === 'function') {
+        rt.setSawFacebookLoader(true);
+        subscribeCurrentUserLazy(loaderLazy);
+      }
+    },
+  });
+
   let defineModule: Window['__d'];
   Object.defineProperty(win, '__d', {
     configurable: true,
     get: () => defineModule,
     set(loaderDefine: NonNullable<Window['__d']>) {
+      rt.setSawFacebookLoader(true);
+      subscribeCurrentUserLazy();
       defineModule = function (
         this: unknown,
         name: string,
@@ -139,6 +199,12 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
         factory: ModuleFactory,
         ...rest: unknown[]
       ) {
+        if (name === 'CurrentUserInitialData') {
+          rt.setCurrentUserRegistered(true);
+          if (factory && typeof factory === 'object') {
+            MODULE_PATCHES.CurrentUserInitialData?.(factory as Record<string, unknown>);
+          }
+        }
         if (typeof factory === 'function' && Object.hasOwn(FACTORY_REWRITES, name)) {
           const originalFactory = factory;
           rewriteFactory(name, originalFactory);

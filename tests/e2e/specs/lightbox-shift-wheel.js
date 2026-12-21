@@ -26,7 +26,7 @@ assert(inlineImg, 'inline image missing from [role="log"]');
 const imgRect = inlineImg.getBoundingClientRect();
 await sendInput([{ click: [Math.round(imgRect.left + imgRect.width / 2), Math.round(imgRect.top + imgRect.height / 2)] }]);
 
-// Wait for viewer overlay + 12-viewer.js wheel listener attachment (syncRoute runs every 200ms).
+// Wait for viewer overlay + wheel listener attachment (driven by dialog portal observer).
 let photo = null;
 for (let i = 0; i < 30; i += 1) {
   photo = document.querySelector('.fx-viewer-photo');

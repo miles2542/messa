@@ -4,14 +4,13 @@ import { ATTR_CHATS, ATTR_LOGGED_OUT, ATTR_MEDIA } from '../theme/contract.ts';
 export function installLayout(rt: Runtime): void {
   const { win, doc } = rt;
 
-  const syncLoggedOut = (): void => {
-    let out = false;
-    try {
-      out = String(win.require?.('CurrentUserInitialData')?.USER_ID) === '0';
-    } catch {}
-    doc.documentElement?.toggleAttribute(ATTR_LOGGED_OUT, out);
+  const applyLoggedOut = (userId: string | null): void => {
+    doc.documentElement?.toggleAttribute(ATTR_LOGGED_OUT, userId === '0');
   };
-  rt.setInterval(syncLoggedOut, 1000);
+  const syncLoggedOut = (): void => applyLoggedOut(rt.currentUserId());
+  rt.onCurrentUserReady((userId) => applyLoggedOut(userId));
+  rt.withRoot(syncLoggedOut);
+  win.addEventListener('load', syncLoggedOut);
 
   const BAR_HIDDEN = `html[${ATTR_CHATS}]`;
   const BAR_SHOWN = `html:not([${ATTR_CHATS}])`;

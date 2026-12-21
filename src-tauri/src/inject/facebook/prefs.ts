@@ -172,6 +172,7 @@ export interface MessengerPrefsHandle {
   getPrefs: () => MessengerPrefs | null;
 }
 
+const FAST_PREF_MODULES = ['CometDarkMode', 'LSDatabaseSingleton'];
 const PREF_MODULES = [
   'CometRelayEnvironment',
   'relay-runtime',
@@ -179,6 +180,9 @@ const PREF_MODULES = [
   'CometDarkMode',
   'LSDatabaseSingleton',
 ];
+const FULL_LOAD_DEFER_MS = 15_000;
+const FOCUS_THROTTLE_MS = 60_000;
+const POLL_INTERVAL_MS = 120_000;
 
 export function installMessengerPrefs(
   rt: Runtime,
@@ -188,6 +192,10 @@ export function installMessengerPrefs(
   let messengerPrefs: MessengerPrefs | null = null;
   let reportedPrefs = '';
   let clearedLocalMute = false;
+  let dialogLoaded = false;
+  let dialogLoadPromise: Promise<void> | null = null;
+  let fullLoadTimer: ReturnType<typeof rt.setTimeout> | 0 = 0;
+  let lastFocusReportAt = 0;
 
   const isMuted = (): boolean => {
     const until = messengerPrefs?.muteUntil ?? 0;
@@ -195,9 +203,42 @@ export function installMessengerPrefs(
   };
   deps.setMutedGetter?.(isMuted);
 
-  const loadPreferences = async (): Promise<void> => {
-    await rt.loadModules(['MWInboxSettingsDialog.entrypoint']);
-    await win.require?.('MWInboxSettingsDialog.entrypoint').root.load();
+  const clearFullLoadTimer = (): void => {
+    if (!fullLoadTimer) return;
+    rt.clearTimeout(fullLoadTimer);
+    fullLoadTimer = 0;
+  };
+
+  const loadPreferences = (): Promise<void> => {
+    clearFullLoadTimer();
+    if (dialogLoaded) return Promise.resolve();
+    if (!dialogLoadPromise) {
+      dialogLoadPromise = (async () => {
+        await rt.loadModules(['MWInboxSettingsDialog.entrypoint']);
+        await win.require?.('MWInboxSettingsDialog.entrypoint').root.load();
+        dialogLoaded = true;
+      })().catch((err) => {
+        dialogLoadPromise = null;
+        throw err;
+      });
+    }
+    return dialogLoadPromise;
+  };
+
+  const readFastMessengerPrefs = async (): Promise<MessengerPrefs | null> => {
+    const me = rt.currentUserId();
+    if (!me) return null;
+    await rt.loadModules(FAST_PREF_MODULES);
+    const [darkMode, database] = FAST_PREF_MODULES.map((name) => win.require?.(name));
+    const db = await database.LSDatabaseSingleton;
+    const notifications = await db.tables.notification_settings.get(int64Key(me));
+    if (!notifications) return null;
+    return {
+      soundsOn: messengerPrefs?.soundsOn ?? true,
+      activeStatusOn: messengerPrefs?.activeStatusOn ?? null,
+      muteUntil: Number(int64(notifications.globalMuteUntil)),
+      darkMode: darkMode.getDarkModeSetting(),
+    };
   };
 
   const readMessengerPrefs = async (): Promise<MessengerPrefs | null> => {
@@ -253,8 +294,8 @@ export function installMessengerPrefs(
   systemDark.addEventListener('change', syncDark);
   rt.withRoot((root) => new MutationObserver(syncDark).observe(root, { attributes: true, attributeFilter: ['class'] }));
 
-  const reportMessengerPrefs = async (): Promise<boolean> => {
-    const prefs = await readMessengerPrefs().catch(() => null);
+  const reportPrefs = async (reader: () => Promise<MessengerPrefs | null>): Promise<boolean> => {
+    const prefs = await reader().catch(() => null);
     if (!prefs) return false;
     messengerPrefs = prefs;
     syncDark();
@@ -266,27 +307,57 @@ export function installMessengerPrefs(
     return true;
   };
 
+  const reportFastMessengerPrefs = (): Promise<boolean> => reportPrefs(readFastMessengerPrefs);
+  const reportMessengerPrefs = (): Promise<boolean> => {
+    clearFullLoadTimer();
+    return reportPrefs(readMessengerPrefs);
+  };
+
   if (win.__fmessDebug) {
     win.__fmessReadMessengerPrefs = readMessengerPrefs;
     win.__fmessReportMessengerPrefs = reportMessengerPrefs;
   }
 
-  const reportOnceRead = async (tries = 0): Promise<void> => {
-    if (!(await reportMessengerPrefs()) && tries < 20) rt.setTimeout(() => reportOnceRead(tries + 1), 3000);
+  const reportFastOnceRead = async (tries = 0): Promise<void> => {
+    if (!(await reportFastMessengerPrefs()) && tries < 20) rt.setTimeout(() => reportFastOnceRead(tries + 1), 3000);
+  };
+  const scheduleFullLoad = (): void => {
+    if (dialogLoaded) return;
+    clearFullLoadTimer();
+    fullLoadTimer = rt.setTimeout(() => {
+      fullLoadTimer = 0;
+      const run = () => {
+        void reportMessengerPrefs();
+      };
+      const ric = (
+        win as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }
+      ).requestIdleCallback;
+      if (typeof ric === 'function') ric(run, { timeout: 5000 });
+      else run();
+    }, FULL_LOAD_DEFER_MS);
   };
   if (!win.opener) {
     win.addEventListener('load', () => {
-      rt.setTimeout(reportOnceRead, 2000);
+      rt.setTimeout(reportFastOnceRead, 2000);
+      scheduleFullLoad();
       rt.loadModules(['CometDarkMode'])
-        .then(() => win.require?.('CometDarkMode').onDarkModeChange(() => reportMessengerPrefs()))
+        .then(() =>
+          win.require?.('CometDarkMode').onDarkModeChange(() =>
+            void (dialogLoaded ? reportMessengerPrefs() : reportFastMessengerPrefs()),
+          ),
+        )
         .catch(() => {});
     });
     win.addEventListener('focus', () => {
-      reportMessengerPrefs();
+      if (doc.hidden) return;
+      const now = Date.now();
+      if (now - lastFocusReportAt < FOCUS_THROTTLE_MS) return;
+      lastFocusReportAt = now;
+      void (dialogLoaded ? reportMessengerPrefs() : reportFastMessengerPrefs());
     });
     rt.setInterval(() => {
-      reportMessengerPrefs();
-    }, 30000);
+      void (dialogLoaded ? reportMessengerPrefs() : reportFastMessengerPrefs());
+    }, POLL_INTERVAL_MS);
   }
 
   deps.soundController.installAudioOverrides();
@@ -336,6 +407,7 @@ export function installMessengerPrefs(
   };
 
   win.__fmessOpenMessengerPreferences = async (section?: string) => {
+    void reportMessengerPrefs();
     const find = async <T>(test: () => T | null | undefined): Promise<T | null> => {
       for (let waited = 0; waited < 8000; waited += 200) {
         const found = test();
