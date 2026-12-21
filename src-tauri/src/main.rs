@@ -154,6 +154,7 @@ fn main() {
                     // Keep running in the tray so messages keep arriving.
                     api.prevent_close();
                     let _ = window.hide();
+                    webview::schedule_low_memory_if_hidden(window.app_handle());
                 } else {
                     window.app_handle().exit(0);
                 }
@@ -165,6 +166,7 @@ fn main() {
 }
 
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
+    webview::restore_normal_memory(app);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
         let _ = window.show();

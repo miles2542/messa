@@ -1,22 +1,49 @@
 //! Downloads: the photo viewer's Download button, files sent in chats.
 //! WebView2 saves them to the Downloads folder without showing anything,
 //! so the button looked like it did nothing. Messa tells the page when one
-//! is done (19-downloads.js shows it), and can show the file in its folder.
+//! is done (features/downloads.ts shows it), and can show the file in its folder.
 
-use std::{path::PathBuf, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
+};
 
 use tauri::{webview::DownloadEvent, AppHandle, Runtime, Webview};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::MAIN_WINDOW;
 
+const MAX_SAVED_DOWNLOADS: usize = 200;
+
 /// Where each download in progress is saved, by its URL, as a fallback when
 /// Finished omits the path.
 static SAVING: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
 
-/// The files downloaded so far. The page knows each by its index here, so it
-/// can't ask fMess to show any other file.
-static SAVED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static NEXT_DOWNLOAD_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Recent completed downloads keyed by monotonic ID so the page can only reveal
+/// files Messa actually saved, while capping long-session memory.
+static SAVED: Mutex<VecDeque<(u64, PathBuf)>> = Mutex::new(VecDeque::new());
+
+fn record_saved(saved: &mut VecDeque<(u64, PathBuf)>, next_id: &AtomicU64, path: PathBuf) -> u64 {
+    let id = next_id.fetch_add(1, Ordering::Relaxed);
+    saved.push_back((id, path));
+    while saved.len() > MAX_SAVED_DOWNLOADS {
+        saved.pop_front();
+    }
+    id
+}
+
+fn lookup_saved(saved: &VecDeque<(u64, PathBuf)>, id: u64) -> Option<PathBuf> {
+    saved
+        .iter()
+        .find(|(entry_id, _)| *entry_id == id)
+        .map(|(_, path)| path.clone())
+}
 
 /// The webviews' download handler: lets every download go to the Downloads
 /// folder and reports each one done.
@@ -69,10 +96,10 @@ fn finished<R: Runtime>(webview: &Webview<R>, path: Option<PathBuf>, success: bo
     let id = match path {
         Some(path) if success => {
             let mut saved = SAVED.lock().unwrap();
-            saved.push(path);
+            let id = record_saved(&mut saved, &NEXT_DOWNLOAD_ID, path);
             // Only the main window may call show_download (see
             // capabilities/messenger-web.json): a popup gets no button.
-            (webview.label() == MAIN_WINDOW).then(|| saved.len() - 1)
+            (webview.label() == MAIN_WINDOW).then_some(id)
         }
         _ => None,
     };
@@ -82,8 +109,8 @@ fn finished<R: Runtime>(webview: &Webview<R>, path: Option<PathBuf>, success: bo
 
 /// Called by inject.js when "Show in folder" is clicked on a finished download.
 #[tauri::command]
-pub fn show_download<R: Runtime>(app: AppHandle<R>, id: usize) {
-    let Some(path) = SAVED.lock().unwrap().get(id).cloned() else {
+pub fn show_download<R: Runtime>(app: AppHandle<R>, id: u64) {
+    let Some(path) = lookup_saved(&SAVED.lock().unwrap(), id) else {
         return;
     };
     #[cfg(debug_assertions)]
@@ -96,5 +123,31 @@ pub fn show_download<R: Runtime>(app: AppHandle<R>, id: usize) {
     }
     if let Err(err) = app.opener().reveal_item_in_dir(&path) {
         eprintln!("could not show {}: {err}", path.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_ring_evicts_oldest_beyond_cap() {
+        let mut saved = VecDeque::new();
+        let next_id = AtomicU64::new(1);
+        for i in 1..=(MAX_SAVED_DOWNLOADS as u64 + 5) {
+            let id = record_saved(&mut saved, &next_id, PathBuf::from(format!("file-{i}.bin")));
+            assert_eq!(id, i);
+        }
+        assert_eq!(saved.len(), MAX_SAVED_DOWNLOADS);
+        assert_eq!(lookup_saved(&saved, 1), None);
+        assert_eq!(lookup_saved(&saved, 5), None);
+        assert_eq!(lookup_saved(&saved, 6), Some(PathBuf::from("file-6.bin")));
+        assert_eq!(
+            lookup_saved(&saved, MAX_SAVED_DOWNLOADS as u64 + 5),
+            Some(PathBuf::from(format!(
+                "file-{}.bin",
+                MAX_SAVED_DOWNLOADS + 5
+            )))
+        );
     }
 }

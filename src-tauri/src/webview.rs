@@ -38,6 +38,10 @@ const SPLASH_LIGHT: tauri::window::Color = tauri::window::Color(255, 255, 255, 2
 /// Whether a page has started to arrive in the main window.
 static PAGE_ARRIVED: AtomicBool = AtomicBool::new(false);
 
+/// Monotonic generation token so show/popup cancels pending tray low-memory timers.
+static MEMORY_TARGET_GEN: AtomicU64 = AtomicU64::new(0);
+const TRAY_LOW_MEMORY_DELAY: Duration = Duration::from_secs(30);
+
 pub fn messages_url() -> Url {
     #[cfg(debug_assertions)]
     if let Some(env) = crate::test_env::active() {
@@ -51,6 +55,7 @@ pub fn create_main_window<R: Runtime>(
     settings: &Settings,
 ) -> tauri::Result<()> {
     let launched_at_login = std::env::args().any(|arg| arg == AUTOSTART_ARG);
+    let start_hidden = launched_at_login && settings.start_hidden;
     // On Windows start on about:blank so WebView2 settings take effect before
     // the single top-level Navigate to messages_url().
     #[cfg(windows)]
@@ -63,7 +68,7 @@ pub fn create_main_window<R: Runtime>(
         .title(settings.app_name())
         .inner_size(1100.0, 760.0)
         .min_inner_size(420.0, 520.0)
-        .visible(!(launched_at_login && settings.start_hidden))
+        .visible(!start_hidden)
         .on_page_load(move |window, payload| match payload.event() {
             PageLoadEvent::Started => {
                 if payload.url().as_str() == "about:blank" {
@@ -103,6 +108,9 @@ pub fn create_main_window<R: Runtime>(
     let window = configure(builder, app, MAIN_WINDOW).build()?;
     #[cfg(windows)]
     configure_webview2(&window);
+    if start_hidden {
+        schedule_low_memory_if_hidden(app);
+    }
     if settings.zoom != 1.0 {
         let _ = window.set_zoom(settings.zoom);
     }
@@ -201,7 +209,68 @@ fn configure_webview2<R: Runtime>(window: &tauri::WebviewWindow<R>) {
     });
 }
 
-/// Facebook lands on the news feed after logging in, but fMess is for chats.
+/// Hints WebView2 to trim or restore memory usage without throttling JS, timers, or WebSockets.
+#[cfg(windows)]
+pub fn set_memory_usage_low<R: Runtime>(window: &tauri::WebviewWindow<R>, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    let _ = window.with_webview(move |webview| unsafe {
+        let Ok(core) = webview.controller().CoreWebView2() else {
+            return;
+        };
+        if let Ok(core19) = core.cast::<ICoreWebView2_19>() {
+            let _ = core19.SetMemoryUsageTargetLevel(level);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn set_memory_usage_low<R: Runtime>(_window: &tauri::WebviewWindow<R>, _low: bool) {}
+
+/// Cancels any pending low-memory grace timer and restores the main webview to normal memory usage.
+pub fn restore_normal_memory<R: Runtime>(app: &AppHandle<R>) {
+    MEMORY_TARGET_GEN.fetch_add(1, Ordering::Relaxed);
+    if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
+        set_memory_usage_low(&main, false);
+    }
+}
+
+/// Schedules a 30 s grace timer to drop WebView2 memory target level if main remains hidden with no popups.
+pub fn schedule_low_memory_if_hidden<R: Runtime>(app: &AppHandle<R>) {
+    let gen = MEMORY_TARGET_GEN.fetch_add(1, Ordering::Relaxed) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(TRAY_LOW_MEMORY_DELAY);
+        if MEMORY_TARGET_GEN.load(Ordering::Relaxed) != gen {
+            return;
+        }
+        let Some(main) = app.get_webview_window(MAIN_WINDOW) else {
+            return;
+        };
+        if main.is_visible().unwrap_or(true) {
+            return;
+        }
+        let has_popup = app
+            .webview_windows()
+            .keys()
+            .any(|label| label.starts_with(POPUP_PREFIX));
+        if has_popup {
+            return;
+        }
+        set_memory_usage_low(&main, true);
+    });
+}
+
+/// Facebook lands on the news feed after logging in, but Messa is for chats.
 /// Redirect at most once every few seconds so a server-side bounce can't loop.
 fn should_leave_feed(url: &Url) -> bool {
     static LAST_REDIRECT: AtomicU64 = AtomicU64::new(0);
@@ -365,6 +434,7 @@ fn open_popup<R: Runtime>(
     }
     match configure(builder, app, &label).build() {
         Ok(window) => {
+            restore_normal_memory(app);
             icon::apply_to(&window);
             NewWindowResponse::Create { window }
         }
