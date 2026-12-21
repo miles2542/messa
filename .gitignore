@@ -3,10 +3,7 @@ src-tauri/target/
 src-tauri/gen/schemas/
 .DS_Store
 
-# Provisioning profiles for signed macOS builds (tauri.signed.conf.json)
-src-tauri/signing/
-
-# Python (tests/app/net-proxy.py)
+# Python
 __pycache__/
 
 # A theme's measurements and reference screenshots (.claude/skills/fmess-theme):
