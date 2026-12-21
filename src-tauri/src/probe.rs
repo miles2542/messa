@@ -18,7 +18,7 @@
 //   MESSA_SNAPSHOT=<file.png>        capture PNG via WebView2 before writing report
 //   MESSA_SNAPSHOT_REDACT=0|1        enable redactMode before final snapshot and restore after
 //   MESSA_PROXY=<http://host:port>   route webview traffic through proxy (webview.rs)
-//   MESSA_NO_INJECT=0|1              skip inject.js and audio-idle.js (webview.rs)
+//   MESSA_NO_INJECT=0|1              skip inject.js (webview.rs)
 //
 // Exit codes when auto-exit is active:
 //   0 = ok, 1 = error, 2 = collision, 3 = timeout, 4 = authentication-required

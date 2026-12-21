@@ -27,10 +27,11 @@ const MESSAGES_URL: &str = "https://www.facebook.com/messages/";
 /// The page script, joined from src/inject/ by build.rs.
 const INJECTED_SCRIPT: &str = include_str!(concat!(env!("OUT_DIR"), "/inject.js"));
 
-/// The app icon, shown on fMess's loading screen in place of Facebook's, unless
-/// one was chosen in Settings. The window's script is set as it opens, so a
-/// picture chosen later shows there from fMess's next start.
-const SPLASH_LOGO: &[u8] = include_bytes!("../icons/128x128@2x.png");
+/// Shared WebView2 browser args so main, popups, and Settings share one
+/// CoreWebView2Environment browser process.
+#[cfg(windows)]
+const BASE_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+
 const SPLASH_DARK: tauri::window::Color = tauri::window::Color(28, 28, 29, 255);
 const SPLASH_LIGHT: tauri::window::Color = tauri::window::Color(255, 255, 255, 255);
 
@@ -50,19 +51,31 @@ pub fn create_main_window<R: Runtime>(
     settings: &Settings,
 ) -> tauri::Result<()> {
     let launched_at_login = std::env::args().any(|arg| arg == AUTOSTART_ARG);
-    let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(messages_url()))
+    // On Windows start on about:blank so WebView2 settings take effect before
+    // the single top-level Navigate to messages_url().
+    #[cfg(windows)]
+    let initial_url = Url::parse("about:blank").expect("about:blank is valid");
+    #[cfg(not(windows))]
+    let initial_url = messages_url();
+    let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(initial_url))
         .title(settings.app_name())
         .inner_size(1100.0, 760.0)
         .min_inner_size(420.0, 520.0)
         .visible(!(launched_at_login && settings.start_hidden))
         .on_page_load(|window, payload| match payload.event() {
             PageLoadEvent::Started => {
+                if payload.url().as_str() == "about:blank" {
+                    return;
+                }
                 PAGE_ARRIVED.store(true, Ordering::Relaxed);
                 if should_leave_feed(payload.url()) {
                     let _ = window.navigate(messages_url());
                 }
             }
             PageLoadEvent::Finished => {
+                if payload.url().as_str() == "about:blank" {
+                    return;
+                }
                 // The settings may have changed since the window opened.
                 let settings = settings::current(window.app_handle());
                 let _ = window.eval(settings::page_settings_script(
@@ -79,7 +92,7 @@ pub fn create_main_window<R: Runtime>(
     };
     let window = configure(builder, app, MAIN_WINDOW).build()?;
     #[cfg(windows)]
-    allow_pinch(&window);
+    configure_webview2(&window);
     if settings.zoom != 1.0 {
         let _ = window.set_zoom(settings.zoom);
     }
@@ -121,7 +134,7 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let lang = i18n::current(&app);
-        let result = WebviewWindowBuilder::new(
+        let builder = WebviewWindowBuilder::new(
             &app,
             SETTINGS_WINDOW,
             WebviewUrl::App("settings.html".into()),
@@ -134,8 +147,10 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
         .min_inner_size(560.0, 560.0)
         .resizable(true)
         .minimizable(false)
-        .maximizable(false)
-        .build();
+        .maximizable(false);
+        #[cfg(windows)]
+        let builder = builder.additional_browser_args(BASE_BROWSER_ARGS);
+        let result = builder.build();
         match result {
             Ok(window) => icon::apply_to(&window),
             Err(err) => eprintln!("could not open settings: {err}"),
@@ -148,17 +163,14 @@ pub fn settings_title(lang: Lang) -> &'static str {
     pick(lang, "Messa Settings", "Cài đặt Messa")
 }
 
-/// A touchpad pinch reaches the page, as Ctrl + wheel for the photo viewer's
-/// zoom (12-viewer.js), only while WebView2's pinch zoom is on. Tauri turns it
-/// off along with Ctrl + wheel and Ctrl + -/= (zoom hotkeys), and WebView2
-/// takes a change to it only at the next top-level navigation: turning it on
-/// as the viewer opened did nothing, Messenger being one page. So it is on from
-/// the start, and the window loads its first page again for that, right after
-/// it opens. Ctrl + wheel and Ctrl + -/= stay off (IsZoomControlEnabled); in
-/// the viewer, its zoom takes every Ctrl + wheel, a pinch's too.
+/// Configures WebView2 before the single initial top-level navigation:
+/// disables the hover status bar and swipe navigation, enables touchpad pinch
+/// (which reaches the photo viewer as Ctrl + wheel), then navigates once.
 #[cfg(windows)]
-fn allow_pinch<R: Runtime>(window: &tauri::WebviewWindow<R>) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings5;
+fn configure_webview2<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Settings5, ICoreWebView2Settings6,
+    };
     use windows_core::{Interface, HSTRING};
 
     let url = messages_url().to_string();
@@ -166,15 +178,16 @@ fn allow_pinch<R: Runtime>(window: &tauri::WebviewWindow<R>) {
         let Ok(core) = webview.controller().CoreWebView2() else {
             return;
         };
-        let Ok(settings5) = core
-            .Settings()
-            .and_then(|settings| settings.cast::<ICoreWebView2Settings5>())
-        else {
-            return;
-        };
-        if settings5.SetIsPinchZoomEnabled(true).is_ok() {
-            let _ = core.Navigate(&HSTRING::from(url));
+        if let Ok(settings) = core.Settings() {
+            let _ = settings.SetIsStatusBarEnabled(false);
+            if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
+                let _ = settings5.SetIsPinchZoomEnabled(true);
+            }
+            if let Ok(settings6) = settings.cast::<ICoreWebView2Settings6>() {
+                let _ = settings6.SetIsSwipeNavigationEnabled(false);
+            }
         }
+        let _ = core.Navigate(&HSTRING::from(url));
     });
 }
 
@@ -200,6 +213,7 @@ fn configure<'a, R: Runtime, M: Manager<R>>(
 ) -> WebviewWindowBuilder<'a, R, M> {
     let navigation_app = app.clone();
     let popup_app = app.clone();
+    let is_popup = label.starts_with(POPUP_PREFIX);
     #[cfg(debug_assertions)]
     let label = label.to_owned();
     #[cfg(not(debug_assertions))]
@@ -218,9 +232,7 @@ fn configure<'a, R: Runtime, M: Manager<R>>(
         builder
     } else {
         // Call popups need the script too: Facebook checks call support again there.
-        builder
-            .initialization_script(initialization_script(app))
-            .initialization_script_for_all_frames(include_str!("audio-idle.js"))
+        builder.initialization_script(initialization_script(app, is_popup))
     };
     let builder = builder
         .on_navigation(move |url| {
@@ -237,8 +249,9 @@ fn configure<'a, R: Runtime, M: Manager<R>>(
         .disable_drag_drop_handler()
         // Keep hidden windows from being throttled so messages keep arriving.
         .background_throttling(BackgroundThrottlingPolicy::Disabled);
-    // Live checks: route page traffic through a local proxy that can cut the network.
-    // Debug builds only.
+    // Pass base browser args on all Windows builds so main, popups, and
+    // Settings share one CoreWebView2Environment. In debug builds, append any
+    // probe proxy directly because wry ignores proxy_url when custom args exist.
     #[cfg(all(debug_assertions, windows))]
     let builder = match crate::probe::proxy_url() {
         Some(proxy) if crate::test_env::is_active() => {
@@ -247,12 +260,21 @@ fn configure<'a, R: Runtime, M: Manager<R>>(
             let scheme = proxy.scheme();
             // Chromium bypasses loopback by default; keep ipc.localhost direct so Tauri IPC survives proxy cuts.
             builder.additional_browser_args(&format!(
-                "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --proxy-server={scheme}://{host}:{port} --proxy-bypass-list=<-loopback>;ipc.localhost"
+                "{BASE_BROWSER_ARGS} --proxy-server={scheme}://{host}:{port} --proxy-bypass-list=<-loopback>;ipc.localhost"
             ))
         }
-        Some(proxy) => builder.proxy_url(proxy),
-        None => builder,
+        Some(proxy) => {
+            let host = proxy.host_str().unwrap_or("127.0.0.1");
+            let port = proxy.port_or_known_default().unwrap_or(80);
+            let scheme = proxy.scheme();
+            builder.additional_browser_args(&format!(
+                "{BASE_BROWSER_ARGS} --proxy-server={scheme}://{host}:{port}"
+            ))
+        }
+        None => builder.additional_browser_args(BASE_BROWSER_ARGS),
     };
+    #[cfg(all(not(debug_assertions), windows))]
+    let builder = builder.additional_browser_args(BASE_BROWSER_ARGS);
     #[cfg(all(debug_assertions, not(windows)))]
     let builder = match crate::probe::proxy_url() {
         Some(proxy) => builder.proxy_url(proxy),
@@ -261,11 +283,9 @@ fn configure<'a, R: Runtime, M: Manager<R>>(
     builder
 }
 
-/// inject.js, preceded by what it needs from Messa: its settings, and the logo
-/// and colours of the loading screen.
-fn initialization_script<R: Runtime>(app: &AppHandle<R>) -> String {
-    use base64::Engine;
-
+/// inject.js, preceded by what it needs from Messa: its settings, and (for the
+/// main window) the cached loading-screen logo.
+fn initialization_script<R: Runtime>(app: &AppHandle<R>, is_popup: bool) -> String {
     // Debug builds: MESSA_NO_INJECT=1 / FMESS_NO_INJECT=1 leaves the page as
     // the webview shows it, to measure what Messa's own script costs.
     #[cfg(debug_assertions)]
@@ -279,20 +299,22 @@ fn initialization_script<R: Runtime>(app: &AppHandle<R>) -> String {
         Some(_) => "false",
         None => "null",
     };
-    let custom = icon::custom(app);
-    let logo = custom.as_deref().unwrap_or(SPLASH_LOGO);
-    let logo_type = if logo.starts_with(&[0, 0, 1, 0]) {
-        "image/x-icon"
-    } else {
-        "image/png"
-    };
-    let logo = base64::engine::general_purpose::STANDARD.encode(logo);
     let debug = cfg!(debug_assertions);
+    if is_popup {
+        return format!(
+            "window.__fmessDebug = {debug};\n\
+             window.__fmessSettings = {};\n\
+             window.__fmessDark = {dark};\n\
+             {INJECTED_SCRIPT}",
+            settings::popup_page_settings(&settings)
+        );
+    }
+    let logo_uri = icon::splash_logo_data_uri(app, settings.custom_icon);
     format!(
         "window.__fmessDebug = {debug};\n\
          window.__fmessSettings = {};\n\
          window.__fmessDark = {dark};\n\
-         window.__fmessSplashLogo = 'data:{logo_type};base64,{logo}';\n\
+         window.__fmessSplashLogo = '{logo_uri}';\n\
          {INJECTED_SCRIPT}",
         settings::page_settings(app, &settings)
     )

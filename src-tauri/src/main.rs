@@ -137,7 +137,9 @@ fn main() {
             ));
             webview::create_main_window(handle, &settings)?;
             menu::install(handle)?;
-            icon::apply(handle);
+            if icon::has_override(&settings) {
+                icon::apply(handle);
+            }
             notify::route_clicks(handle)?;
             #[cfg(debug_assertions)]
             probe::run(handle.clone());
