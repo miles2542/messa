@@ -186,7 +186,10 @@ fn configure<'a, R: Runtime, M: Manager<R>>(
 ) -> WebviewWindowBuilder<'a, R, M> {
     let navigation_app = app.clone();
     let popup_app = app.clone();
+    #[cfg(debug_assertions)]
     let label = label.to_owned();
+    #[cfg(not(debug_assertions))]
+    let _ = label;
     #[cfg(debug_assertions)]
     let skip_inject = crate::probe::no_inject();
     #[cfg(not(debug_assertions))]

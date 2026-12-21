@@ -1,9 +1,9 @@
-// Runs in every frame. Messenger keeps AudioContexts running for good, in the
-// page and in its hidden proxy frame, and WebKit's open output session stops
-// the Mac from idle sleeping (coreaudiod's PreventUserIdleSystemSleep). So
-// a context is suspended while no sound plays and resumed when one starts.
-// Contexts that take a stream (calls), a media element, a worklet or a script
-// processor are left alone: their sound isn't scheduled by start().
+// Runs in every frame. Messenger keeps AudioContexts running indefinitely in
+// the page and in its hidden proxy frame, keeping the WebView2/WASAPI audio
+// output session open while idle. Suspend each context after no sound plays
+// and resume it when one starts. Contexts that take a stream (calls), a media
+// element, a worklet, or a script processor are left alone: their sound isn't
+// scheduled by start().
 (() => {
   if (window.__fmessAudioIdle || window.opener) return;
   window.__fmessAudioIdle = true;
@@ -24,10 +24,9 @@
       }, IDLE_MS),
     );
   };
-  for (const name of ['AudioContext', 'webkitAudioContext']) {
-    const Native = window[name];
-    if (!Native) continue;
-    window[name] = class extends Native {
+  const Native = window.AudioContext;
+  if (Native) {
+    window.AudioContext = class extends Native {
       constructor(...args) {
         super(...args);
         contexts.add(this);
