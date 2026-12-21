@@ -5,7 +5,7 @@
 // `node tests/pinned-chats.mjs`
 import vm from 'node:vm';
 import { buildInject, findCircularImports } from '../scripts/build-inject.mjs';
-import { createPinnedChatsController, mergeVisibleOrder } from '../src-tauri/src/inject/features/pinned-chats.ts';
+import { createPinnedChatsController, mergeVisibleOrder } from '../src-tauri/src/inject/features/pinned/index.ts';
 
 function runBundleSmoke({ showPinnedChats }) {
   const invokes = [];
