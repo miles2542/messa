@@ -17,7 +17,13 @@
 //! The preview colours draw the theme's card in Settings: the bar at the
 //! left, the chat list, the chat, your messages and theirs.
 
-use std::{fs, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+    time::SystemTime,
+};
 
 use cssparser::{ParseError, ParseErrorKind, Parser, ParserInput, Token};
 use serde::Serialize;
@@ -35,6 +41,83 @@ const BUILT_IN: &[(&str, &str)] = &[
     ("teams", include_str!("../themes/teams.css")),
 ];
 const MAX_SIZE: usize = 2 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+impl FileStamp {
+    fn of(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
+}
+
+#[derive(Clone)]
+struct CachedTheme {
+    stamp: FileStamp,
+    css: String,
+    light: bool,
+}
+
+static THEME_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedTheme>>> = OnceLock::new();
+
+fn theme_cache() -> &'static Mutex<HashMap<PathBuf, CachedTheme>> {
+    THEME_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn invalidate_theme(path: &Path) {
+    if let Ok(mut cache) = theme_cache().lock() {
+        cache.remove(path);
+    }
+}
+
+fn load_custom_theme_with_cache(
+    cache: &Mutex<HashMap<PathBuf, CachedTheme>>,
+    path: &Path,
+) -> Option<(String, bool, bool)> {
+    let stamp = FileStamp::of(path)?;
+    if let Ok(guard) = cache.lock() {
+        if let Some(entry) = guard.get(path) {
+            if entry.stamp == stamp {
+                return Some((entry.css.clone(), entry.light, true));
+            }
+        }
+    }
+    let Some(css) = fs::read_to_string(path).ok() else {
+        if let Ok(mut guard) = cache.lock() {
+            guard.remove(path);
+        }
+        return None;
+    };
+    if check(&css).is_err() {
+        if let Ok(mut guard) = cache.lock() {
+            guard.remove(path);
+        }
+        return None;
+    }
+    let light = is_light(&css);
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(
+            path.to_path_buf(),
+            CachedTheme {
+                stamp,
+                css: css.clone(),
+                light,
+            },
+        );
+    }
+    Some((css, light, false))
+}
+
+fn is_light(css: &str) -> bool {
+    header(css, "mode").is_some_and(|mode| mode.eq_ignore_ascii_case("light"))
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -123,6 +206,11 @@ pub async fn add_theme<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, 
             Lang::En => format!("could not save the theme to {}: {err}", target.display()),
             Lang::Vi => format!("Không lưu được theme vào {}: {err}", target.display()),
         })?;
+    invalidate_theme(&target);
+    if settings::current(&app).theme.as_deref() == Some(id.as_str()) {
+        settings::bump_generation();
+    }
+    settings::notify_settings_window(&app);
     Ok(Some(id))
 }
 
@@ -144,8 +232,11 @@ pub fn remove_theme<R: Runtime>(app: AppHandle<R>, id: String) -> Result<(), Str
         Lang::En => format!("could not remove {}: {err}", path.display()),
         Lang::Vi => format!("Không xoá được {}: {err}", path.display()),
     })?;
+    invalidate_theme(&path);
     if settings::current(&app).theme.as_deref() == Some(id.as_str()) {
         settings::clear_theme(&app)?;
+    } else {
+        settings::notify_settings_window(&app);
     }
     Ok(())
 }
@@ -153,23 +244,22 @@ pub fn remove_theme<R: Runtime>(app: AppHandle<R>, id: String) -> Result<(), Str
 /// The chosen theme as the page takes it: its CSS, and whether it wants
 /// Messenger's light colours in dark mode too.
 pub fn for_page<R: Runtime>(app: &AppHandle<R>, id: Option<&str>) -> serde_json::Value {
-    let Some(css) = id.and_then(|id| css(app, id)) else {
+    let Some(id) = id else {
         return serde_json::Value::Null;
     };
-    let light = header(&css, "mode").is_some_and(|mode| mode.eq_ignore_ascii_case("light"));
-    serde_json::json!({ "css": css, "light": light })
-}
-
-fn css<R: Runtime>(app: &AppHandle<R>, id: &str) -> Option<String> {
     if let Some((_, css)) = BUILT_IN.iter().find(|(built_in, _)| *built_in == id) {
-        return Some(css.to_string());
+        return serde_json::json!({ "css": css, "light": is_light(css) });
     }
     if !is_id(id) {
-        return None;
+        return serde_json::Value::Null;
     }
-    let css = fs::read_to_string(folder(app)?.join(format!("{id}.css"))).ok()?;
-    check(&css).ok()?;
-    Some(css)
+    let Some(path) = folder(app).map(|dir| dir.join(format!("{id}.css"))) else {
+        return serde_json::Value::Null;
+    };
+    let Some((css, light, _)) = load_custom_theme_with_cache(theme_cache(), &path) else {
+        return serde_json::Value::Null;
+    };
+    serde_json::json!({ "css": css, "light": light })
 }
 
 fn no_folder(lang: Lang) -> &'static str {
@@ -414,5 +504,42 @@ mod tests {
         assert_eq!(slug("Zalo Look (2)"), "zalo-look-2");
         assert_eq!(slug("Lục"), "lc");
         assert_eq!(slug("..."), "theme");
+    }
+
+    #[test]
+    fn caches_custom_theme_and_invalidates_on_change_or_remove() {
+        let dir =
+            std::env::temp_dir().join(format!("messa-theme-cache-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("custom.css");
+        let css_v1 = "/* fMess theme\n   name: One\n   mode: light\n*/\nbody { color: #111; }";
+        fs::write(&path, css_v1).unwrap();
+
+        let cache = Mutex::new(HashMap::new());
+        let first = load_custom_theme_with_cache(&cache, &path).expect("v1 should load");
+        assert_eq!(first, (css_v1.to_string(), true, false));
+
+        let second = load_custom_theme_with_cache(&cache, &path).expect("v1 should hit cache");
+        assert_eq!(second, (css_v1.to_string(), true, true));
+
+        // Overwrite with different length and mode -> cache miss with updated CSS.
+        let css_v2 = "body { color: #222; background: #000; }";
+        fs::write(&path, css_v2).unwrap();
+        let third = load_custom_theme_with_cache(&cache, &path).expect("v2 should reload");
+        assert_eq!(third, (css_v2.to_string(), false, false));
+
+        // Overwrite with disallowed @import -> rejected and evicted.
+        fs::write(&path, "@import 'https://evil.example/a.css';").unwrap();
+        assert_eq!(load_custom_theme_with_cache(&cache, &path), None);
+        assert!(!cache.lock().unwrap().contains_key(&path));
+
+        // Re-populate then delete -> returns None.
+        fs::write(&path, css_v1).unwrap();
+        assert!(load_custom_theme_with_cache(&cache, &path).is_some());
+        fs::remove_file(&path).unwrap();
+        assert_eq!(load_custom_theme_with_cache(&cache, &path), None);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

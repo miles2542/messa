@@ -57,12 +57,13 @@ pub fn create_main_window<R: Runtime>(
     let initial_url = Url::parse("about:blank").expect("about:blank is valid");
     #[cfg(not(windows))]
     let initial_url = messages_url();
+    let init_gen = settings::generation();
     let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(initial_url))
         .title(settings.app_name())
         .inner_size(1100.0, 760.0)
         .min_inner_size(420.0, 520.0)
         .visible(!(launched_at_login && settings.start_hidden))
-        .on_page_load(|window, payload| match payload.event() {
+        .on_page_load(move |window, payload| match payload.event() {
             PageLoadEvent::Started => {
                 if payload.url().as_str() == "about:blank" {
                     return;
@@ -76,7 +77,11 @@ pub fn create_main_window<R: Runtime>(
                 if payload.url().as_str() == "about:blank" {
                     return;
                 }
-                // The settings may have changed since the window opened.
+                // WebView2 replays the initialization_script baked at window creation
+                // on reloads, so re-apply only if page-visible settings changed since.
+                if settings::generation() == init_gen {
+                    return;
+                }
                 let settings = settings::current(window.app_handle());
                 let _ = window.eval(settings::page_settings_script(
                     window.app_handle(),

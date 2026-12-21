@@ -4,9 +4,11 @@
 //! Content-Security-Policy allows for fonts), so they need no installing.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+    time::SystemTime,
 };
 
 use base64::Engine;
@@ -44,11 +46,56 @@ pub struct FontFace {
 }
 
 /// What fMess reads in a font file.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct FileFace {
     family: String,
     weight: String,
     italic: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+}
+
+impl FileStamp {
+    fn of(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
+}
+
+#[derive(Clone)]
+struct CachedFont {
+    stamp: FileStamp,
+    face: FileFace,
+    /// Lazily populated base64 data URI so metadata scans avoid encoding unused fonts.
+    src: Option<String>,
+}
+
+static FONT_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedFont>>> = OnceLock::new();
+
+fn font_cache() -> &'static Mutex<HashMap<PathBuf, CachedFont>> {
+    FONT_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn invalidate_font(path: &Path) {
+    if let Ok(mut cache) = font_cache().lock() {
+        cache.remove(path);
+    }
+}
+
+fn font_data_uri(path: &Path, data: &[u8]) -> Option<String> {
+    let mime = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "otf" => "font/otf",
+        _ => "font/ttf",
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(data);
+    Some(format!("data:{mime};base64,{encoded}"))
 }
 
 /// Read the way the system's fonts are listed (fontdb), names in Mac Roman
@@ -83,18 +130,53 @@ fn folder<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|dir| dir.join("fonts"))
 }
 
-/// The added files with what is read in them.
+/// The added files with what is read in them, reusing cached metadata when unchanged.
 fn added<R: Runtime>(app: &AppHandle<R>) -> Vec<(PathBuf, FileFace)> {
-    let Some(entries) = folder(app).and_then(|dir| fs::read_dir(dir).ok()) else {
+    let Some(dir) = folder(app) else {
         return Vec::new();
     };
-    let mut files: Vec<_> = entries
-        .filter_map(|entry| {
-            let path = entry.ok()?.path();
-            let face = read_face(&fs::read(&path).ok()?)?;
-            Some((path, face))
-        })
-        .collect();
+    let mut cache = font_cache().lock().unwrap_or_else(|e| e.into_inner());
+    added_in_dir(&dir, &mut cache)
+}
+
+fn added_in_dir(dir: &Path, cache: &mut HashMap<PathBuf, CachedFont>) -> Vec<(PathBuf, FileFace)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        cache.retain(|path, _| path.parent() != Some(dir));
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(stamp) = FileStamp::of(&path) else {
+            continue;
+        };
+        seen.insert(path.clone());
+        let cached = match cache.get(&path) {
+            Some(entry) if entry.stamp == stamp => Some(entry.face.clone()),
+            _ => match fs::read(&path).ok().and_then(|data| read_face(&data)) {
+                Some(face) => {
+                    cache.insert(
+                        path.clone(),
+                        CachedFont {
+                            stamp,
+                            face: face.clone(),
+                            src: None,
+                        },
+                    );
+                    Some(face)
+                }
+                None => {
+                    cache.remove(&path);
+                    None
+                }
+            },
+        };
+        if let Some(face) = cached {
+            files.push((path, face));
+        }
+    }
+    cache.retain(|path, _| path.parent() != Some(dir) || seen.contains(path));
     files.sort_by(|(a, _), (b, _)| a.cmp(b));
     files
 }
@@ -107,29 +189,103 @@ fn families(font: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The @font-face rules the page needs for the Font setting: the added
-/// files of the families it names.
+/// files of the families it names. Reads each changed font file at most once.
 pub fn faces_for<R: Runtime>(app: &AppHandle<R>, font: Option<&str>) -> Vec<FontFace> {
     let Some(font) = font else {
         return Vec::new();
     };
+    let Some(dir) = folder(app) else {
+        return Vec::new();
+    };
+    let mut cache = font_cache().lock().unwrap_or_else(|e| e.into_inner());
+    faces_for_in_dir(&dir, Some(font), &mut cache)
+}
+
+fn faces_for_in_dir(
+    dir: &Path,
+    font: Option<&str>,
+    cache: &mut HashMap<PathBuf, CachedFont>,
+) -> Vec<FontFace> {
+    let Some(font) = font else {
+        return Vec::new();
+    };
     let wanted: Vec<_> = families(font).map(str::to_lowercase).collect();
-    added(app)
-        .into_iter()
-        .filter(|(_, face)| wanted.contains(&face.family.to_lowercase()))
-        .filter_map(|(path, face)| {
-            let mime = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-                "otf" => "font/otf",
-                _ => "font/ttf",
-            };
-            let data = base64::engine::general_purpose::STANDARD.encode(fs::read(&path).ok()?);
-            Some(FontFace {
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        cache.retain(|path, _| path.parent() != Some(dir));
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    let mut faces = Vec::new();
+    for path in paths {
+        let Some(stamp) = FileStamp::of(&path) else {
+            continue;
+        };
+        seen.insert(path.clone());
+        let (face, src) = match cache.get(&path) {
+            Some(entry) if entry.stamp == stamp => {
+                if !wanted.contains(&entry.face.family.to_lowercase()) {
+                    continue;
+                }
+                if let Some(src) = entry.src.clone() {
+                    (entry.face.clone(), Some(src))
+                } else {
+                    let face = entry.face.clone();
+                    let src = fs::read(&path)
+                        .ok()
+                        .and_then(|data| font_data_uri(&path, &data));
+                    if let Some(encoded) = src.clone() {
+                        if let Some(slot) = cache.get_mut(&path) {
+                            slot.src = Some(encoded);
+                        }
+                    }
+                    (face, src)
+                }
+            }
+            _ => {
+                let Some(data) = fs::read(&path).ok() else {
+                    cache.remove(&path);
+                    continue;
+                };
+                let Some(face) = read_face(&data) else {
+                    cache.remove(&path);
+                    continue;
+                };
+                let wanted_here = wanted.contains(&face.family.to_lowercase());
+                let src = if wanted_here {
+                    font_data_uri(&path, &data)
+                } else {
+                    None
+                };
+                cache.insert(
+                    path.clone(),
+                    CachedFont {
+                        stamp,
+                        face: face.clone(),
+                        src: src.clone(),
+                    },
+                );
+                if !wanted_here {
+                    continue;
+                }
+                (face, src)
+            }
+        };
+        if let Some(src) = src {
+            faces.push(FontFace {
                 family: face.family,
-                src: format!("data:{mime};base64,{data}"),
+                src,
                 weight: face.weight,
                 style: if face.italic { "italic" } else { "normal" },
-            })
-        })
-        .collect()
+            });
+        }
+    }
+    cache.retain(|path, _| path.parent() != Some(dir) || seen.contains(path));
+    faces
 }
 
 /// Sorted A to Z whatever the case, once each.
@@ -235,6 +391,7 @@ fn add_file(path: &Path, dir: &Path, lang: Lang) -> Result<String, String> {
         Lang::En => format!("could not save the font to {}: {err}", target.display()),
         Lang::Vi => format!("Không lưu được phông chữ vào {}: {err}", target.display()),
     })?;
+    invalidate_font(&target);
     Ok(face.family)
 }
 
@@ -250,6 +407,7 @@ pub fn remove_font<R: Runtime>(app: AppHandle<R>, family: String) -> Result<(), 
     }
     for path in by_family.remove(&family.to_lowercase()).unwrap_or_default() {
         fs::remove_file(&path).map_err(|err| err.to_string())?;
+        invalidate_font(&path);
     }
     refresh_page(&app);
     Ok(())
@@ -258,9 +416,11 @@ pub fn remove_font<R: Runtime>(app: AppHandle<R>, family: String) -> Result<(), 
 /// The page's @font-face rules follow the files even when the Font setting
 /// stays the same (a file added for the font already picked).
 fn refresh_page<R: Runtime>(app: &AppHandle<R>) {
+    settings::bump_generation();
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.eval(settings::page_settings_script(app, &settings::current(app)));
     }
+    settings::notify_settings_window(app);
 }
 
 #[cfg(test)]
@@ -358,5 +518,70 @@ mod tests {
         fs::write(&not_a_font, "not a font").unwrap();
         assert!(add_file(&not_a_font, &dir, Lang::En).is_err());
         fs::remove_dir_all(&from).unwrap();
+    }
+
+    #[test]
+    fn caches_font_metadata_and_lazy_data_uri_and_invalidates_on_change() {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        let fonts: Vec<PathBuf> = db
+            .faces()
+            .filter_map(|face| match &face.source {
+                fontdb::Source::File(path) if path.extension().is_some_and(|ext| ext == "ttf") => {
+                    Some(path.clone())
+                }
+                _ => None,
+            })
+            .filter(|path| fs::metadata(path).is_ok_and(|meta| meta.len() <= MAX_FILE))
+            .collect();
+        let size = |path: &PathBuf| fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        let pair: Vec<PathBuf> = fonts
+            .first()
+            .into_iter()
+            .chain(fonts.iter().find(|path| size(path) != size(&fonts[0])))
+            .cloned()
+            .collect();
+        let [first, second] = pair.as_slice() else {
+            return eprintln!("fewer than two .ttf system fonts: skipped");
+        };
+
+        let dir =
+            std::env::temp_dir().join(format!("messa-font-cache-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("Test.ttf");
+        fs::copy(first, &target).unwrap();
+
+        let mut cache = HashMap::new();
+        // Metadata scan caches FileFace with src still None (no base64 allocation yet).
+        let list = added_in_dir(&dir, &mut cache);
+        assert_eq!(list.len(), 1);
+        let family_a = list[0].1.family.clone();
+        assert!(cache.get(&target).unwrap().src.is_none());
+
+        // First faces_for populates cached src.
+        let faces = faces_for_in_dir(&dir, Some(&family_a), &mut cache);
+        assert_eq!(faces.len(), 1);
+        let cached_src = cache.get(&target).unwrap().src.clone().expect("src cached");
+        assert_eq!(faces[0].src, cached_src);
+
+        // Second faces_for reuses cached entry with identical data URI.
+        let faces_again = faces_for_in_dir(&dir, Some(&family_a), &mut cache);
+        assert_eq!(faces_again, faces);
+
+        // Overwrite with a different-sized font -> invalidates and updates metadata + src.
+        fs::copy(second, &target).unwrap();
+        let expected_b = read_face(&fs::read(&target).unwrap()).unwrap().family;
+        let updated = faces_for_in_dir(&dir, Some(&expected_b), &mut cache);
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].family, expected_b);
+        assert_ne!(updated[0].src, cached_src);
+
+        // Removing the file evicts it from the cache on the next scan.
+        fs::remove_file(&target).unwrap();
+        assert!(added_in_dir(&dir, &mut cache).is_empty());
+        assert!(!cache.contains_key(&target));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
