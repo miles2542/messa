@@ -38,11 +38,17 @@ impl TestEnv {
                 .expect("messenger-web.json is valid JSON");
         let obj = cap.as_object_mut().expect("capability is a JSON object");
         obj.remove("$schema");
-        obj.insert("identifier".into(), serde_json::json!("synthetic-messenger"));
+        obj.insert(
+            "identifier".into(),
+            serde_json::json!("synthetic-messenger"),
+        );
         obj.insert("local".into(), serde_json::json!(false));
         obj.insert("windows".into(), serde_json::json!(["main"]));
         let origin_pattern = format!("{}/*", self.url.origin().ascii_serialization());
-        obj.insert("remote".into(), serde_json::json!({ "urls": [origin_pattern] }));
+        obj.insert(
+            "remote".into(),
+            serde_json::json!({ "urls": [origin_pattern] }),
+        );
         serde_json::to_string(&cap).expect("synthetic capability serializes")
     }
 }
@@ -57,7 +63,10 @@ pub fn init_from_env() -> Option<&'static TestEnv> {
     let parsed = match parse_from_lookup(|k| std::env::var_os(k)) {
         Ok(Some(env)) => {
             if let Err(err) = fs::create_dir_all(&env.profile) {
-                eprintln!("[test-env] could not create MESSA_TEST_PROFILE {}: {err}", env.profile.display());
+                eprintln!(
+                    "[test-env] could not create MESSA_TEST_PROFILE {}: {err}",
+                    env.profile.display()
+                );
                 std::process::exit(EXIT_INVALID_TEST_ENV);
             }
             Some(env)
@@ -133,7 +142,10 @@ fn validate_url(raw: &str) -> Result<Url, String> {
     }
     let url = Url::parse(raw).map_err(|err| format!("invalid MESSA_TEST_URL '{raw}': {err}"))?;
     if url.scheme() != "http" {
-        return Err(format!("MESSA_TEST_URL scheme must be 'http', got '{}'", url.scheme()));
+        return Err(format!(
+            "MESSA_TEST_URL scheme must be 'http', got '{}'",
+            url.scheme()
+        ));
     }
     if url.host_str() != Some("127.0.0.1") {
         return Err(format!(
@@ -230,7 +242,9 @@ fn validate_profile(raw: &str, forbidden_roots: &[PathBuf]) -> Result<PathBuf, S
     }
     let path = PathBuf::from(raw);
     if !path.is_absolute() {
-        return Err(format!("MESSA_TEST_PROFILE must be an absolute path, got '{raw}'"));
+        return Err(format!(
+            "MESSA_TEST_PROFILE must be an absolute path, got '{raw}'"
+        ));
     }
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err("MESSA_TEST_PROFILE must not contain '..' components".into());
@@ -323,7 +337,9 @@ mod tests {
             ("MESSA_TEST_URL", "http://127.0.0.1:45678/messages/t/1"),
             ("MESSA_TEST_PROFILE", &profile),
         ]);
-        let env = parse_from_lookup(|k| valid.get(k).cloned()).unwrap().unwrap();
+        let env = parse_from_lookup(|k| valid.get(k).cloned())
+            .unwrap()
+            .unwrap();
         assert_eq!(env.account, "10001");
         assert!(env.aumid.is_none());
 
@@ -350,7 +366,10 @@ mod tests {
     #[test]
     fn strict_profile_account_and_aumid_validation() {
         let url = "http://127.0.0.1:45678/messages/";
-        let rel = map(&[("MESSA_TEST_URL", url), ("MESSA_TEST_PROFILE", "relative/dir")]);
+        let rel = map(&[
+            ("MESSA_TEST_URL", url),
+            ("MESSA_TEST_PROFILE", "relative/dir"),
+        ]);
         assert!(parse_from_lookup(|k| rel.get(k).cloned()).is_err());
 
         let appdata = if cfg!(windows) {
@@ -363,7 +382,10 @@ mod tests {
         } else {
             "/home/test/.local/share"
         };
-        let prod_roaming = Path::new(appdata).join(APP_IDENTIFIER).to_string_lossy().into_owned();
+        let prod_roaming = Path::new(appdata)
+            .join(APP_IDENTIFIER)
+            .to_string_lossy()
+            .into_owned();
         let prod_local_sub = Path::new(localappdata)
             .join(APP_IDENTIFIER)
             .join("sub")
@@ -384,7 +406,11 @@ mod tests {
         }
 
         let profile = temp_profile("opts");
-        let trav = format!("{profile}{}..{}x", std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR);
+        let trav = format!(
+            "{profile}{}..{}x",
+            std::path::MAIN_SEPARATOR,
+            std::path::MAIN_SEPARATOR
+        );
         let m_trav = map(&[("MESSA_TEST_URL", url), ("MESSA_TEST_PROFILE", &trav)]);
         assert!(parse_from_lookup(|k| m_trav.get(k).cloned()).is_err());
 
@@ -425,7 +451,10 @@ mod tests {
         ]);
         let env = parse_from_lookup(|k| ok.get(k).cloned()).unwrap().unwrap();
         assert_eq!(env.account, "424242");
-        assert_eq!(env.aumid.as_deref(), Some("io.github.miles2542.messa.smoke"));
+        assert_eq!(
+            env.aumid.as_deref(),
+            Some("io.github.miles2542.messa.smoke")
+        );
     }
 
     #[test]
@@ -449,7 +478,10 @@ mod tests {
         assert_eq!(cap["identifier"], "synthetic-messenger");
         assert_eq!(cap["local"], false);
         assert_eq!(cap["windows"], serde_json::json!(["main"]));
-        assert_eq!(cap["remote"]["urls"], serde_json::json!(["http://127.0.0.1:45678/*"]));
+        assert_eq!(
+            cap["remote"]["urls"],
+            serde_json::json!(["http://127.0.0.1:45678/*"])
+        );
         assert!(cap["permissions"]
             .as_array()
             .unwrap()

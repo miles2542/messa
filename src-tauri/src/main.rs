@@ -10,12 +10,12 @@ mod icon;
 mod links;
 mod menu;
 mod notify;
-mod recover;
 #[cfg(debug_assertions)]
 mod probe;
+mod recover;
+mod settings;
 #[cfg(debug_assertions)]
 mod test_env;
-mod settings;
 mod themes;
 mod webview;
 #[cfg(windows)]
@@ -71,7 +71,9 @@ fn main() {
                     // own window events then waited for that lock forever. Labels
                     // start again at popup-1 each run, so every call after the
                     // first one closed hung.
-                    .with_filter(move |label| !probe_mode && !label.starts_with(webview::POPUP_PREFIX))
+                    .with_filter(move |label| {
+                        !probe_mode && !label.starts_with(webview::POPUP_PREFIX)
+                    })
                     .build(),
             );
     }
@@ -79,8 +81,9 @@ fn main() {
     let mut context = tauri::generate_context!();
     #[cfg(debug_assertions)]
     if let Some(env) = test_env {
-        context.config_mut().app.app_directories_override =
-            Some(tauri::utils::config::AppDirectoriesOverride::Root(env.profile.clone()));
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(env.profile.clone()),
+        );
     }
     builder
         .plugin(
@@ -129,7 +132,9 @@ fn main() {
             if let Some(env) = test_env::active() {
                 handle.add_capability(env.capability_json())?;
             }
-            handle.set_theme(settings::messenger_theme(settings.messenger_dark_mode.as_deref()));
+            handle.set_theme(settings::messenger_theme(
+                settings.messenger_dark_mode.as_deref(),
+            ));
             webview::create_main_window(handle, &settings)?;
             menu::install(handle)?;
             icon::apply(handle);

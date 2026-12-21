@@ -30,7 +30,12 @@ pub fn check() -> bool {
     ));
     let title = wide(pick(lang, "Messa needs WebView2", "Messa cần WebView2"));
     unsafe {
-        let answer = MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONWARNING);
+        let answer = MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONWARNING,
+        );
         if answer == IDYES {
             ShellExecuteW(
                 std::ptr::null_mut(),

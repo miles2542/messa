@@ -22,7 +22,12 @@ pub fn restart_for_stuck_chats<R: Runtime>(app: AppHandle<R>, reason: String) ->
         eprintln!("[probe] suppressed restart: {reason}");
         return false;
     }
-    let Some(file) = app.path().app_data_dir().ok().map(|dir| dir.join("last-chats-restart")) else {
+    let Some(file) = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join("last-chats-restart"))
+    else {
         return false;
     };
     let now = SystemTime::now()
