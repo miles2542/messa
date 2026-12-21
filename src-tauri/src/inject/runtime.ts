@@ -23,6 +23,8 @@ export interface RuntimeEnv {
   loc?: Location;
 }
 
+export type CurrentUserReadyListener = (userId: string, name: string) => void;
+
 export interface Runtime {
   readonly win: Window;
   readonly doc: Document;
@@ -45,6 +47,10 @@ export interface Runtime {
   readonly installDebugInstrumentation: () => void;
   readonly pushError: (entry: string) => void;
   readonly currentUserId: () => string | null;
+  readonly setSawFacebookLoader: (saw: boolean) => void;
+  readonly setCurrentUserRegistered: (registered: boolean) => void;
+  readonly setCurrentUserData: (userId: string, name: string) => void;
+  readonly onCurrentUserReady: (listener: CurrentUserReadyListener) => () => void;
   readonly serverNow: () => number;
   readonly loadModules: (names: string[]) => Promise<void>;
   readonly pause: (ms: number) => Promise<void>;
@@ -233,12 +239,61 @@ export function createRuntime(env: RuntimeEnv = {}): Runtime {
     };
   };
 
-  const currentUserId = (): string | null => {
+  let sawFacebookLoader = false;
+  let currentUserRegistered = false;
+  let currentUserDefined = false;
+  let currentUserData: { userId: string; name: string } | null = null;
+  const currentUserListeners = new Set<CurrentUserReadyListener>();
+
+  const readCurrentUserIdFromRequire = (): string | null => {
     try {
-      return win.require?.('CurrentUserInitialData')?.USER_ID || null;
+      const mod = win.require?.('CurrentUserInitialData');
+      const rawId = mod?.USER_ID ?? mod?.default?.USER_ID;
+      return rawId === undefined || rawId === null || rawId === '' ? null : String(rawId);
     } catch {
       return null;
     }
+  };
+
+  // Avoid calling require('CurrentUserInitialData') after __d is live but before it is registered,
+  // which triggers Facebook's ErrorUtils three times during cold boot.
+  const currentUserId = (): string | null => {
+    if (!sawFacebookLoader || currentUserDefined || currentUserRegistered) {
+      const fresh = readCurrentUserIdFromRequire();
+      if (fresh !== null) return fresh;
+      if (!sawFacebookLoader) return null;
+    }
+    return currentUserData?.userId || null;
+  };
+
+  const setSawFacebookLoader = (saw: boolean): void => {
+    sawFacebookLoader = saw;
+  };
+
+  const setCurrentUserRegistered = (registered: boolean): void => {
+    currentUserRegistered = registered;
+  };
+
+  const setCurrentUserData = (userId: string, name: string): void => {
+    const changed =
+      !currentUserDefined ||
+      !currentUserData ||
+      currentUserData.userId !== userId ||
+      currentUserData.name !== name;
+    currentUserDefined = true;
+    currentUserData = { userId, name };
+    if (!changed) return;
+    for (const listener of [...currentUserListeners]) listener(userId, name);
+  };
+
+  const onCurrentUserReady = (listener: CurrentUserReadyListener): (() => void) => {
+    currentUserListeners.add(listener);
+    if (currentUserDefined && currentUserData) {
+      listener(currentUserData.userId, currentUserData.name);
+    }
+    return () => {
+      currentUserListeners.delete(listener);
+    };
   };
 
   const serverNow = (): number => {
@@ -307,6 +362,10 @@ export function createRuntime(env: RuntimeEnv = {}): Runtime {
     installDebugInstrumentation,
     pushError,
     currentUserId,
+    setSawFacebookLoader,
+    setCurrentUserRegistered,
+    setCurrentUserData,
+    onCurrentUserReady,
     serverNow,
     loadModules,
     pause,

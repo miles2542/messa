@@ -87,7 +87,7 @@ function boot(): void {
   });
 
   // 1. Splash screen
-  installSplash(rt, { isPinnedReady: () => pinnedSplashReady() });
+  const splash = installSplash(rt, { isPinnedReady: () => pinnedSplashReady() });
 
   // 2. Facebook module loader hook (synchronous __d interception)
   installFacebookModules(rt, {
@@ -196,9 +196,11 @@ function boot(): void {
   const pinned = createPinnedChatsController(rt, {
     enabled: showPinnedChats,
     onChatsPage: routes.onChatsPage,
+    onSplashReadyChange: () => splash.notifyReady(),
   });
   pinnedSplashReady = pinned.splashReady;
   wrapPinnedFactory = pinned.wrapFactory;
+  rt.onCurrentUserReady(() => pinned.onCurrentUserReady());
 
   // 16. Account button & menu
   const account = installAccount(rt, {

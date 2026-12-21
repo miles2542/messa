@@ -35,6 +35,7 @@ export interface PinnedMenuSpec {
 export interface PinnedChatsDeps {
   enabled: boolean;
   onChatsPage: () => boolean;
+  onSplashReadyChange?: () => void;
   ElementCtor?: typeof Element;
   NodeCtor?: typeof Node;
   KeyboardEventCtor?: typeof KeyboardEvent;
@@ -44,6 +45,7 @@ export interface PinnedChatsDeps {
 export interface PinnedChatsController {
   readonly active: boolean;
   splashReady: () => boolean;
+  onCurrentUserReady: () => void;
   wrapFactory: (factory: (...args: unknown[]) => unknown) => (...args: unknown[]) => unknown;
   applySettings: () => void;
   // Internal testing hooks present only when active:
@@ -232,6 +234,7 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
     return {
       active: false,
       splashReady: () => true,
+      onCurrentUserReady: () => {},
       wrapFactory: (factory) => factory,
       applySettings: () => {},
     };
@@ -333,6 +336,9 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
 
   let refreshOpenMenuIfNeeded = (): void => {};
   let resetMenuUi = (): void => {};
+  const notifySplashReady = (): void => {
+    deps.onSplashReadyChange?.();
+  };
 
   const scheduleAccountRetry = (): void => {
     if (accountRetryTimer || accountRetryAttempts >= MAX_ACCOUNT_RETRY_ATTEMPTS || isExplicitlyLoggedOut()) return;
@@ -374,6 +380,7 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
           session.local = normalizeAccountPins(resp.chats);
           emitSnapshot(false);
           refreshOpenMenuIfNeeded();
+          notifySplashReady();
           return;
         }
       }
@@ -423,10 +430,12 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
       }
       if (rows.length > 0 || !serverSyncSubscribed) {
         session.serverSettled = true;
+        notifySplashReady();
       }
     } catch {
       if (gen === serverReadGen && session === currentSession) {
         session.serverSettled = true;
+        notifySplashReady();
       }
     } finally {
       if (gen === serverReadGen) {
@@ -445,6 +454,7 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
     if (!serverDb || !serverReQL) {
       if (serverSyncAttempts >= MAX_SYNC_ATTEMPTS && !serverSyncConnecting) {
         session.serverSettled = true;
+        notifySplashReady();
         return;
       }
       void startServerPinnedSync();
@@ -643,6 +653,7 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
       }, delay);
     } else if (currentSession && !currentSession.serverSettled) {
       currentSession.serverSettled = true;
+      notifySplashReady();
     }
   };
 
@@ -902,10 +913,12 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
         if (!renderSession) return;
         const id = pin.id;
         renderSession.settledRows.set(id, (renderSession.settledRows.get(id) ?? 0) + 1);
+        notifySplashReady();
         return () => {
           const next = (renderSession.settledRows.get(id) ?? 0) - 1;
           if (next > 0) renderSession.settledRows.set(id, next);
           else renderSession.settledRows.delete(id);
+          notifySplashReady();
         };
       }, [pin.id, renderSession]);
       if (!thread || !complete(thread)) return h(FallbackRow, { pin });
@@ -1558,6 +1571,10 @@ export function createPinnedChatsController(rt: Runtime, deps: PinnedChatsDeps):
   return {
     active: true,
     splashReady,
+    onCurrentUserReady: () => {
+      reconcileAccount();
+      notifySplashReady();
+    },
     wrapFactory,
     applySettings,
     pinnedStore,
