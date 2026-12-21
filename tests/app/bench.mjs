@@ -213,7 +213,7 @@ const measurePhase = async (fn) => {
 
 const afterNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null);
 
-// Safe DOM unread check matching 14-notifications.js hidden-text logic.
+// Safe DOM unread check matching features/notifications.ts hidden-text logic.
 const rowTexts = (row) => {
   const texts = [];
   const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);

@@ -1,6 +1,6 @@
 // Debug builds only: probe env/CLI parsing, report persistence, path
 // validation, logging redaction, and injected script builders.
-// Accepts MESSA_* env vars with FMESS_* fallback:
+// Accepts MESSA_* env vars:
 //   MESSA_PROBE=<file.js>            async function body (may await, must return)
 //   MESSA_PROBE_STEPS=<steps.json>   ordered multi-window steps JSON array
 //   MESSA_PROBE_WINDOW=main|settings target window for single-script probe (default "main")
@@ -121,7 +121,7 @@ fn env_raw_from<F>(suffix: &str, lookup: F) -> Option<OsString>
 where
     F: Fn(&str) -> Option<OsString>,
 {
-    lookup(&format!("MESSA_{suffix}")).or_else(|| lookup(&format!("FMESS_{suffix}")))
+    lookup(&format!("MESSA_{suffix}"))
 }
 
 pub(crate) fn env_string_from<F>(suffix: &str, lookup: F) -> Option<String>

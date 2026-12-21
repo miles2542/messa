@@ -1,5 +1,5 @@
-name: Idea / Góp ý tính năng
-description: Something fMess could do / Điều fMess nên có
+name: Feature request / Đề xuất tính năng
+description: Something Messa could do better / Điều Messa nên làm tốt hơn
 labels: [enhancement]
 body:
   - type: markdown
@@ -9,21 +9,24 @@ body:
         Viết tiếng Việt hay tiếng Anh đều được.
 
   - type: textarea
-    id: idea
+    id: problem
     attributes:
-      label: What would you like? / Bạn muốn có gì?
+      label: What would it help with? / Nó giúp giải quyết điều gì?
+      description: |
+        What feels slow, awkward, or missing today?
+        Hiện tại điều gì đang chậm, bất tiện, hoặc còn thiếu?
     validations:
       required: true
 
   - type: textarea
-    id: why
+    id: idea
     attributes:
-      label: What would it help with? / Nó giúp được gì cho bạn?
+      label: What would you like? / Bạn muốn có gì?
       description: |
-        What you do today without it, or what the old Messenger app did.
-        Hiện giờ thiếu nó bạn phải làm sao, hoặc app Messenger cũ từng làm thế nào.
+        Describe the behavior you'd like to see (keyboard shortcut, layout, setting, etc.).
+        Mô tả cách bạn muốn tính năng hoạt động (phím tắt, giao diện, cài đặt, v.v.).
     validations:
-      required: false
+      required: true
 
   - type: dropdown
     id: os
@@ -31,8 +34,8 @@ body:
       label: Operating system / Hệ điều hành
       multiple: true
       options:
-        - macOS
-        - Windows
-        - Linux
+        - Windows 11
+        - Windows 10
+        - Linux (best-effort)
     validations:
       required: false

@@ -1,5 +1,5 @@
 //! Settings › Font (#42): the fonts the system has, to pick from, and fonts
-//! added from a .ttf or .otf file, which fMess keeps in its data folder and
+//! added from a .ttf or .otf file, which Messa keeps in its data folder and
 //! hands the page as @font-face rules (data: URLs, which Facebook's
 //! Content-Security-Policy allows for fonts), so they need no installing.
 
@@ -45,7 +45,7 @@ pub struct FontFace {
     style: &'static str,
 }
 
-/// What fMess reads in a font file.
+/// What Messa reads in a font file.
 #[derive(Clone, Debug, PartialEq)]
 struct FileFace {
     family: String,
@@ -496,7 +496,7 @@ mod tests {
         let [first, second] = fonts.as_slice() else {
             return eprintln!("fewer than two .ttf system fonts: skipped");
         };
-        let from = std::env::temp_dir().join(format!("fmess-font-test-{}", std::process::id()));
+        let from = std::env::temp_dir().join(format!("messa-font-test-{}", std::process::id()));
         let dir = from.join("fonts");
         fs::create_dir_all(from.join("a")).unwrap();
         fs::create_dir_all(from.join("b")).unwrap();

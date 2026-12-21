@@ -460,7 +460,7 @@
     darkMode: 'Chế độ tối',
     darkModeHint: 'Giao diện của Messenger. Tự động là theo hệ thống.',
   };
-  // fMess passes its language before the page loads (webview.rs), so the
+  // Messa passes its language before the page loads (webview.rs), so the
   // window opens in it; the settings say it again (render).
   let lang = window.__fmessLang ?? 'en';
   const say = (en, vi) => (lang === 'vi' ? vi : en);
@@ -514,7 +514,7 @@
     renderMessenger(view.messenger);
   }
 
-  // Messenger's own Preferences, reported by fMess's window; changes go back
+  // Messenger's own Preferences, reported by Messa's window; changes go back
   // through it.
   const prefInputs = [...document.querySelectorAll('[data-pref]')];
   const pref = (name) => document.querySelector(`[data-pref="${name}"]`);
@@ -555,7 +555,7 @@
     button.addEventListener('click', () => invoke('open_messenger_preferences', { section: button.dataset.open || null }));
   }
 
-  // Themes: Messenger's own look, then those fMess has (themes.rs), each a
+  // Themes: Messenger's own look, then those Messa has (themes.rs), each a
   // card with a small chat window in its colours.
   const messengerPreview = () =>
     matchMedia('(prefers-color-scheme: dark)').matches

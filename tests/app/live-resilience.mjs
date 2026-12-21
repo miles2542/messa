@@ -201,7 +201,7 @@ async function runSynthetic() {
   const fixture = await startFixtureServer({ port: 0, host: '127.0.0.1' });
   const proxy = await startResilienceProxy({ allowControlRoutes: true });
 
-  // Phase 1 triggers 19-recover.js via triggerErrorScreen() and returns 'again'
+  // Phase 1 triggers features/recover.ts via triggerErrorScreen() and returns 'again'
   // so probe.rs waits for the page's own location.reload() (after settledMs=30s).
   // Phase 2 verifies reload completion, chat rows intact, restart suppression,
   // and proxy cut/restore fetch resilience.
@@ -228,7 +228,7 @@ const prev = JSON.parse(savedRaw);
 sessionStorage.removeItem(STATE_KEY);
 
 const timeOrigin1 = performance.timeOrigin;
-assert(Math.abs(timeOrigin1 - prev.timeOrigin0) > 0.001, '19-recover.js did not trigger reload (timeOrigin unchanged)');
+assert(Math.abs(timeOrigin1 - prev.timeOrigin0) > 0.001, 'features/recover.ts did not trigger reload (timeOrigin unchanged)');
 
 const rowsAfter = document.querySelectorAll('[role="grid"] [role="row"]').length;
 assert(rowsAfter === prev.rowsBefore, 'chat row count changed after recovery reload: ' + prev.rowsBefore + ' -> ' + rowsAfter);

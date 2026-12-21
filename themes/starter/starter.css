@@ -9,7 +9,7 @@
    The five preview colours draw the theme's card in Settings: the bar at the
    left, the chat list, the chat, your messages, theirs.
    A theme is CSS only: no @import, and no url() other than data: ones.
-   What else a theme can hook into: .claude/skills/fmess-theme/hooks.md. */
+   What else a theme can hook into: themes/docs/hooks.md (../docs/hooks.md). */
 
 /* The theme's colours, light and, while Messenger is dark, dark. Every rule
    below uses only these, so dark mode is just the second block. */

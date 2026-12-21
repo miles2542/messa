@@ -1,7 +1,7 @@
 use tauri::{AppHandle, Runtime, Url};
 use tauri_plugin_opener::OpenerExt;
 
-/// Hosts that stay inside fMess. Everything else opens in the default browser.
+/// Hosts that stay inside Messa. Everything else opens in the default browser.
 const APP_HOSTS: &[&str] = &[
     "messenger.com",
     "facebook.com",
@@ -13,12 +13,12 @@ const APP_HOSTS: &[&str] = &[
 /// Facebook routes outgoing links through a tracking redirect: `l.php?u=<target>`.
 const LINK_SHIM_HOSTS: &[&str] = &["l.messenger.com", "l.facebook.com", "lm.facebook.com"];
 
-/// Pages a popup may show inside fMess: chats, their photo/video viewer and
+/// Pages a popup may show inside Messa: chats, their photo/video viewer and
 /// the call windows they start. The rest of Facebook (reels, posts, profiles)
-/// opens in the browser. Keep in step with IN_APP_PATHS in inject/06-routes.js.
+/// opens in the browser. Keep in step with IN_APP_PATHS in inject/features/routes.ts.
 const IN_APP_PATHS: &[&str] = &["/messages", "/messenger_media", "/groupcall", "/videocall"];
 
-/// Whether a `window.open()` popup stays inside fMess.
+/// Whether a `window.open()` popup stays inside Messa.
 pub fn opens_in_app(url: &Url) -> bool {
     if url.scheme() == "about" {
         // window.open() with no URL, filled in by the page afterwards.

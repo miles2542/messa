@@ -20,7 +20,7 @@ use crate::{
     MAIN_WINDOW,
 };
 
-/// fMess's own preferences. Account settings (active status, sounds, dark
+/// Messa's own preferences. Account settings (active status, sounds, dark
 /// mode) stay in Facebook's Preferences, which sync with the phone app.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -31,7 +31,7 @@ pub struct Settings {
     /// Show the sender and text; otherwise just "New message".
     pub notification_preview: bool,
     pub badge: bool,
-    /// Closing the window keeps fMess running; otherwise it quits.
+    /// Closing the window keeps Messa running; otherwise it quits.
     pub close_to_tray: bool,
     pub zoom: f64,
     /// Don't let people see that you're typing.
@@ -44,13 +44,13 @@ pub struct Settings {
     /// Windows set up in English nearly every Vietnamese word is underlined.
     pub spell_check: bool,
     /// Messenger's dark mode as last reported (ENABLED, DISABLED, USE_SYSTEM),
-    /// so fMess starts in the right colours before the page has loaded.
+    /// so Messa starts in the right colours before the page has loaded.
     pub messenger_dark_mode: Option<String>,
     /// The chosen theme (see themes.rs); none shows Messenger as it is.
     pub theme: Option<String>,
     /// The app's icon shows the theme's (see icon.rs).
     pub theme_icon: bool,
-    /// The name on fMess's windows, tray and notifications; none is "fMess".
+    /// The name on Messa's windows, tray and notifications; none is "Messa".
     pub app_name: Option<String>,
     /// The font Messenger's text is set in, over the theme's; none keeps
     /// Facebook's (or the theme's). Several can be given, comma-separated.
@@ -65,7 +65,7 @@ pub struct Settings {
     /// merged in the page with Messenger's server-synced mobile pins.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub pinned_chats: BTreeMap<String, AccountPinnedChats>,
-    /// fMess's own language, "en" or "vi"; none follows the system (i18n.rs).
+    /// Messa's own language, "en" or "vi"; none follows the system (i18n.rs).
     pub language: Option<String>,
 }
 
@@ -451,7 +451,7 @@ pub fn sync_messenger_prefs<R: Runtime>(
         .unwrap()
         .replace(prefs.clone());
     if !matches!(previous_prefs.as_ref(), Some(prev) if prev.dark_mode == prefs.dark_mode) {
-        // fMess's windows (Settings, title bars, menus) look like Messenger.
+        // Messa's windows (Settings, title bars, menus) look like Messenger.
         app.set_theme(messenger_theme(Some(&prefs.dark_mode)));
     }
     let dark_mode_changed =
@@ -575,7 +575,7 @@ pub fn set_messenger_pref<R: Runtime>(
         )
     })?;
     if let ("darkMode", Some(mode)) = (name.as_str(), value.as_str()) {
-        // Recolour fMess's windows together with the page, not after it reports.
+        // Recolour Messa's windows together with the page, not after it reports.
         app.set_theme(messenger_theme(Some(mode)));
     }
     let call = serde_json::to_string(&(name, value)).expect("JSON serializes");
@@ -584,7 +584,7 @@ pub fn set_messenger_pref<R: Runtime>(
         .map_err(|err| err.to_string())
 }
 
-/// Opens Messenger's own Preferences in fMess's window, or its Active Status
+/// Opens Messenger's own Preferences in Messa's window, or its Active Status
 /// page, for what the Settings window leaves to it.
 #[tauri::command]
 pub fn open_messenger_preferences<R: Runtime>(app: AppHandle<R>, section: Option<String>) {
@@ -803,7 +803,7 @@ fn save<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> Result<(), Strin
     })
 }
 
-/// Writes the file beside itself, then moves it over the old one: if fMess
+/// Writes the file beside itself, then moves it over the old one: if Messa
 /// stops halfway, the old file is still whole (moving replaces the file on
 /// Windows too).
 fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -824,7 +824,7 @@ mod tests {
 
     #[test]
     fn writes_settings_whole() {
-        let dir = std::env::temp_dir().join(format!("fmess-settings-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("messa-settings-test-{}", std::process::id()));
         let path = dir.join("settings.json");
         write_whole(&path, b"{\"zoom\": 1.0}").unwrap();
         write_whole(&path, b"{\"zoom\": 1.25}").unwrap();

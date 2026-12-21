@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: fMess website / Trang fMess
-    url: https://fmess.app
-    about: Downloads and what fMess can do / Tải về và các tính năng của fMess
+  - name: Messa repository / Kho mã nguồn Messa
+    url: https://github.com/miles2542/messa
+    about: Source code, issues, and Windows releases / Mã nguồn, lỗi và bản phát hành Windows

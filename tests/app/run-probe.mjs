@@ -212,7 +212,7 @@ function parseArgs(argv) {
 function buildSanitizedEnv(opts, outPath, runId) {
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (key.startsWith('FMESS_') || key.startsWith('MESSA_')) continue;
+    if (key.startsWith('MESSA_')) continue;
     if (
       key.toUpperCase() === 'WEBVIEW2_USER_DATA_FOLDER' ||
       key.toUpperCase() === 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'

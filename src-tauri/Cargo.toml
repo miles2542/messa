@@ -2,7 +2,7 @@
 name = "messa"
 version = "0.1.39"
 description = "Unofficial desktop client for Messenger on the web"
-authors = ["toanbku"]
+authors = ["Miles", "toanbku"]
 license = "MIT"
 edition = "2021"
 rust-version = "1.80"
@@ -23,7 +23,7 @@ base64 = "0.21"
 # Already part of Tauri: reads a theme the way the browser will.
 cssparser = "0.37"
 tauri-plugin-dialog = "2.7.3"
-# The system's preferred language, for fMess's own words (see i18n.rs).
+# The system's preferred language, for Messa's own words (see i18n.rs).
 sys-locale = "0.3"
 # Settings › Font: the fonts the system has, and the names in a font file.
 fontdb = "0.24"

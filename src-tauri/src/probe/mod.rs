@@ -1121,15 +1121,21 @@ mod tests {
         assert_eq!(parse_bool(""), Some(false));
         assert_eq!(parse_bool("maybe"), None);
 
-        // MESSA_* overrides FMESS_* even when explicitly false.
+        // Legacy FMESS_* keys are ignored.
+        let m = lookup_map(&[("FMESS_NO_INJECT", "1")]);
+        assert_eq!(env_bool_from("NO_INJECT", |k| m.get(k).cloned()), None);
+
         let m = lookup_map(&[("FMESS_NO_INJECT", "1"), ("MESSA_NO_INJECT", "0")]);
         assert_eq!(
             env_bool_from("NO_INJECT", |k| m.get(k).cloned()),
             Some(false)
         );
 
-        // Legacy fallback when MESSA_* is absent.
         let m = lookup_map(&[("FMESS_PROBE", "p.js")]);
+        assert!(ProbeConfig::from_lookup(|k| m.get(k).cloned()).is_none());
+
+        // Legacy mode defaults when MESSA_PROBE is set without output.
+        let m = lookup_map(&[("MESSA_PROBE", "p.js")]);
         let cfg = ProbeConfig::from_lookup(|k| m.get(k).cloned()).unwrap();
         assert_eq!(cfg.ready_mode, ReadyMode::Legacy);
         assert_eq!(cfg.delay_secs, 15.0);

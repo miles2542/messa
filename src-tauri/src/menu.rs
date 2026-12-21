@@ -134,7 +134,7 @@ pub fn show_account_menu<R: Runtime>(
             &MenuItem::with_id(app, LOG_OUT, t("Log Out", "Đăng xuất"), true, None::<&str>)?,
         ],
     )?;
-    // The page measures in CSS pixels, which fMess's zoom setting scales.
+    // The page measures in CSS pixels, which Messa's zoom setting scales.
     let zoom = settings::current(app).zoom;
     window.popup_menu_at(&menu, LogicalPosition::new(x * zoom, y * zoom))
 }
