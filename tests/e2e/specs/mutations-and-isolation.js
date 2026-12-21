@@ -72,6 +72,23 @@ await t.sleep(300);
 const cspViolations = window.__fixture?.state?.cspViolations || [];
 assert(cspViolations.length === 0, `unexpected CSP violations: ${JSON.stringify(cspViolations)}`);
 
+// Verify inherited user-select behavior without universal body * rules.
+const listRow = document.querySelector('[role="grid"] [role="row"]');
+assert(listRow, 'chat list row missing');
+const listRowLabel = listRow.querySelector('[dir="auto"]') || listRow;
+const msgTextEl = document.querySelector('[role="log"] [dir="auto"]');
+assert(msgTextEl, 'message bubble [dir="auto"] missing');
+const userSelect = {
+  body: getComputedStyle(document.body).userSelect,
+  listRow: getComputedStyle(listRowLabel).userSelect,
+  message: getComputedStyle(msgTextEl).userSelect,
+  composer: getComputedStyle(textbox).userSelect,
+};
+assert(userSelect.body === 'none', `expected body user-select: none, got ${userSelect.body}`);
+assert(userSelect.listRow === 'none', `expected chat list row user-select: none, got ${userSelect.listRow}`);
+assert(userSelect.message === 'text', `expected message bubble user-select: text, got ${userSelect.message}`);
+assert(userSelect.composer === 'text', `expected composer user-select: text, got ${userSelect.composer}`);
+
 // Check CDP Performance.getMetrics via __messaTest helper.
 const metrics = await t.perfMetrics('mutations-and-isolation');
 assert(metrics && typeof metrics.Nodes === 'number' && metrics.Nodes > 0, `invalid CDP perf metrics: ${JSON.stringify(metrics)}`);
@@ -84,6 +101,7 @@ return {
   notificationTitle: notifTitle,
   notificationTag: notif.tag,
   cspViolationCount: cspViolations.length,
+  userSelect,
   perfNodes: metrics.Nodes,
   perfJsHeapBytes: metrics.JSHeapUsedSize ?? null,
   preludeHash: hash1,
