@@ -81,8 +81,8 @@ test('createWorktree creates worktree, links untracked .agents, resolves main ro
     git(repo, ['add', 'README.md']);
     git(repo, ['commit', '-m', 'init']);
 
-    // Exclude .agents locally and populate a sentinel file
-    fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '\n.agents/\n');
+    // Exclude .agents locally (no trailing slash so POSIX symlinks match too)
+    fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), '\n/.agents\n');
     const skillFile = path.join(repo, '.agents', 'skills', 'demo', 'SKILL.md');
     fs.mkdirSync(path.dirname(skillFile), { recursive: true });
     fs.writeFileSync(skillFile, 'sentinel skill\n');
@@ -92,8 +92,8 @@ test('createWorktree creates worktree, links untracked .agents, resolves main ro
       parseArgs(['feat/one', '--path', wt1, '--no-fetch', '--skip-install']),
       repo,
     );
-    assert.equal(fs.realpathSync(res1.repoRoot), fs.realpathSync(repo));
-    assert.equal(fs.realpathSync(res1.worktreePath), fs.realpathSync(wt1));
+    assert.equal(fs.realpathSync.native(res1.repoRoot), fs.realpathSync.native(repo));
+    assert.equal(fs.realpathSync.native(res1.worktreePath), fs.realpathSync.native(wt1));
     assert.equal(res1.branch, 'feat/one');
     assert.equal(res1.base, 'main');
     assert.deepEqual(res1.linked, ['.agents']);
@@ -101,7 +101,7 @@ test('createWorktree creates worktree, links untracked .agents, resolves main ro
     assert.equal(git(wt1, ['status', '--porcelain']), '', 'linked .agents must stay git-ignored');
 
     // Invoking from inside wt1 still resolves the main repo root and links .agents into wt2
-    assert.equal(fs.realpathSync(resolveMainRepoRoot(wt1)), fs.realpathSync(repo));
+    assert.equal(fs.realpathSync.native(resolveMainRepoRoot(wt1)), fs.realpathSync.native(repo));
     const wt2 = path.join(tmp, 'wt-2');
     const res2 = createWorktree(
       parseArgs(['feat/two', '--path', wt2, '--no-fetch', '--skip-install']),
