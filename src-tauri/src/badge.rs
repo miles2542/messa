@@ -37,20 +37,38 @@ fn show<R: Runtime>(window: &WebviewWindow<R>, count: i64) {
 /// Windows has no numeric taskbar badge; show a red dot overlay instead.
 #[cfg(target_os = "windows")]
 fn show<R: Runtime>(window: &WebviewWindow<R>, count: i64) {
-    let _ = window.set_overlay_icon((count > 0).then(red_dot));
+    use std::sync::atomic::AtomicBool;
+    static OVERLAY_SHOWN: AtomicBool = AtomicBool::new(false);
+
+    let want = count > 0;
+    if OVERLAY_SHOWN.load(Ordering::Relaxed) == want {
+        return;
+    }
+    if window.set_overlay_icon(want.then(red_dot)).is_ok() {
+        OVERLAY_SHOWN.store(want, Ordering::Relaxed);
+    }
 }
 
 #[cfg(target_os = "windows")]
 fn red_dot() -> tauri::image::Image<'static> {
+    use std::sync::OnceLock;
+    static PIXELS: OnceLock<Vec<u8>> = OnceLock::new();
     const SIZE: u32 = 16;
-    let center = (SIZE as f32 - 1.0) / 2.0;
-    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let distance = ((x as f32 - center).powi(2) + (y as f32 - center).powi(2)).sqrt();
-            let alpha = ((center + 0.5 - distance).clamp(0.0, 1.0) * 255.0) as u8;
-            rgba.extend_from_slice(&[0xE5, 0x39, 0x35, alpha]);
-        }
-    }
-    tauri::image::Image::new_owned(rgba, SIZE, SIZE)
+
+    let rgba: &'static [u8] = PIXELS
+        .get_or_init(|| {
+            let center = (SIZE as f32 - 1.0) / 2.0;
+            let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+            for y in 0..SIZE {
+                for x in 0..SIZE {
+                    let distance =
+                        ((x as f32 - center).powi(2) + (y as f32 - center).powi(2)).sqrt();
+                    let alpha = ((center + 0.5 - distance).clamp(0.0, 1.0) * 255.0) as u8;
+                    rgba.extend_from_slice(&[0xE5, 0x39, 0x35, alpha]);
+                }
+            }
+            rgba
+        })
+        .as_slice();
+    tauri::image::Image::new(rgba, SIZE, SIZE)
 }
