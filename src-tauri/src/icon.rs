@@ -5,15 +5,22 @@
 //! Only while Messa runs, on its windows, taskbar button and tray; Start and
 //! app launchers keep the icon it was installed with.
 
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+};
 
 use tauri::{image::Image, AppHandle, Manager, Runtime, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
     i18n::{self, pick, Lang},
-    settings,
+    settings::{self, Settings},
 };
+
+static DEFAULT_SPLASH_LOGO: OnceLock<String> = OnceLock::new();
+static CUSTOM_SPLASH_LOGO: Mutex<Option<Option<String>>> = Mutex::new(None);
 
 /// Larger than any icon needs to be. The picture also goes into the script of
 /// every page load, for the loading screen, so it must stay small.
@@ -41,12 +48,69 @@ fn custom_path<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     Some(app.path().app_config_dir().ok()?.join("app-icon"))
 }
 
+/// Whether settings select an icon different from the bundled default.
+pub fn has_override(settings: &Settings) -> bool {
+    settings.custom_icon
+        || (settings.theme_icon
+            && matches!(
+                settings.theme.as_deref(),
+                Some("zalo" | "whatsapp" | "teams")
+            ))
+}
+
 /// The chosen picture, while one is chosen and can still be read.
 pub fn custom<R: Runtime>(app: &AppHandle<R>) -> Option<Vec<u8>> {
     settings::current(app)
         .custom_icon
         .then(|| fs::read(custom_path(app)?).ok())
         .flatten()
+}
+
+fn data_uri(bytes: &[u8]) -> String {
+    use base64::Engine;
+
+    let mime = if bytes.starts_with(&[0, 0, 1, 0]) {
+        "image/x-icon"
+    } else {
+        "image/png"
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    format!("data:{mime};base64,{encoded}")
+}
+
+fn invalidate_splash_cache() {
+    if let Ok(mut guard) = CUSTOM_SPLASH_LOGO.lock() {
+        *guard = None;
+    }
+}
+
+/// Cached data URI for the loading-screen logo. Custom icons are read and
+/// encoded once until changed or reset in Settings.
+pub fn splash_logo_data_uri<R: Runtime>(app: &AppHandle<R>, custom_icon: bool) -> String {
+    if custom_icon {
+        if let Ok(guard) = CUSTOM_SPLASH_LOGO.lock() {
+            if let Some(cached) = guard.as_ref() {
+                if let Some(uri) = cached {
+                    return uri.clone();
+                }
+                return DEFAULT_SPLASH_LOGO
+                    .get_or_init(|| data_uri(icon(None)))
+                    .clone();
+            }
+        }
+        let loaded = custom_path(app)
+            .and_then(|path| fs::read(path).ok())
+            .map(|bytes| data_uri(&bytes));
+        if let Ok(mut guard) = CUSTOM_SPLASH_LOGO.lock() {
+            *guard = Some(loaded.clone());
+        }
+        if let Some(uri) = loaded {
+            return uri;
+        }
+    }
+    DEFAULT_SPLASH_LOGO
+        .get_or_init(|| data_uri(icon(None)))
+        .clone()
 }
 
 fn small<R: Runtime>(app: &AppHandle<R>) -> Option<Image<'static>> {
@@ -107,6 +171,7 @@ pub async fn choose_app_icon<R: Runtime>(app: AppHandle<R>) -> Result<bool, Stri
             Lang::En => format!("could not save the icon to {}: {err}", target.display()),
             Lang::Vi => format!("Không lưu được biểu tượng vào {}: {err}", target.display()),
         })?;
+    invalidate_splash_cache();
     settings::set_custom_icon(&app, true)?;
     apply(&app);
     Ok(true)
@@ -119,6 +184,7 @@ pub fn reset_app_icon<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     if let Some(path) = custom_path(&app) {
         let _ = fs::remove_file(path);
     }
+    invalidate_splash_cache();
     apply(&app);
     Ok(())
 }

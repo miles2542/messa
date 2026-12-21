@@ -614,6 +614,22 @@ pub fn page_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> Str
     .to_string()
 }
 
+/// Minimal settings for popup windows (calls, media viewer), which ignore
+/// themes and custom font files.
+pub fn popup_page_settings(settings: &Settings) -> String {
+    serde_json::json!({
+        "blockTyping": settings.block_typing,
+        "hideAvatars": settings.hide_avatars,
+        "redactMode": settings.redact_mode,
+        "spellCheck": settings.spell_check,
+        "font": settings.font(),
+        "paneWidths": settings.pane_widths,
+        "showPinnedChats": settings.show_pinned_chats,
+        "lang": Lang::from_setting(settings.language.as_deref()),
+    })
+    .to_string()
+}
+
 /// Hands the current settings to the loaded page.
 pub fn page_settings_script<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> String {
     format!(

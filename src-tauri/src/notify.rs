@@ -149,6 +149,15 @@ pub fn test_notification<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         .map_err(|err| err.to_string())
 }
 
+#[cfg(windows)]
+fn resolve_app_id<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    #[cfg(debug_assertions)]
+    if let Some(env) = crate::test_env::active() {
+        return env.aumid.clone();
+    }
+    Some(app.config().identifier.clone())
+}
+
 /// Windows shows notifications only from apps it knows by their app ID
 /// (AppUserModelID): the installer's Start menu shortcut carries it, but the
 /// MSI's doesn't, and a copy run from elsewhere has none. So fMess registers
@@ -158,54 +167,79 @@ pub fn test_notification<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
 pub fn register_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
     use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 
-    #[cfg(debug_assertions)]
-    let raw_id = if let Some(env) = crate::test_env::active() {
-        let Some(aumid) = env.aumid.as_deref() else {
-            eprintln!("[test-env] skipped AUMID registration");
-            return;
-        };
-        aumid.to_owned()
-    } else {
-        app.config().identifier.clone()
+    let Some(raw_id) = resolve_app_id(app) else {
+        #[cfg(debug_assertions)]
+        eprintln!("[test-env] skipped AUMID registration");
+        return;
     };
-    #[cfg(not(debug_assertions))]
-    let raw_id = app.config().identifier.clone();
 
     let id = raw_id.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
-    name_app_id(app, name);
+
+    let icon = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join("notification-icon.png"));
+    let name = name.to_owned();
+    // Keep synthetic/toast-smoke registration synchronous so tests observe
+    // the HKCU key deterministically before probing settings.
+    let gen = APP_ID_NAME_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    #[cfg(debug_assertions)]
+    let sync = crate::test_env::is_active();
+    #[cfg(not(debug_assertions))]
+    let sync = false;
+    if sync {
+        sync_app_id(&raw_id, icon.as_deref(), &name, gen);
+    } else {
+        std::thread::spawn(move || {
+            sync_app_id(&raw_id, icon.as_deref(), &name, gen);
+        });
+    }
 }
 
 /// Writes the app ID's name and icon where Windows reads them for each
 /// notification; called again when the App name changes in Settings.
 #[cfg(windows)]
 pub fn name_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
-    use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
-        REG_OPTION_NON_VOLATILE, REG_SZ,
+    let Some(id) = resolve_app_id(app) else {
+        return;
     };
-
-    #[cfg(debug_assertions)]
-    let id = if let Some(env) = crate::test_env::active() {
-        let Some(aumid) = env.aumid.as_deref() else {
-            return;
-        };
-        aumid.to_owned()
-    } else {
-        app.config().identifier.clone()
-    };
-    #[cfg(not(debug_assertions))]
-    let id = app.config().identifier.clone();
-
-    let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     let icon = app
         .path()
         .app_data_dir()
         .ok()
         .map(|dir| dir.join("notification-icon.png"));
-    if let Some(icon) = &icon {
-        let _ = icon.parent().map(std::fs::create_dir_all);
-        let _ = std::fs::write(icon, include_bytes!("../icons/128x128@2x.png"));
+    let gen = APP_ID_NAME_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    sync_app_id(&id, icon.as_deref(), name, gen);
+}
+
+#[cfg(windows)]
+static APP_ID_SYNC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(windows)]
+static APP_ID_NAME_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(windows)]
+fn sync_app_id(id: &str, icon: Option<&std::path::Path>, name: &str, gen: u64) {
+    let _guard = APP_ID_SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if APP_ID_NAME_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
+        return;
+    }
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
+    };
+
+    const ICON_BYTES: &[u8] = include_bytes!("../icons/128x128@2x.png");
+    let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    if let Some(icon) = icon {
+        let up_to_date = std::fs::metadata(icon)
+            .is_ok_and(|meta| meta.len() == ICON_BYTES.len() as u64)
+            && std::fs::read(icon).is_ok_and(|existing| existing == ICON_BYTES);
+        if !up_to_date {
+            let _ = icon.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(icon, ICON_BYTES);
+        }
     }
     unsafe {
         let mut key: HKEY = std::ptr::null_mut();
@@ -216,7 +250,7 @@ pub fn name_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
             0,
             std::ptr::null(),
             REG_OPTION_NON_VOLATILE,
-            KEY_WRITE,
+            KEY_QUERY_VALUE | KEY_SET_VALUE,
             std::ptr::null(),
             &mut key,
             std::ptr::null_mut(),
@@ -224,21 +258,47 @@ pub fn name_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
         if opened != 0 {
             return;
         }
-        let set = |value_name: &str, value: &str| {
+        let set_if_changed = |value_name: &str, value: &str| {
             let value_name = wide(value_name);
             let value = wide(value);
+            let expected_bytes = (value.len() * 2) as u32;
+            let mut val_type: REG_VALUE_TYPE = 0;
+            let mut byte_len: u32 = 0;
+            let queried = RegQueryValueExW(
+                key,
+                value_name.as_ptr(),
+                std::ptr::null(),
+                &mut val_type,
+                std::ptr::null_mut(),
+                &mut byte_len,
+            );
+            if queried == 0 && val_type == REG_SZ && byte_len == expected_bytes {
+                let mut buf = vec![0u16; value.len()];
+                let mut read_len = expected_bytes;
+                let read = RegQueryValueExW(
+                    key,
+                    value_name.as_ptr(),
+                    std::ptr::null(),
+                    &mut val_type,
+                    buf.as_mut_ptr().cast(),
+                    &mut read_len,
+                );
+                if read == 0 && val_type == REG_SZ && read_len == expected_bytes && buf == value {
+                    return;
+                }
+            }
             RegSetValueExW(
                 key,
                 value_name.as_ptr(),
                 0,
                 REG_SZ,
                 value.as_ptr().cast(),
-                (value.len() * 2) as u32,
+                expected_bytes,
             );
         };
-        set("DisplayName", name);
+        set_if_changed("DisplayName", name);
         if let Some(icon) = icon {
-            set("IconUri", &icon.to_string_lossy());
+            set_if_changed("IconUri", &icon.to_string_lossy());
         }
         RegCloseKey(key);
     }
