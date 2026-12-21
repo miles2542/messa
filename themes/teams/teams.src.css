@@ -204,7 +204,8 @@ html[data-fmess-chats] :has(> [data-fmess-list]) {
   --tm-search-w: min(468px, calc(100vw - 254px));
 }
 html[data-fmess-chats],
-html[data-fmess-chats] * {
+html[data-fmess-chats] .__fb-dark-mode,
+html[data-fmess-chats] .__fb-light-mode {
   --header-height: var(--tm-band) !important;
 }
 html::before {
