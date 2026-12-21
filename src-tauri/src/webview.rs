@@ -149,7 +149,7 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
         .minimizable(false)
         .maximizable(false);
         #[cfg(windows)]
-        let builder = builder.additional_browser_args(BASE_BROWSER_ARGS);
+        let builder = builder.additional_browser_args(&browser_args());
         let result = builder.build();
         match result {
             Ok(window) => icon::apply_to(&window),
@@ -232,7 +232,9 @@ fn configure<'a, R: Runtime, M: Manager<R>>(
         builder
     } else {
         // Call popups need the script too: Facebook checks call support again there.
-        builder.initialization_script(initialization_script(app, is_popup))
+        builder
+            .initialization_script(initialization_script(app, is_popup))
+            .initialization_script_for_all_frames(include_str!("audio-idle.js"))
     };
     let builder = builder
         .on_navigation(move |url| {
@@ -249,38 +251,34 @@ fn configure<'a, R: Runtime, M: Manager<R>>(
         .disable_drag_drop_handler()
         // Keep hidden windows from being throttled so messages keep arriving.
         .background_throttling(BackgroundThrottlingPolicy::Disabled);
-    // Pass base browser args on all Windows builds so main, popups, and
-    // Settings share one CoreWebView2Environment. In debug builds, append any
-    // probe proxy directly because wry ignores proxy_url when custom args exist.
-    #[cfg(all(debug_assertions, windows))]
-    let builder = match crate::probe::proxy_url() {
-        Some(proxy) if crate::test_env::is_active() => {
-            let host = proxy.host_str().unwrap_or("127.0.0.1");
-            let port = proxy.port_or_known_default().unwrap_or(80);
-            let scheme = proxy.scheme();
-            // Chromium bypasses loopback by default; keep ipc.localhost direct so Tauri IPC survives proxy cuts.
-            builder.additional_browser_args(&format!(
-                "{BASE_BROWSER_ARGS} --proxy-server={scheme}://{host}:{port} --proxy-bypass-list=<-loopback>;ipc.localhost"
-            ))
-        }
-        Some(proxy) => {
-            let host = proxy.host_str().unwrap_or("127.0.0.1");
-            let port = proxy.port_or_known_default().unwrap_or(80);
-            let scheme = proxy.scheme();
-            builder.additional_browser_args(&format!(
-                "{BASE_BROWSER_ARGS} --proxy-server={scheme}://{host}:{port}"
-            ))
-        }
-        None => builder.additional_browser_args(BASE_BROWSER_ARGS),
-    };
-    #[cfg(all(not(debug_assertions), windows))]
-    let builder = builder.additional_browser_args(BASE_BROWSER_ARGS);
+    // Pass identical browser args across main, popups, and Settings so they
+    // share one CoreWebView2Environment.
+    #[cfg(windows)]
+    let builder = builder.additional_browser_args(&browser_args());
     #[cfg(all(debug_assertions, not(windows)))]
     let builder = match crate::probe::proxy_url() {
         Some(proxy) => builder.proxy_url(proxy),
         None => builder,
     };
     builder
+}
+
+#[cfg(windows)]
+fn browser_args() -> String {
+    #[cfg(debug_assertions)]
+    if let Some(proxy) = crate::probe::proxy_url() {
+        let host = proxy.host_str().unwrap_or("127.0.0.1");
+        let port = proxy.port_or_known_default().unwrap_or(80);
+        let scheme = proxy.scheme();
+        if crate::test_env::is_active() {
+            // Chromium bypasses loopback by default; keep ipc.localhost direct so Tauri IPC survives proxy cuts.
+            return format!(
+                "{BASE_BROWSER_ARGS} --proxy-server={scheme}://{host}:{port} --proxy-bypass-list=<-loopback>;ipc.localhost"
+            );
+        }
+        return format!("{BASE_BROWSER_ARGS} --proxy-server={scheme}://{host}:{port}");
+    }
+    BASE_BROWSER_ARGS.to_string()
 }
 
 /// inject.js, preceded by what it needs from Messa: its settings, and (for the

@@ -184,15 +184,16 @@ pub fn register_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
     let name = name.to_owned();
     // Keep synthetic/toast-smoke registration synchronous so tests observe
     // the HKCU key deterministically before probing settings.
+    let gen = APP_ID_NAME_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     #[cfg(debug_assertions)]
     let sync = crate::test_env::is_active();
     #[cfg(not(debug_assertions))]
     let sync = false;
     if sync {
-        sync_app_id(&raw_id, icon.as_deref(), &name);
+        sync_app_id(&raw_id, icon.as_deref(), &name, gen);
     } else {
         std::thread::spawn(move || {
-            sync_app_id(&raw_id, icon.as_deref(), &name);
+            sync_app_id(&raw_id, icon.as_deref(), &name, gen);
         });
     }
 }
@@ -209,11 +210,21 @@ pub fn name_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
         .app_data_dir()
         .ok()
         .map(|dir| dir.join("notification-icon.png"));
-    sync_app_id(&id, icon.as_deref(), name);
+    let gen = APP_ID_NAME_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    sync_app_id(&id, icon.as_deref(), name, gen);
 }
 
 #[cfg(windows)]
-fn sync_app_id(id: &str, icon: Option<&std::path::Path>, name: &str) {
+static APP_ID_SYNC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(windows)]
+static APP_ID_NAME_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(windows)]
+fn sync_app_id(id: &str, icon: Option<&std::path::Path>, name: &str, gen: u64) {
+    let _guard = APP_ID_SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if APP_ID_NAME_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
+        return;
+    }
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
         KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,

@@ -171,8 +171,8 @@ pub async fn choose_app_icon<R: Runtime>(app: AppHandle<R>) -> Result<bool, Stri
             Lang::En => format!("could not save the icon to {}: {err}", target.display()),
             Lang::Vi => format!("Không lưu được biểu tượng vào {}: {err}", target.display()),
         })?;
-    settings::set_custom_icon(&app, true)?;
     invalidate_splash_cache();
+    settings::set_custom_icon(&app, true)?;
     apply(&app);
     Ok(true)
 }
