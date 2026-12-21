@@ -72,12 +72,36 @@ fn tray_menu<R: Runtime>(app: &AppHandle<R>, lang: Lang) -> tauri::Result<Menu<R
         app,
         &[
             &MenuItem::with_id(app, SHOW, t("Show Messa", "Mở Messa"), true, None::<&str>)?,
-            &MenuItem::with_id(app, MESSAGES, t("Open Chats", "Mở đoạn chat"), true, None::<&str>)?,
+            &MenuItem::with_id(
+                app,
+                MESSAGES,
+                t("Open Chats", "Mở đoạn chat"),
+                true,
+                None::<&str>,
+            )?,
             &MenuItem::with_id(app, RELOAD, t("Reload", "Tải lại"), true, None::<&str>)?,
-            &MenuItem::with_id(app, SETTINGS, t("Settings…", "Cài đặt…"), true, None::<&str>)?,
-            &MenuItem::with_id(app, ABOUT, t("About Messa", "Giới thiệu về Messa"), true, None::<&str>)?,
+            &MenuItem::with_id(
+                app,
+                SETTINGS,
+                t("Settings…", "Cài đặt…"),
+                true,
+                None::<&str>,
+            )?,
+            &MenuItem::with_id(
+                app,
+                ABOUT,
+                t("About Messa", "Giới thiệu về Messa"),
+                true,
+                None::<&str>,
+            )?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, QUIT, t("Quit Messa", "Thoát Messa"), true, None::<&str>)?,
+            &MenuItem::with_id(
+                app,
+                QUIT,
+                t("Quit Messa", "Thoát Messa"),
+                true,
+                None::<&str>,
+            )?,
         ],
     )
 }
@@ -99,7 +123,13 @@ pub fn show_account_menu<R: Runtime>(
         &[
             &MenuItem::new(app, name, false, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, SETTINGS, t("Settings…", "Cài đặt…"), true, None::<&str>)?,
+            &MenuItem::with_id(
+                app,
+                SETTINGS,
+                t("Settings…", "Cài đặt…"),
+                true,
+                None::<&str>,
+            )?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, LOG_OUT, t("Log Out", "Đăng xuất"), true, None::<&str>)?,
         ],

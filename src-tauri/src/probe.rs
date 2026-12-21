@@ -26,8 +26,7 @@
 
 use std::{
     ffi::OsString,
-    fs,
-    io,
+    fs, io,
     path::{Component, Path, PathBuf},
     sync::{mpsc, Arc, Mutex},
     thread,
@@ -426,7 +425,9 @@ pub fn preflight_single_instance() {
     // Win32 SYNCHRONIZE access right (0x00100000); windows-sys 0.61 exposes it under Storage::FileSystem.
     const SYNCHRONIZE: u32 = 0x0010_0000;
 
-    let name: Vec<u16> = format!("{SINGLE_INSTANCE_MUTEX}\0").encode_utf16().collect();
+    let name: Vec<u16> = format!("{SINGLE_INSTANCE_MUTEX}\0")
+        .encode_utf16()
+        .collect();
     // SAFETY: null-terminated UTF-16 name; handle is closed immediately if opened.
     let handle = unsafe { OpenMutexW(SYNCHRONIZE, 0, name.as_ptr()) };
     let denied = handle.is_null() && unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
@@ -442,7 +443,9 @@ pub fn preflight_single_instance() {
             status: "collision".into(),
             phase: "preflight".into(),
             result: None,
-            error: Some(format!("single-instance mutex {SINGLE_INSTANCE_MUTEX} is already held")),
+            error: Some(format!(
+                "single-instance mutex {SINGLE_INSTANCE_MUTEX} is already held"
+            )),
             reloads: 0,
             elapsed_ms: 0,
             ready_ms: None,
@@ -473,9 +476,15 @@ pub fn loggable(url: &Url) -> String {
         ("http" | "https", Some(host)) => host,
         (scheme, _) => return format!("{scheme}:…"),
     };
-    let on_facebook = ["facebook.com", "messenger.com", "fbcdn.net", "fbsbx.com", "facebook.net"]
-        .iter()
-        .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")));
+    let on_facebook = [
+        "facebook.com",
+        "messenger.com",
+        "fbcdn.net",
+        "fbsbx.com",
+        "facebook.net",
+    ]
+    .iter()
+    .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")));
     let mut out = format!("{}://{host}", url.scheme());
     if !on_facebook {
         return out + "/…";
@@ -591,7 +600,9 @@ fn parse_probe_envelope(raw: &str) -> Option<ProbeEnvelope> {
             .to_owned();
         Some(ProbeEnvelope::Err(msg))
     } else {
-        Some(ProbeEnvelope::Err(format!("unexpected probe envelope: {val}")))
+        Some(ProbeEnvelope::Err(format!(
+            "unexpected probe envelope: {val}"
+        )))
     }
 }
 
@@ -835,7 +846,9 @@ fn eval_json_with_deadline<R: Runtime, T: serde::de::DeserializeOwned + Send + '
     let _ = window.eval_with_callback(expr, move |result| {
         let _ = tx.send(result);
     });
-    let raw = rx.recv_timeout(remaining.min(Duration::from_secs(5))).ok()?;
+    let raw = rx
+        .recv_timeout(remaining.min(Duration::from_secs(5)))
+        .ok()?;
     decode_eval_json::<T>(&raw)
 }
 
@@ -968,7 +981,10 @@ fn validate_snapshot_path(raw: &str, allowed_dirs: &[PathBuf]) -> Result<PathBuf
     if !candidate.is_absolute() {
         return Err("snapshot path must be absolute".into());
     }
-    if candidate.components().any(|c| matches!(c, Component::ParentDir)) {
+    if candidate
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
         return Err("snapshot path must not contain '..'".into());
     }
     let Some(parent) = candidate.parent() else {
@@ -1004,7 +1020,10 @@ fn wait_for_settings_window<R: Runtime>(
     app: &AppHandle<R>,
     deadline: Instant,
 ) -> Result<tauri::WebviewWindow<R>, String> {
-    if app.get_webview_window(crate::webview::SETTINGS_WINDOW).is_none() {
+    if app
+        .get_webview_window(crate::webview::SETTINGS_WINDOW)
+        .is_none()
+    {
         crate::webview::open_settings_window(app);
     }
     let js = "JSON.stringify({ readyState: document.readyState || '', version: (document.getElementById('version')?.textContent || '').trim(), error: (document.getElementById('error')?.textContent || '').trim(), hasControls: document.querySelectorAll('input[data-key], select[data-key]').length > 0 })";
@@ -1013,7 +1032,9 @@ fn wait_for_settings_window<R: Runtime>(
             return Err("settings window did not become ready before timeout".into());
         }
         if let Some(win) = app.get_webview_window(crate::webview::SETTINGS_WINDOW) {
-            if let Some(state) = eval_json_with_deadline::<R, SettingsReadyState>(&win, js, deadline) {
+            if let Some(state) =
+                eval_json_with_deadline::<R, SettingsReadyState>(&win, js, deadline)
+            {
                 if is_settings_ready(&state) {
                     return Ok(win);
                 }
@@ -1031,7 +1052,10 @@ fn parse_cdp_perf_metrics(raw: &str) -> Result<serde_json::Value, String> {
     };
     let mut map = serde_json::Map::new();
     for entry in metrics {
-        if let (Some(name), Some(value)) = (entry.get("name").and_then(|v| v.as_str()), entry.get("value")) {
+        if let (Some(name), Some(value)) = (
+            entry.get("name").and_then(|v| v.as_str()),
+            entry.get("value"),
+        ) {
             map.insert(name.to_owned(), value.clone());
         }
     }
@@ -1055,35 +1079,42 @@ fn fetch_perf_metrics<R: Runtime>(
         };
         let core_metrics = core.clone();
         let tx_metrics = tx.clone();
-        let enable_handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, _| {
-            if let Err(err) = err {
-                let _ = tx_metrics.send(Err(format!("Performance.enable failed: {err}")));
-                return Ok(());
-            }
-            let tx_done = tx_metrics.clone();
-            let metrics_handler =
-                CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, result| {
-                    if let Err(err) = err {
-                        let _ = tx_done.send(Err(format!("Performance.getMetrics failed: {err}")));
-                        return Ok(());
-                    }
-                    let _ = tx_done.send(parse_cdp_perf_metrics(&result));
-                    Ok(())
-                }));
-            let method = HSTRING::from("Performance.getMetrics");
-            let params = HSTRING::from("{}");
-            // SAFETY: COM call on the UI thread with valid HSTRINGs and handler.
-            if let Err(err) =
-                unsafe { core_metrics.CallDevToolsProtocolMethod(&method, &params, &metrics_handler) }
-            {
-                let _ = tx_metrics.send(Err(format!("Performance.getMetrics dispatch failed: {err}")));
-            }
-            Ok(())
-        }));
+        let enable_handler =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, _| {
+                if let Err(err) = err {
+                    let _ = tx_metrics.send(Err(format!("Performance.enable failed: {err}")));
+                    return Ok(());
+                }
+                let tx_done = tx_metrics.clone();
+                let metrics_handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                    move |err, result| {
+                        if let Err(err) = err {
+                            let _ =
+                                tx_done.send(Err(format!("Performance.getMetrics failed: {err}")));
+                            return Ok(());
+                        }
+                        let _ = tx_done.send(parse_cdp_perf_metrics(&result));
+                        Ok(())
+                    },
+                ));
+                let method = HSTRING::from("Performance.getMetrics");
+                let params = HSTRING::from("{}");
+                // SAFETY: COM call on the UI thread with valid HSTRINGs and handler.
+                if let Err(err) = unsafe {
+                    core_metrics.CallDevToolsProtocolMethod(&method, &params, &metrics_handler)
+                } {
+                    let _ = tx_metrics.send(Err(format!(
+                        "Performance.getMetrics dispatch failed: {err}"
+                    )));
+                }
+                Ok(())
+            }));
         let method = HSTRING::from("Performance.enable");
         let params = HSTRING::from("{}");
         // SAFETY: COM call on the UI thread with valid HSTRINGs and handler.
-        if let Err(err) = unsafe { core.CallDevToolsProtocolMethod(&method, &params, &enable_handler) } {
+        if let Err(err) =
+            unsafe { core.CallDevToolsProtocolMethod(&method, &params, &enable_handler) }
+        {
             let _ = tx.send(Err(format!("Performance.enable dispatch failed: {err}")));
         }
     });
@@ -1138,8 +1169,17 @@ fn serve_perf_metrics_request<R: Runtime>(window: &tauri::WebviewWindow<R>, dead
 }
 
 enum StepOutcome {
-    Ok { value: serde_json::Value, probe_ms: u64 },
-    Err { phase: &'static str, status: &'static str, value: Option<serde_json::Value>, error: String, probe_ms: u64 },
+    Ok {
+        value: serde_json::Value,
+        probe_ms: u64,
+    },
+    Err {
+        phase: &'static str,
+        status: &'static str,
+        value: Option<serde_json::Value>,
+        error: String,
+        probe_ms: u64,
+    },
 }
 
 fn execute_script_on_window<R: Runtime>(
@@ -1223,23 +1263,31 @@ fn execute_script_on_window<R: Runtime>(
                         };
                     }
                     *reloads += 1;
-                    eprintln!("[probe] reload {}/{} (legacy={legacy})", *reloads, cfg.max_reloads);
+                    eprintln!(
+                        "[probe] reload {}/{} (legacy={legacy})",
+                        *reloads, cfg.max_reloads
+                    );
                     let old_origin: Option<f64> = eval_json_with_deadline(
                         window,
                         "JSON.stringify(performance.timeOrigin)",
                         overall_deadline,
                     );
                     if legacy {
-                        let _ = window.eval("window.__fmessProbe = undefined; window.__fmessProbeOldPage = true;");
+                        let _ = window.eval(
+                            "window.__fmessProbe = undefined; window.__fmessProbeOldPage = true;",
+                        );
                     } else {
                         let _ = window.eval("window.__fmessProbe = undefined; window.__fmessProbeOldPage = true; location.reload();");
                     }
-                    let reload_deadline =
-                        overall_deadline.min(Instant::now() + Duration::from_secs_f64(cfg.ready_wait_secs));
+                    let reload_deadline = overall_deadline
+                        .min(Instant::now() + Duration::from_secs_f64(cfg.ready_wait_secs));
                     match wait_for_ready(window, ready_mode, reload_deadline, old_origin, true) {
                         ReadyOutcome::Ready(_) => {
                             if cfg.delay_secs > 0.0 {
-                                sleep_clamped(Duration::from_secs_f64(cfg.delay_secs), overall_deadline);
+                                sleep_clamped(
+                                    Duration::from_secs_f64(cfg.delay_secs),
+                                    overall_deadline,
+                                );
                             }
                             let _ = window.eval(&start_js);
                         }
@@ -1322,13 +1370,15 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
             }
 
             let perf_metrics = if cfg.perf_metrics {
-                window.and_then(|win| match fetch_perf_metrics(win, Duration::from_secs(5)) {
-                    Ok(metrics) => Some(metrics),
-                    Err(err) => {
-                        eprintln!("[probe] perfMetrics failed: {err}");
-                        None
-                    }
-                })
+                window.and_then(
+                    |win| match fetch_perf_metrics(win, Duration::from_secs(5)) {
+                        Ok(metrics) => Some(metrics),
+                        Err(err) => {
+                            eprintln!("[probe] perfMetrics failed: {err}");
+                            None
+                        }
+                    },
+                )
             } else {
                 None
             };
@@ -1340,7 +1390,10 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
             let elapsed_ms = started_at.elapsed().as_millis() as u64;
 
             if status == "ok" {
-                eprintln!("[probe] ok {}", result.as_ref().map_or("null".into(), |v| v.to_string()));
+                eprintln!(
+                    "[probe] ok {}",
+                    result.as_ref().map_or("null".into(), |v| v.to_string())
+                );
             } else {
                 eprintln!(
                     "[probe] {status} ({phase}): {}",
@@ -1396,7 +1449,16 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
             let steps = match parse_probe_steps(&raw) {
                 Ok(steps) => steps,
                 Err(err) => {
-                    finish("error", "steps", None, Some(err), reloads, ready_ms, probe_ms, None);
+                    finish(
+                        "error",
+                        "steps",
+                        None,
+                        Some(err),
+                        reloads,
+                        ready_ms,
+                        probe_ms,
+                        None,
+                    );
                     return;
                 }
             };
@@ -1413,7 +1475,10 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
                             "error",
                             "steps",
                             Some(serde_json::json!({ "steps": step_results })),
-                            Some(format!("step {idx}: cannot read {}: {err}", step.script.display())),
+                            Some(format!(
+                                "step {idx}: cannot read {}: {err}",
+                                step.script.display()
+                            )),
                             reloads,
                             ready_ms,
                             Some(total_probe_ms),
@@ -1422,29 +1487,31 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
                         return;
                     }
                 };
-                let step_ready_deadline =
-                    overall_deadline.min(Instant::now() + Duration::from_secs_f64(cfg.ready_wait_secs));
+                let step_ready_deadline = overall_deadline
+                    .min(Instant::now() + Duration::from_secs_f64(cfg.ready_wait_secs));
                 let step_ready_mode = step.ready.unwrap_or(match step.window {
                     TargetWindow::Settings => ReadyMode::Settings,
                     TargetWindow::Main => cfg.ready_mode,
                 });
                 let win = match step.window {
-                    TargetWindow::Settings => match wait_for_settings_window(&app, step_ready_deadline) {
-                        Ok(w) => w,
-                        Err(err) => {
-                            finish(
-                                "timeout",
-                                "ready",
-                                Some(serde_json::json!({ "steps": step_results })),
-                                Some(format!("step {idx}: {err}")),
-                                reloads,
-                                ready_ms,
-                                Some(total_probe_ms),
-                                last_win.as_ref(),
-                            );
-                            return;
+                    TargetWindow::Settings => {
+                        match wait_for_settings_window(&app, step_ready_deadline) {
+                            Ok(w) => w,
+                            Err(err) => {
+                                finish(
+                                    "timeout",
+                                    "ready",
+                                    Some(serde_json::json!({ "steps": step_results })),
+                                    Some(format!("step {idx}: {err}")),
+                                    reloads,
+                                    ready_ms,
+                                    Some(total_probe_ms),
+                                    last_win.as_ref(),
+                                );
+                                return;
+                            }
                         }
-                    },
+                    }
                     TargetWindow::Main => {
                         let Some(main_win) = app.get_webview_window(crate::MAIN_WINDOW) else {
                             finish(
@@ -1459,7 +1526,13 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
                             );
                             return;
                         };
-                        match wait_for_ready(&main_win, step_ready_mode, step_ready_deadline, None, false) {
+                        match wait_for_ready(
+                            &main_win,
+                            step_ready_mode,
+                            step_ready_deadline,
+                            None,
+                            false,
+                        ) {
                             ReadyOutcome::Ready(_) => main_win,
                             ReadyOutcome::AuthRequired => {
                                 finish(
@@ -1479,7 +1552,9 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
                                     "timeout",
                                     "ready",
                                     Some(serde_json::json!({ "steps": step_results })),
-                                    Some(format!("step {idx}: main window did not reach {step_ready_mode:?}")),
+                                    Some(format!(
+                                        "step {idx}: main window did not reach {step_ready_mode:?}"
+                                    )),
                                     reloads,
                                     ready_ms,
                                     Some(total_probe_ms),
@@ -1502,13 +1577,14 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
                     ready_ms = Some(started_at.elapsed().as_millis() as u64);
                 }
                 let pre_reload_origin = if step.wait_reload {
-                    app.get_webview_window(crate::MAIN_WINDOW).and_then(|main_win| {
-                        eval_json_with_deadline::<R, f64>(
-                            &main_win,
-                            "JSON.stringify(performance.timeOrigin)",
-                            overall_deadline,
-                        )
-                    })
+                    app.get_webview_window(crate::MAIN_WINDOW)
+                        .and_then(|main_win| {
+                            eval_json_with_deadline::<R, f64>(
+                                &main_win,
+                                "JSON.stringify(performance.timeOrigin)",
+                                overall_deadline,
+                            )
+                        })
                 } else {
                     None
                 };
@@ -1522,7 +1598,10 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
                     overall_deadline,
                     &mut reloads,
                 ) {
-                    StepOutcome::Ok { value, probe_ms: step_ms } => {
+                    StepOutcome::Ok {
+                        value,
+                        probe_ms: step_ms,
+                    } => {
                         total_probe_ms += step_ms;
                         step_results.push(serde_json::json!({
                             "index": idx,
@@ -1533,7 +1612,13 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
                             "probeMs": step_ms,
                         }));
                     }
-                    StepOutcome::Err { phase, status, value, error, probe_ms: step_ms } => {
+                    StepOutcome::Err {
+                        phase,
+                        status,
+                        value,
+                        error,
+                        probe_ms: step_ms,
+                    } => {
                         total_probe_ms += step_ms;
                         step_results.push(serde_json::json!({
                             "index": idx,
@@ -1572,13 +1657,19 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
                         );
                         return;
                     };
-                    let reload_deadline =
-                        overall_deadline.min(Instant::now() + Duration::from_secs_f64(cfg.ready_wait_secs));
+                    let reload_deadline = overall_deadline
+                        .min(Instant::now() + Duration::from_secs_f64(cfg.ready_wait_secs));
                     let reload_mode = match cfg.ready_mode {
                         ReadyMode::Settings => ReadyMode::Any,
                         other => other,
                     };
-                    match wait_for_ready(&main_win, reload_mode, reload_deadline, pre_reload_origin, true) {
+                    match wait_for_ready(
+                        &main_win,
+                        reload_mode,
+                        reload_deadline,
+                        pre_reload_origin,
+                        true,
+                    ) {
                         ReadyOutcome::Ready(_) => {}
                         ReadyOutcome::AuthRequired => {
                             finish(
@@ -1598,7 +1689,9 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
                                 "timeout",
                                 "wait-reload",
                                 Some(serde_json::json!({ "steps": step_results })),
-                                Some(format!("step {idx}: main window did not reload before timeout")),
+                                Some(format!(
+                                    "step {idx}: main window did not reload before timeout"
+                                )),
                                 reloads,
                                 ready_ms,
                                 Some(total_probe_ms),
@@ -1627,7 +1720,16 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
         }
 
         let Some(probe_path) = cfg.probe_path.as_deref() else {
-            finish("error", "script", None, Some("missing probe path".into()), reloads, ready_ms, probe_ms, None);
+            finish(
+                "error",
+                "script",
+                None,
+                Some("missing probe path".into()),
+                reloads,
+                ready_ms,
+                probe_ms,
+                None,
+            );
             return;
         };
 
@@ -1654,7 +1756,16 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
                 Ok(win) => win,
                 Err(err) => {
                     ready_ms = Some(started_at.elapsed().as_millis() as u64);
-                    finish("timeout", "ready", None, Some(err), reloads, ready_ms, probe_ms, None);
+                    finish(
+                        "timeout",
+                        "ready",
+                        None,
+                        Some(err),
+                        reloads,
+                        ready_ms,
+                        probe_ms,
+                        None,
+                    );
                     return;
                 }
             },
@@ -1734,13 +1845,40 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
             overall_deadline,
             &mut reloads,
         ) {
-            StepOutcome::Ok { value, probe_ms: elapsed } => {
+            StepOutcome::Ok {
+                value,
+                probe_ms: elapsed,
+            } => {
                 probe_ms = Some(elapsed);
-                finish("ok", "probe", Some(value), None, reloads, ready_ms, probe_ms, Some(&window));
+                finish(
+                    "ok",
+                    "probe",
+                    Some(value),
+                    None,
+                    reloads,
+                    ready_ms,
+                    probe_ms,
+                    Some(&window),
+                );
             }
-            StepOutcome::Err { phase, status, value, error, probe_ms: elapsed } => {
+            StepOutcome::Err {
+                phase,
+                status,
+                value,
+                error,
+                probe_ms: elapsed,
+            } => {
                 probe_ms = Some(elapsed);
-                finish(status, phase, value, Some(error), reloads, ready_ms, probe_ms, Some(&window));
+                finish(
+                    status,
+                    phase,
+                    value,
+                    Some(error),
+                    reloads,
+                    ready_ms,
+                    probe_ms,
+                    Some(&window),
+                );
             }
         }
     });
@@ -1754,9 +1892,12 @@ fn serve_input_request<R: Runtime>(window: &tauri::WebviewWindow<R>, deadline: I
         return;
     }
     let (tx, rx) = mpsc::channel();
-    let _ = window.eval_with_callback("JSON.stringify(window.__fmessInputRequest ?? null)", move |result| {
-        let _ = tx.send(result);
-    });
+    let _ = window.eval_with_callback(
+        "JSON.stringify(window.__fmessInputRequest ?? null)",
+        move |result| {
+            let _ = tx.send(result);
+        },
+    );
     let Ok(result) = rx.recv_timeout(remaining.min(Duration::from_secs(5))) else {
         return;
     };
@@ -1861,18 +2002,19 @@ fn run_cdp_sequence<R: Runtime>(
     let next_core = core.clone();
     let done_page = page.clone();
     let prev_err = first_error.clone();
-    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, _result| {
-        let mut tracked_err = prev_err;
-        if let Err(err) = err {
-            let msg = format!("{method} failed: {err}");
-            eprintln!("[input] {msg}");
-            if tracked_err.is_none() {
-                tracked_err = Some(msg);
+    let handler =
+        CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, _result| {
+            let mut tracked_err = prev_err;
+            if let Err(err) = err {
+                let msg = format!("{method} failed: {err}");
+                eprintln!("[input] {msg}");
+                if tracked_err.is_none() {
+                    tracked_err = Some(msg);
+                }
             }
-        }
-        run_cdp_sequence(next_core, commands, done_page, tracked_err);
-        Ok(())
-    }));
+            run_cdp_sequence(next_core, commands, done_page, tracked_err);
+            Ok(())
+        }));
     let method_h = HSTRING::from(method);
     let params_h = HSTRING::from(params);
     // SAFETY: COM call on the UI thread with valid HSTRINGs and handler.
@@ -1891,15 +2033,17 @@ fn cdp_modifiers(step: &serde_json::Value) -> i32 {
     let Some(list) = step["modifiers"].as_array() else {
         return 0;
     };
-    list.iter().filter_map(|v| v.as_str()).fold(0, |mask, name| {
-        mask | match name.to_ascii_lowercase().as_str() {
-            "alt" => 1,
-            "control" | "ctrl" => 2,
-            "meta" | "cmd" | "command" => 4,
-            "shift" => 8,
-            _ => 0,
-        }
-    })
+    list.iter()
+        .filter_map(|v| v.as_str())
+        .fold(0, |mask, name| {
+            mask | match name.to_ascii_lowercase().as_str() {
+                "alt" => 1,
+                "control" | "ctrl" => 2,
+                "meta" | "cmd" | "command" => 4,
+                "shift" => 8,
+                _ => 0,
+            }
+        })
 }
 
 #[cfg(any(windows, test))]
@@ -1929,10 +2073,20 @@ fn cdp_key_spec(name: &str) -> (String, String, i32, Option<String>) {
             if let (Some(c), None) = (chars.next(), chars.next()) {
                 if c.is_ascii_alphabetic() {
                     let upper = c.to_ascii_uppercase();
-                    return (name.into(), format!("Key{upper}"), upper as i32, Some(name.into()));
+                    return (
+                        name.into(),
+                        format!("Key{upper}"),
+                        upper as i32,
+                        Some(name.into()),
+                    );
                 }
                 if c.is_ascii_digit() {
-                    return (name.into(), format!("Digit{c}"), c as i32, Some(name.into()));
+                    return (
+                        name.into(),
+                        format!("Digit{c}"),
+                        c as i32,
+                        Some(name.into()),
+                    );
                 }
                 return (name.into(), String::new(), 0, Some(name.into()));
             }
@@ -1942,14 +2096,20 @@ fn cdp_key_spec(name: &str) -> (String, String, i32, Option<String>) {
 }
 
 #[cfg(any(windows, test))]
-fn cdp_commands_for_steps(steps: &[serde_json::Value]) -> std::collections::VecDeque<(&'static str, String)> {
+fn cdp_commands_for_steps(
+    steps: &[serde_json::Value],
+) -> std::collections::VecDeque<(&'static str, String)> {
     use serde_json::json;
 
     let mut out = std::collections::VecDeque::new();
     let numbers = |value: &serde_json::Value| -> Vec<f64> {
-        value.as_array().map(|list| list.iter().filter_map(|n| n.as_f64()).collect()).unwrap_or_default()
+        value
+            .as_array()
+            .map(|list| list.iter().filter_map(|n| n.as_f64()).collect())
+            .unwrap_or_default()
     };
-    let push_mouse = |out: &mut std::collections::VecDeque<(&'static str, String)>, payload: serde_json::Value| {
+    let push_mouse = |out: &mut std::collections::VecDeque<(&'static str, String)>,
+                      payload: serde_json::Value| {
         out.push_back(("Input.dispatchMouseEvent", payload.to_string()));
     };
     let push_key = |out: &mut std::collections::VecDeque<(&'static str, String)>,
@@ -1989,7 +2149,10 @@ fn cdp_commands_for_steps(steps: &[serde_json::Value]) -> std::collections::VecD
         let modifiers = cdp_modifiers(step);
         if let [x, y] = numbers(&step["click"])[..] {
             let count = step["count"].as_i64().unwrap_or(1).max(1);
-            push_mouse(&mut out, json!({ "type": "mouseMoved", "x": x, "y": y, "modifiers": modifiers }));
+            push_mouse(
+                &mut out,
+                json!({ "type": "mouseMoved", "x": x, "y": y, "modifiers": modifiers }),
+            );
             for n in 1..=count {
                 push_mouse(
                     &mut out,
@@ -2001,7 +2164,10 @@ fn cdp_commands_for_steps(steps: &[serde_json::Value]) -> std::collections::VecD
                 );
             }
         } else if let [x, y] = numbers(&step["rightClick"])[..] {
-            push_mouse(&mut out, json!({ "type": "mouseMoved", "x": x, "y": y, "modifiers": modifiers }));
+            push_mouse(
+                &mut out,
+                json!({ "type": "mouseMoved", "x": x, "y": y, "modifiers": modifiers }),
+            );
             push_mouse(
                 &mut out,
                 json!({ "type": "mousePressed", "x": x, "y": y, "button": "right", "buttons": 2, "clickCount": 1, "modifiers": modifiers }),
@@ -2011,7 +2177,10 @@ fn cdp_commands_for_steps(steps: &[serde_json::Value]) -> std::collections::VecD
                 json!({ "type": "mouseReleased", "x": x, "y": y, "button": "right", "buttons": 0, "clickCount": 1, "modifiers": modifiers }),
             );
         } else if let [x1, y1, x2, y2] = numbers(&step["drag"])[..] {
-            push_mouse(&mut out, json!({ "type": "mouseMoved", "x": x1, "y": y1, "modifiers": modifiers }));
+            push_mouse(
+                &mut out,
+                json!({ "type": "mouseMoved", "x": x1, "y": y1, "modifiers": modifiers }),
+            );
             push_mouse(
                 &mut out,
                 json!({ "type": "mousePressed", "x": x1, "y": y1, "button": "left", "buttons": 1, "clickCount": 1, "modifiers": modifiers }),
@@ -2046,7 +2215,10 @@ fn cdp_commands_for_steps(steps: &[serde_json::Value]) -> std::collections::VecD
                 [x, y, dx, dy] => (x, y, dx, dy),
                 _ => continue,
             };
-            push_mouse(&mut out, json!({ "type": "mouseMoved", "x": x, "y": y, "modifiers": modifiers }));
+            push_mouse(
+                &mut out,
+                json!({ "type": "mouseMoved", "x": x, "y": y, "modifiers": modifiers }),
+            );
             push_mouse(
                 &mut out,
                 json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": dx, "deltaY": dy, "modifiers": modifiers }),
@@ -2060,7 +2232,10 @@ fn cdp_commands_for_steps(steps: &[serde_json::Value]) -> std::collections::VecD
                     let (key, code, vk, txt) = cdp_key_spec(&s);
                     push_key(&mut out, &key, &code, vk, txt.as_deref(), modifiers);
                 } else {
-                    out.push_back(("Input.insertText", json!({ "text": c.to_string() }).to_string()));
+                    out.push_back((
+                        "Input.insertText",
+                        json!({ "text": c.to_string() }).to_string(),
+                    ));
                 }
             }
         } else if let Some(name) = step["key"].as_str() {
@@ -2093,41 +2268,53 @@ fn snapshot<R: Runtime>(
         let done_page = page.clone();
         let cb_path = path.clone();
         let cb_tx = done_tx.clone();
-        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, result| {
-            if let Err(err) = err {
-                finish_snapshot(&done_page, cb_path.clone(), Err(format!("CDP error: {err}")), cb_tx.clone());
-                return Ok(());
-            }
-            let bytes = serde_json::from_str::<serde_json::Value>(&result)
-                .map_err(|e| format!("invalid screenshot JSON: {e}"))
-                .and_then(|value| {
-                    value["data"]
-                        .as_str()
-                        .map(str::to_owned)
-                        .ok_or_else(|| "missing screenshot data field".to_owned())
-                })
-                .and_then(|data| {
-                    base64::engine::general_purpose::STANDARD
-                        .decode(data)
-                        .map_err(|e| format!("invalid screenshot base64: {e}"))
-                });
-            let write_res = bytes.and_then(|bytes| {
-                let p = Path::new(&cb_path);
-                if let Some(parent) = p.parent() {
-                    if !parent.as_os_str().is_empty() {
-                        fs::create_dir_all(parent).map_err(|e| format!("create_dir_all failed: {e}"))?;
-                    }
+        let handler =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, result| {
+                if let Err(err) = err {
+                    finish_snapshot(
+                        &done_page,
+                        cb_path.clone(),
+                        Err(format!("CDP error: {err}")),
+                        cb_tx.clone(),
+                    );
+                    return Ok(());
                 }
-                fs::write(p, bytes).map_err(|e| format!("write failed: {e}"))
-            });
-            finish_snapshot(&done_page, cb_path.clone(), write_res, cb_tx.clone());
-            Ok(())
-        }));
+                let bytes = serde_json::from_str::<serde_json::Value>(&result)
+                    .map_err(|e| format!("invalid screenshot JSON: {e}"))
+                    .and_then(|value| {
+                        value["data"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .ok_or_else(|| "missing screenshot data field".to_owned())
+                    })
+                    .and_then(|data| {
+                        base64::engine::general_purpose::STANDARD
+                            .decode(data)
+                            .map_err(|e| format!("invalid screenshot base64: {e}"))
+                    });
+                let write_res = bytes.and_then(|bytes| {
+                    let p = Path::new(&cb_path);
+                    if let Some(parent) = p.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            fs::create_dir_all(parent)
+                                .map_err(|e| format!("create_dir_all failed: {e}"))?;
+                        }
+                    }
+                    fs::write(p, bytes).map_err(|e| format!("write failed: {e}"))
+                });
+                finish_snapshot(&done_page, cb_path.clone(), write_res, cb_tx.clone());
+                Ok(())
+            }));
         let method = HSTRING::from("Page.captureScreenshot");
         let params = HSTRING::from(r#"{"format":"png"}"#);
         // SAFETY: COM call on the UI thread with valid HSTRINGs and handler.
         if let Err(err) = unsafe { core.CallDevToolsProtocolMethod(&method, &params, &handler) } {
-            finish_snapshot(&page, path, Err(format!("CDP dispatch failed: {err}")), done_tx);
+            finish_snapshot(
+                &page,
+                path,
+                Err(format!("CDP dispatch failed: {err}")),
+                done_tx,
+            );
         }
     });
     if let Err(err) = res {
@@ -2171,7 +2358,10 @@ mod tests {
 
         // MESSA_* overrides FMESS_* even when explicitly false.
         let m = lookup_map(&[("FMESS_NO_INJECT", "1"), ("MESSA_NO_INJECT", "0")]);
-        assert_eq!(env_bool_from("NO_INJECT", |k| m.get(k).cloned()), Some(false));
+        assert_eq!(
+            env_bool_from("NO_INJECT", |k| m.get(k).cloned()),
+            Some(false)
+        );
 
         // Legacy fallback when MESSA_* is absent.
         let m = lookup_map(&[("FMESS_PROBE", "p.js")]);
@@ -2214,7 +2404,10 @@ mod tests {
             parse_probe_envelope(r#""{\"__ok\":false,\"error\":\"boom\"}""#),
             Some(ProbeEnvelope::Err("boom".into()))
         );
-        assert_eq!(classify_probe_action(&json!("again")), ProbeAction::Reload { legacy: true });
+        assert_eq!(
+            classify_probe_action(&json!("again")),
+            ProbeAction::Reload { legacy: true }
+        );
         assert_eq!(
             classify_probe_action(&json!({ "__messaProbeAction": "reload" })),
             ProbeAction::Reload { legacy: false }
@@ -2223,7 +2416,10 @@ mod tests {
             classify_probe_action(&json!({ "__messaProbeAction": "retry", "delayMs": 250 })),
             ProbeAction::Retry { delay_ms: 250 }
         );
-        assert_eq!(classify_probe_action(&json!({ "ok": true })), ProbeAction::Done);
+        assert_eq!(
+            classify_probe_action(&json!({ "ok": true })),
+            ProbeAction::Done
+        );
     }
 
     #[test]
@@ -2263,11 +2459,20 @@ mod tests {
         let ok = base.join("shot.png");
         assert!(validate_snapshot_path(&ok.to_string_lossy(), std::slice::from_ref(&base)).is_ok());
         let nested = base.join("sub").join("shot.png");
-        assert!(validate_snapshot_path(&nested.to_string_lossy(), std::slice::from_ref(&base)).is_ok());
+        assert!(
+            validate_snapshot_path(&nested.to_string_lossy(), std::slice::from_ref(&base)).is_ok()
+        );
         let trav = format!("{}\\..\\evil.png", base.display());
         assert!(validate_snapshot_path(&trav, std::slice::from_ref(&base)).is_err());
-        let outside = PathBuf::from(if cfg!(windows) { r"C:\Windows\Temp\x.png" } else { "/etc/x.png" });
-        assert!(validate_snapshot_path(&outside.to_string_lossy(), std::slice::from_ref(&base)).is_err());
+        let outside = PathBuf::from(if cfg!(windows) {
+            r"C:\Windows\Temp\x.png"
+        } else {
+            "/etc/x.png"
+        });
+        assert!(
+            validate_snapshot_path(&outside.to_string_lossy(), std::slice::from_ref(&base))
+                .is_err()
+        );
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -2277,7 +2482,10 @@ mod tests {
             log("https://www.facebook.com/messages/t/123/?token=abc&x=1#frag"),
             "https://www.facebook.com/messages/t/123/?token,x"
         );
-        assert_eq!(log("https://example.com/private/path?q=secret"), "https://example.com/…");
+        assert_eq!(
+            log("https://example.com/private/path?q=secret"),
+            "https://example.com/…"
+        );
         assert_eq!(log("mailto:someone@example.com"), "mailto:…");
         assert_eq!(log("tel:+84123456789"), "tel:…");
         assert_eq!(log("data:text/plain,hello"), "data:…");

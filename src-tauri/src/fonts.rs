@@ -65,10 +65,18 @@ fn read_face(data: &[u8]) -> Option<FileFace> {
     }
     let weight = ttf_parser::Face::parse(data, 0)
         .ok()
-        .and_then(|face| face.variation_axes().into_iter().find(|axis| axis.tag == Tag::from_bytes(b"wght")))
+        .and_then(|face| {
+            face.variation_axes()
+                .into_iter()
+                .find(|axis| axis.tag == Tag::from_bytes(b"wght"))
+        })
         .map(|axis| format!("{} {}", axis.min_value.round(), axis.max_value.round()))
         .unwrap_or_else(|| info.weight.0.to_string());
-    Some(FileFace { family, weight, italic: info.style != fontdb::Style::Normal })
+    Some(FileFace {
+        family,
+        weight,
+        italic: info.style != fontdb::Style::Normal,
+    })
 }
 
 fn folder<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
@@ -93,7 +101,9 @@ fn added<R: Runtime>(app: &AppHandle<R>) -> Vec<(PathBuf, FileFace)> {
 
 /// The families named in the Font setting ("Inter, Roboto").
 fn families(font: &str) -> impl Iterator<Item = &str> {
-    font.split(',').map(|family| family.trim().trim_matches(['"', '\''])).filter(|family| !family.is_empty())
+    font.split(',')
+        .map(|family| family.trim().trim_matches(['"', '\'']))
+        .filter(|family| !family.is_empty())
 }
 
 /// The @font-face rules the page needs for the Font setting: the added
@@ -136,7 +146,11 @@ pub async fn list_fonts<R: Runtime>(app: AppHandle<R>) -> Fonts {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
         db.faces()
-            .filter_map(|face| face.families.first().map(|(family, _)| family.trim().to_owned()))
+            .filter_map(|face| {
+                face.families
+                    .first()
+                    .map(|(family, _)| family.trim().to_owned())
+            })
             .filter(|family| !family.is_empty() && !family.starts_with('.'))
             .collect()
     })
@@ -144,7 +158,12 @@ pub async fn list_fonts<R: Runtime>(app: AppHandle<R>) -> Fonts {
     .unwrap_or_default();
     Fonts {
         installed: sorted(installed),
-        added: sorted(added(&app).into_iter().map(|(_, face)| face.family).collect()),
+        added: sorted(
+            added(&app)
+                .into_iter()
+                .map(|(_, face)| face.family)
+                .collect(),
+        ),
     }
 }
 
@@ -167,7 +186,11 @@ pub async fn add_font<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, S
     let Some(picked) = picked else {
         return Ok(None);
     };
-    let dir = folder(&app).ok_or(pick(lang, "no data folder", "Không tìm thấy thư mục dữ liệu"))?;
+    let dir = folder(&app).ok_or(pick(
+        lang,
+        "no data folder",
+        "Không tìm thấy thư mục dữ liệu",
+    ))?;
     fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
     let mut first = None;
     for file in picked {
@@ -220,7 +243,10 @@ fn add_file(path: &Path, dir: &Path, lang: Lang) -> Result<String, String> {
 pub fn remove_font<R: Runtime>(app: AppHandle<R>, family: String) -> Result<(), String> {
     let mut by_family: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
     for (path, face) in added(&app) {
-        by_family.entry(face.family.to_lowercase()).or_default().push(path);
+        by_family
+            .entry(face.family.to_lowercase())
+            .or_default()
+            .push(path);
     }
     for path in by_family.remove(&family.to_lowercase()).unwrap_or_default() {
         fs::remove_file(&path).map_err(|err| err.to_string())?;
@@ -249,7 +275,9 @@ mod tests {
 
     #[test]
     fn families_are_sorted_once_each() {
-        let names = ["roboto", "Inter", "Roboto", "arial"].map(String::from).to_vec();
+        let names = ["roboto", "Inter", "Roboto", "arial"]
+            .map(String::from)
+            .to_vec();
         assert_eq!(sorted(names), ["arial", "Inter", "roboto"]);
     }
 
@@ -272,8 +300,15 @@ mod tests {
             .collect();
         eprintln!("{} faces in {:?}", db.len(), started.elapsed());
         assert!(!files.is_empty(), "no system fonts found");
-        let read = files.iter().filter_map(|path| read_face(&fs::read(path).ok()?)).count();
-        assert!(read * 10 >= files.len() * 9, "read {read} of {} font files", files.len());
+        let read = files
+            .iter()
+            .filter_map(|path| read_face(&fs::read(path).ok()?))
+            .count();
+        assert!(
+            read * 10 >= files.len() * 9,
+            "read {read} of {} font files",
+            files.len()
+        );
     }
 
     #[test]
@@ -283,14 +318,21 @@ mod tests {
         let fonts: Vec<PathBuf> = db
             .faces()
             .filter_map(|face| match &face.source {
-                fontdb::Source::File(path) if path.extension().is_some_and(|ext| ext == "ttf") => Some(path.clone()),
+                fontdb::Source::File(path) if path.extension().is_some_and(|ext| ext == "ttf") => {
+                    Some(path.clone())
+                }
                 _ => None,
             })
             .filter(|path| fs::metadata(path).is_ok_and(|meta| meta.len() <= MAX_FILE))
             .collect();
         // Two that differ (by size, to be sure).
         let size = |path: &PathBuf| fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
-        let fonts: Vec<PathBuf> = fonts.first().into_iter().chain(fonts.iter().find(|path| size(path) != size(&fonts[0]))).cloned().collect();
+        let fonts: Vec<PathBuf> = fonts
+            .first()
+            .into_iter()
+            .chain(fonts.iter().find(|path| size(path) != size(&fonts[0])))
+            .cloned()
+            .collect();
         let [first, second] = fonts.as_slice() else {
             return eprintln!("fewer than two .ttf system fonts: skipped");
         };
@@ -306,7 +348,10 @@ mod tests {
         let family = add_file(&a, &dir, Lang::En).unwrap();
         add_file(&b, &dir, Lang::En).unwrap();
         assert_eq!(add_file(&a, &dir, Lang::En).unwrap(), family);
-        let mut kept: Vec<_> = fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        let mut kept: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
         kept.sort();
         assert_eq!(kept, ["Regular-2.ttf", "Regular.ttf"]);
         let not_a_font = from.join("a/notes.ttf");

@@ -77,7 +77,9 @@ pub async fn notify<R: Runtime>(
     eprintln!(
         "[fmess] notify #{id}: {title} (thread {:?}, group {}, sound {})",
         message.as_ref().map(|message| &message.thread),
-        message.as_ref().is_some_and(|message| message.group.is_some()),
+        message
+            .as_ref()
+            .is_some_and(|message| message.group.is_some()),
         sound.unwrap_or(false)
     );
     let settings = settings::current(&app);
@@ -85,7 +87,11 @@ pub async fn notify<R: Runtime>(
         return Ok(());
     }
     // What a notification says when it may not show the sender and message.
-    let new_message = pick(Lang::from_setting(settings.language.as_deref()), "New message", "Tin nhắn mới");
+    let new_message = pick(
+        Lang::from_setting(settings.language.as_deref()),
+        "New message",
+        "Tin nhắn mới",
+    );
     let _ = (icon, image, message);
     let (title, body) = if settings.notification_preview {
         (title, body)
@@ -98,7 +104,9 @@ pub async fn notify<R: Runtime>(
         return Ok(());
     }
     let builder = app.notification().builder().id(id).title(title).body(body);
-    with_sound(builder, sound.unwrap_or(false)).show().map_err(|err| err.to_string())
+    with_sound(builder, sound.unwrap_or(false))
+        .show()
+        .map_err(|err| err.to_string())
 }
 
 /// A Windows notification with no sound named plays none (tauri-plugin-
@@ -121,7 +129,14 @@ fn with_sound<R: Runtime>(
 #[tauri::command]
 pub fn test_notification<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     let settings = settings::current(&app);
-    let (title, body) = (settings.app_name(), pick(i18n::current(&app), "Notifications are working.", "Thông báo đã hoạt động."));
+    let (title, body) = (
+        settings.app_name(),
+        pick(
+            i18n::current(&app),
+            "Notifications are working.",
+            "Thông báo đã hoạt động.",
+        ),
+    );
     #[cfg(debug_assertions)]
     if should_capture_synthetic() {
         capture_notification(0, title, body, settings::messenger_sounds_on(&app), true);
@@ -129,7 +144,9 @@ pub fn test_notification<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     }
     // It rings as a message's would.
     let builder = app.notification().builder().title(title).body(body);
-    with_sound(builder, settings::messenger_sounds_on(&app)).show().map_err(|err| err.to_string())
+    with_sound(builder, settings::messenger_sounds_on(&app))
+        .show()
+        .map_err(|err| err.to_string())
 }
 
 /// Windows shows notifications only from apps it knows by their app ID
@@ -164,7 +181,8 @@ pub fn register_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
 #[cfg(windows)]
 pub fn name_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
+        REG_OPTION_NON_VOLATILE, REG_SZ,
     };
 
     #[cfg(debug_assertions)]
@@ -180,7 +198,11 @@ pub fn name_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
     let id = app.config().identifier.clone();
 
     let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let icon = app.path().app_data_dir().ok().map(|dir| dir.join("notification-icon.png"));
+    let icon = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join("notification-icon.png"));
     if let Some(icon) = &icon {
         let _ = icon.parent().map(std::fs::create_dir_all);
         let _ = std::fs::write(icon, include_bytes!("../icons/128x128@2x.png"));
@@ -205,7 +227,14 @@ pub fn name_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
         let set = |value_name: &str, value: &str| {
             let value_name = wide(value_name);
             let value = wide(value);
-            RegSetValueExW(key, value_name.as_ptr(), 0, REG_SZ, value.as_ptr().cast(), (value.len() * 2) as u32);
+            RegSetValueExW(
+                key,
+                value_name.as_ptr(),
+                0,
+                REG_SZ,
+                value.as_ptr().cast(),
+                (value.len() * 2) as u32,
+            );
         };
         set("DisplayName", name);
         if let Some(icon) = icon {
@@ -242,7 +271,9 @@ fn open_clicked<R: Runtime>(app: &AppHandle<R>, id: i32, thread: Option<String>)
         show_main_window(&app_for_main);
         if let Some(window) = app_for_main.get_webview_window(MAIN_WINDOW) {
             let thread = serde_json::to_string(&thread).expect("JSON serializes");
-            let _ = window.eval(format!("window.__fmessNotificationClicked?.({id}, {thread})"));
+            let _ = window.eval(format!(
+                "window.__fmessNotificationClicked?.({id}, {thread})"
+            ));
         }
     });
 }

@@ -68,11 +68,17 @@ pub fn allow_navigation<R: Runtime>(app: &AppHandle<R>, url: &Url) -> bool {
 pub fn open_external<R: Runtime>(app: &AppHandle<R>, url: &Url) {
     #[cfg(debug_assertions)]
     if crate::test_env::is_active() {
-        eprintln!("[nav] suppressed external open {}", crate::probe::loggable(url));
+        eprintln!(
+            "[nav] suppressed external open {}",
+            crate::probe::loggable(url)
+        );
         return;
     }
     let Some(target) = external_target(url) else {
-        eprintln!("not opening {url}: the \"{}\" scheme is not allowed", url.scheme());
+        eprintln!(
+            "not opening {url}: the \"{}\" scheme is not allowed",
+            url.scheme()
+        );
         return;
     };
     if let Err(err) = app.opener().open_url(target.as_str(), None::<&str>) {
@@ -128,8 +134,12 @@ mod tests {
 
     #[test]
     fn only_chats_and_calls_open_in_app() {
-        assert!(opens_in_app(&url("https://www.facebook.com/messages/t/123")));
-        assert!(opens_in_app(&url("https://www.facebook.com/groupcall/ROOM:1/?has_video=true")));
+        assert!(opens_in_app(&url(
+            "https://www.facebook.com/messages/t/123"
+        )));
+        assert!(opens_in_app(&url(
+            "https://www.facebook.com/groupcall/ROOM:1/?has_video=true"
+        )));
         assert!(opens_in_app(&url(
             "https://www.facebook.com/messenger_media/?attachment_id=1&message_id=mid.2&thread_id=3"
         )));
@@ -153,8 +163,12 @@ mod tests {
         assert!(is_facebook_feed(&url("https://www.facebook.com/")));
         assert!(is_facebook_feed(&url("https://www.facebook.com/?sk=h_chr")));
         assert!(is_facebook_feed(&url("https://web.facebook.com/home.php")));
-        assert!(!is_facebook_feed(&url("https://www.facebook.com/messages/")));
-        assert!(!is_facebook_feed(&url("https://www.facebook.com/messages/t/123")));
+        assert!(!is_facebook_feed(&url(
+            "https://www.facebook.com/messages/"
+        )));
+        assert!(!is_facebook_feed(&url(
+            "https://www.facebook.com/messages/t/123"
+        )));
         assert!(!is_facebook_feed(&url("https://www.messenger.com/")));
     }
 
@@ -166,8 +180,12 @@ mod tests {
 
     #[test]
     fn only_web_mail_and_phone_links_leave_the_app() {
-        let shim = url("https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.com%2F%3Ffbclid%3Dabc");
-        assert_eq!(external_target(&shim).unwrap().as_str(), "https://example.com/");
+        let shim =
+            url("https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.com%2F%3Ffbclid%3Dabc");
+        assert_eq!(
+            external_target(&shim).unwrap().as_str(),
+            "https://example.com/"
+        );
         assert!(external_target(&url("https://github.com/toanbku/fmess")).is_some());
         assert!(external_target(&url("mailto:a@example.com")).is_some());
         assert!(external_target(&url("tel:+84123456789")).is_some());
@@ -179,7 +197,10 @@ mod tests {
             "fb://profile/1",
             "javascript:alert(1)",
         ] {
-            assert!(external_target(&url(blocked)).is_none(), "{blocked} should be blocked");
+            assert!(
+                external_target(&url(blocked)).is_none(),
+                "{blocked} should be blocked"
+            );
         }
     }
 }

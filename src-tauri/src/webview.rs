@@ -10,8 +10,9 @@ use tauri::{
 };
 
 use crate::{
+    downloads,
     i18n::{self, pick, Lang},
-    downloads, icon, links,
+    icon, links,
     settings::{self, Settings},
     AUTOSTART_ARG, MAIN_WINDOW,
 };
@@ -44,7 +45,10 @@ pub fn messages_url() -> Url {
     Url::parse(MESSAGES_URL).expect("MESSAGES_URL is valid")
 }
 
-pub fn create_main_window<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> tauri::Result<()> {
+pub fn create_main_window<R: Runtime>(
+    app: &AppHandle<R>,
+    settings: &Settings,
+) -> tauri::Result<()> {
     let launched_at_login = std::env::args().any(|arg| arg == AUTOSTART_ARG);
     let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(messages_url()))
         .title(settings.app_name())
@@ -61,7 +65,10 @@ pub fn create_main_window<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -
             PageLoadEvent::Finished => {
                 // The settings may have changed since the window opened.
                 let settings = settings::current(window.app_handle());
-                let _ = window.eval(settings::page_settings_script(window.app_handle(), &settings));
+                let _ = window.eval(settings::page_settings_script(
+                    window.app_handle(),
+                    &settings,
+                ));
             }
         });
     // Messenger's colours from the first frame, before the page paints.
@@ -114,17 +121,21 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let lang = i18n::current(&app);
-        let result = WebviewWindowBuilder::new(&app, SETTINGS_WINDOW, WebviewUrl::App("settings.html".into()))
-            .title(settings_title(lang))
-            // So the page is in its language from the first frame, before it
-            // has asked for the settings.
-            .initialization_script(format!("window.__fmessLang = {};", serde_json::json!(lang)))
-            .inner_size(640.0, 780.0)
-            .min_inner_size(560.0, 560.0)
-            .resizable(true)
-            .minimizable(false)
-            .maximizable(false)
-            .build();
+        let result = WebviewWindowBuilder::new(
+            &app,
+            SETTINGS_WINDOW,
+            WebviewUrl::App("settings.html".into()),
+        )
+        .title(settings_title(lang))
+        // So the page is in its language from the first frame, before it
+        // has asked for the settings.
+        .initialization_script(format!("window.__fmessLang = {};", serde_json::json!(lang)))
+        .inner_size(640.0, 780.0)
+        .min_inner_size(560.0, 560.0)
+        .resizable(true)
+        .minimizable(false)
+        .maximizable(false)
+        .build();
         match result {
             Ok(window) => icon::apply_to(&window),
             Err(err) => eprintln!("could not open settings: {err}"),
@@ -155,7 +166,10 @@ fn allow_pinch<R: Runtime>(window: &tauri::WebviewWindow<R>) {
         let Ok(core) = webview.controller().CoreWebView2() else {
             return;
         };
-        let Ok(settings5) = core.Settings().and_then(|settings| settings.cast::<ICoreWebView2Settings5>()) else {
+        let Ok(settings5) = core
+            .Settings()
+            .and_then(|settings| settings.cast::<ICoreWebView2Settings5>())
+        else {
             return;
         };
         if settings5.SetIsPinchZoomEnabled(true).is_ok() {
@@ -267,7 +281,11 @@ fn initialization_script<R: Runtime>(app: &AppHandle<R>) -> String {
     };
     let custom = icon::custom(app);
     let logo = custom.as_deref().unwrap_or(SPLASH_LOGO);
-    let logo_type = if logo.starts_with(&[0, 0, 1, 0]) { "image/x-icon" } else { "image/png" };
+    let logo_type = if logo.starts_with(&[0, 0, 1, 0]) {
+        "image/x-icon"
+    } else {
+        "image/png"
+    };
     let logo = base64::engine::general_purpose::STANDARD.encode(logo);
     let debug = cfg!(debug_assertions);
     format!(
@@ -304,7 +322,10 @@ fn open_popup<R: Runtime>(
     #[cfg(debug_assertions)]
     eprintln!("[popup] in app {}", crate::probe::loggable(&url));
     static NEXT_POPUP: AtomicUsize = AtomicUsize::new(1);
-    let label = format!("{POPUP_PREFIX}{}", NEXT_POPUP.fetch_add(1, Ordering::Relaxed));
+    let label = format!(
+        "{POPUP_PREFIX}{}",
+        NEXT_POPUP.fetch_add(1, Ordering::Relaxed)
+    );
     let size = features.size().map(|size| (size.width, size.height));
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .title(settings::current(app).app_name())
@@ -325,7 +346,10 @@ fn open_popup<R: Runtime>(
 }
 
 /// Where a popup of `size` sits centred on Messa's window.
-fn centred_on_main_window<R: Runtime>(app: &AppHandle<R>, size: Option<(f64, f64)>) -> Option<(f64, f64)> {
+fn centred_on_main_window<R: Runtime>(
+    app: &AppHandle<R>,
+    size: Option<(f64, f64)>,
+) -> Option<(f64, f64)> {
     let main = app.get_webview_window(MAIN_WINDOW)?;
     let scale = main.scale_factor().ok()?;
     let position = main.outer_position().ok()?.to_logical::<f64>(scale);

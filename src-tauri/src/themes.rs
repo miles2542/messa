@@ -107,7 +107,11 @@ pub async fn add_theme<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, 
     })?;
     check(&css).map_err(|problem| problem.text(lang))?;
 
-    let mut id = slug(path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default());
+    let mut id = slug(
+        path.file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default(),
+    );
     if BUILT_IN.iter().any(|(built_in, _)| *built_in == id) {
         id.push_str("-custom");
     }
@@ -126,9 +130,16 @@ pub async fn add_theme<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, 
 pub fn remove_theme<R: Runtime>(app: AppHandle<R>, id: String) -> Result<(), String> {
     let lang = i18n::current(&app);
     if BUILT_IN.iter().any(|(built_in, _)| *built_in == id) || !is_id(&id) {
-        return Err(pick(lang, "This theme comes with Messa.", "Theme này có sẵn trong Messa.").into());
+        return Err(pick(
+            lang,
+            "This theme comes with Messa.",
+            "Theme này có sẵn trong Messa.",
+        )
+        .into());
     }
-    let path = folder(&app).ok_or(no_folder(lang))?.join(format!("{id}.css"));
+    let path = folder(&app)
+        .ok_or(no_folder(lang))?
+        .join(format!("{id}.css"));
     fs::remove_file(&path).map_err(|err| match lang {
         Lang::En => format!("could not remove {}: {err}", path.display()),
         Lang::Vi => format!("Không xoá được {}: {err}", path.display()),
@@ -177,14 +188,26 @@ enum Problem {
 impl Problem {
     fn text(self, lang: Lang) -> &'static str {
         match self {
-            Problem::TooBig => pick(lang, "A theme can be at most 2 MB.", "Theme chỉ được nặng tối đa 2 MB."),
+            Problem::TooBig => pick(
+                lang,
+                "A theme can be at most 2 MB.",
+                "Theme chỉ được nặng tối đa 2 MB.",
+            ),
             Problem::Link => pick(
                 lang,
                 "A theme can only use pictures inside the file (data: URLs), not links.",
                 "Theme chỉ được dùng hình nằm sẵn trong file (data: URL), không dùng link.",
             ),
-            Problem::Import => pick(lang, "A theme can't load other files (@import).", "Theme không được tải file khác (@import)."),
-            Problem::NotATheme => pick(lang, "This file isn't a theme Messa can use.", "Messa không dùng được file này làm theme."),
+            Problem::Import => pick(
+                lang,
+                "A theme can't load other files (@import).",
+                "Theme không được tải file khác (@import).",
+            ),
+            Problem::NotATheme => pick(
+                lang,
+                "This file isn't a theme Messa can use.",
+                "Messa không dùng được file này làm theme.",
+            ),
         }
     }
 }
@@ -204,16 +227,29 @@ fn check(css: &str) -> Result<(), Problem> {
 }
 
 /// Functions that load something or run script, besides url() and src().
-const LOADING: [&str; 6] = ["image-set", "-webkit-image-set", "image", "cross-fade", "element", "expression"];
+const LOADING: [&str; 6] = [
+    "image-set",
+    "-webkit-image-set",
+    "image",
+    "cross-fade",
+    "element",
+    "expression",
+];
 
 /// Every token of the CSS, inside blocks and functions too.
 fn walk<'i>(parser: &mut Parser<'i, '_>) -> Result<(), ParseError<'i, Problem>> {
     while let Ok(token) = parser.next_including_whitespace_and_comments() {
         match token.clone() {
-            Token::UnquotedUrl(url) if !is_data(&url) => return Err(parser.new_custom_error(Problem::Link)),
+            Token::UnquotedUrl(url) if !is_data(&url) => {
+                return Err(parser.new_custom_error(Problem::Link))
+            }
             Token::BadUrl(_) => return Err(parser.new_custom_error(Problem::Link)),
-            Token::AtKeyword(name) if name.eq_ignore_ascii_case("import") => return Err(parser.new_custom_error(Problem::Import)),
-            Token::Function(name) if name.eq_ignore_ascii_case("url") || name.eq_ignore_ascii_case("src") => {
+            Token::AtKeyword(name) if name.eq_ignore_ascii_case("import") => {
+                return Err(parser.new_custom_error(Problem::Import))
+            }
+            Token::Function(name)
+                if name.eq_ignore_ascii_case("url") || name.eq_ignore_ascii_case("src") =>
+            {
                 // url("data:...") is a function with a string in it.
                 parser.parse_nested_block(|args| match args.expect_string().cloned() {
                     Ok(url) if is_data(&url) => {
@@ -223,10 +259,17 @@ fn walk<'i>(parser: &mut Parser<'i, '_>) -> Result<(), ParseError<'i, Problem>> 
                     _ => Err(args.new_custom_error(Problem::Link)),
                 })?;
             }
-            Token::Function(name) if LOADING.iter().any(|loading| name.eq_ignore_ascii_case(loading)) => {
+            Token::Function(name)
+                if LOADING
+                    .iter()
+                    .any(|loading| name.eq_ignore_ascii_case(loading)) =>
+            {
                 return Err(parser.new_custom_error(Problem::NotATheme));
             }
-            Token::Function(_) | Token::ParenthesisBlock | Token::SquareBracketBlock | Token::CurlyBracketBlock => {
+            Token::Function(_)
+            | Token::ParenthesisBlock
+            | Token::SquareBracketBlock
+            | Token::CurlyBracketBlock => {
                 parser.parse_nested_block(walk)?;
             }
             _ => {}
@@ -236,7 +279,9 @@ fn walk<'i>(parser: &mut Parser<'i, '_>) -> Result<(), ParseError<'i, Problem>> 
 }
 
 fn is_data(url: &str) -> bool {
-    url.trim_start().get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+    url.trim_start()
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
 }
 
 /// A value from the theme's opening comment ("name: Zalo").
@@ -244,15 +289,24 @@ fn header(css: &str, key: &str) -> Option<String> {
     let comment = css.trim_start().strip_prefix("/*")?.split("*/").next()?;
     comment.lines().find_map(|line| {
         let (name, value) = line.trim().split_once(':')?;
-        name.trim().eq_ignore_ascii_case(key).then(|| value.trim().to_string()).filter(|value| !value.is_empty())
+        name.trim()
+            .eq_ignore_ascii_case(key)
+            .then(|| value.trim().to_string())
+            .filter(|value| !value.is_empty())
     })
 }
 
 /// The five preview colours, when the theme gives all of them as hex.
 fn preview(css: &str) -> Option<Vec<String>> {
-    let colours: Vec<String> = header(css, "preview")?.split_whitespace().map(str::to_string).collect();
+    let colours: Vec<String> = header(css, "preview")?
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
     let hex = |colour: &String| {
-        colour.len() >= 4 && colour.len() <= 9 && colour.starts_with('#') && colour[1..].chars().all(|c| c.is_ascii_hexdigit())
+        colour.len() >= 4
+            && colour.len() <= 9
+            && colour.starts_with('#')
+            && colour[1..].chars().all(|c| c.is_ascii_hexdigit())
     };
     (colours.len() == 5 && colours.iter().all(hex)).then_some(colours)
 }
@@ -271,7 +325,11 @@ fn slug(name: &str) -> String {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("-");
-    if slug.is_empty() { "theme".into() } else { slug }
+    if slug.is_empty() {
+        "theme".into()
+    } else {
+        slug
+    }
 }
 
 fn is_id(id: &str) -> bool {
@@ -294,7 +352,10 @@ mod tests {
         assert_eq!(header("body {}", "name"), None);
         let card = "/* fMess theme\n   preview: #005ae0 #fff #ebecf0 #e5f1ff #ffffff\n*/";
         assert_eq!(preview(card).map(|colours| colours.len()), Some(5));
-        assert_eq!(preview("/* fMess theme\n   preview: red #fff #000 #111 #222\n*/"), None);
+        assert_eq!(
+            preview("/* fMess theme\n   preview: red #fff #000 #111 #222\n*/"),
+            None
+        );
     }
 
     #[test]
@@ -318,7 +379,9 @@ mod tests {
         assert!(check("@\\69\r\nmport 'x.css';").is_err());
         assert!(check("a { background: \\75\x0crl(https://example.com/x.png) }").is_err());
         // Inside blocks and other functions too, and quoted.
-        assert!(check("@media screen { a { b: var(--x, url('https://example.com/x.png')) } }").is_err());
+        assert!(
+            check("@media screen { a { b: var(--x, url('https://example.com/x.png')) } }").is_err()
+        );
         assert!(check("a { background: url('https://example.com/x.png') }").is_err());
         assert!(check("a { background: -webkit-image-set(\"x.png\" 1x) }").is_err());
         // Pictures inside the file, however they are written.

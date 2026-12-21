@@ -35,7 +35,10 @@ pub fn handle<R: Runtime>(webview: Webview<R>, event: DownloadEvent<'_>) -> bool
             }
             #[cfg(debug_assertions)]
             eprintln!("[download] started, to {}", destination.display());
-            SAVING.lock().unwrap().push((url.to_string(), destination.clone()));
+            SAVING
+                .lock()
+                .unwrap()
+                .push((url.to_string(), destination.clone()));
         }
         DownloadEvent::Finished { url, path, success } => {
             // Two downloads of one URL at once may be told apart wrongly
@@ -55,7 +58,10 @@ pub fn handle<R: Runtime>(webview: Webview<R>, event: DownloadEvent<'_>) -> bool
 
 fn finished<R: Runtime>(webview: &Webview<R>, path: Option<PathBuf>, success: bool) {
     #[cfg(debug_assertions)]
-    eprintln!("[download] {}: {path:?}", if success { "done" } else { "failed" });
+    eprintln!(
+        "[download] {}: {path:?}",
+        if success { "done" } else { "failed" }
+    );
     let name = path
         .as_deref()
         .and_then(|path| path.file_name())
@@ -82,7 +88,10 @@ pub fn show_download<R: Runtime>(app: AppHandle<R>, id: usize) {
     };
     #[cfg(debug_assertions)]
     if crate::test_env::is_active() {
-        eprintln!("[download] suppressed reveal in synthetic mode: {}", path.display());
+        eprintln!(
+            "[download] suppressed reveal in synthetic mode: {}",
+            path.display()
+        );
         return;
     }
     if let Err(err) = app.opener().reveal_item_in_dir(&path) {
