@@ -10,6 +10,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Mutex,
     },
+    time::{Duration, Instant},
 };
 
 use tauri::{webview::DownloadEvent, AppHandle, Runtime, Webview};
@@ -18,16 +19,47 @@ use tauri_plugin_opener::OpenerExt;
 use crate::MAIN_WINDOW;
 
 const MAX_SAVED_DOWNLOADS: usize = 200;
+const MAX_SAVING_DOWNLOADS: usize = 50;
+const SAVING_TTL: Duration = Duration::from_secs(60 * 60);
+
+struct SavingDownload {
+    url: String,
+    destination: PathBuf,
+    started_at: Instant,
+}
 
 /// Where each download in progress is saved, by its URL, as a fallback when
-/// Finished omits the path.
-static SAVING: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
+/// Finished omits the path. Pruned on new requests so aborted downloads cannot leak.
+static SAVING: Mutex<Vec<SavingDownload>> = Mutex::new(Vec::new());
 
 static NEXT_DOWNLOAD_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Recent completed downloads keyed by monotonic ID so the page can only reveal
 /// files Messa actually saved, while capping long-session memory.
 static SAVED: Mutex<VecDeque<(u64, PathBuf)>> = Mutex::new(VecDeque::new());
+
+fn record_saving(
+    saving: &mut Vec<SavingDownload>,
+    url: String,
+    destination: PathBuf,
+    now: Instant,
+) {
+    saving.retain(|entry| now.saturating_duration_since(entry.started_at) <= SAVING_TTL);
+    saving.push(SavingDownload {
+        url,
+        destination,
+        started_at: now,
+    });
+    if saving.len() > MAX_SAVING_DOWNLOADS {
+        let overflow = saving.len() - MAX_SAVING_DOWNLOADS;
+        saving.drain(0..overflow);
+    }
+}
+
+fn take_saving(saving: &mut Vec<SavingDownload>, url: &str) -> Option<PathBuf> {
+    let index = saving.iter().position(|entry| entry.url == url)?;
+    Some(saving.remove(index).destination)
+}
 
 fn record_saved(saved: &mut VecDeque<(u64, PathBuf)>, next_id: &AtomicU64, path: PathBuf) -> u64 {
     let id = next_id.fetch_add(1, Ordering::Relaxed);
@@ -62,20 +94,18 @@ pub fn handle<R: Runtime>(webview: Webview<R>, event: DownloadEvent<'_>) -> bool
             }
             #[cfg(debug_assertions)]
             eprintln!("[download] started, to {}", destination.display());
-            SAVING
-                .lock()
-                .unwrap()
-                .push((url.to_string(), destination.clone()));
+            record_saving(
+                &mut SAVING.lock().unwrap(),
+                url.to_string(),
+                destination.clone(),
+                Instant::now(),
+            );
         }
         DownloadEvent::Finished { url, path, success } => {
             // Two downloads of one URL at once may be told apart wrongly
             // here, but both hold the same file.
             let url = url.to_string();
-            let saving = {
-                let mut saving = SAVING.lock().unwrap();
-                let index = saving.iter().position(|(started, _)| *started == url);
-                index.map(|index| saving.remove(index).1)
-            };
+            let saving = take_saving(&mut SAVING.lock().unwrap(), &url);
             finished(&webview, path.or(saving), success);
         }
         _ => {}
@@ -147,6 +177,66 @@ mod tests {
             Some(PathBuf::from(format!(
                 "file-{}.bin",
                 MAX_SAVED_DOWNLOADS + 5
+            )))
+        );
+    }
+
+    #[test]
+    fn saving_prunes_stale_and_evicts_oldest_beyond_cap() {
+        let mut saving = Vec::new();
+        let base = Instant::now();
+        record_saving(
+            &mut saving,
+            "https://example.com/stale.bin".into(),
+            PathBuf::from("stale.bin"),
+            base,
+        );
+        let after_ttl = base + SAVING_TTL + Duration::from_secs(1);
+        record_saving(
+            &mut saving,
+            "https://example.com/fresh.bin".into(),
+            PathBuf::from("fresh.bin"),
+            after_ttl,
+        );
+        assert_eq!(saving.len(), 1);
+        assert_eq!(
+            take_saving(&mut saving, "https://example.com/stale.bin"),
+            None
+        );
+        assert_eq!(
+            take_saving(&mut saving, "https://example.com/fresh.bin"),
+            Some(PathBuf::from("fresh.bin"))
+        );
+
+        for i in 1..=(MAX_SAVING_DOWNLOADS + 5) {
+            record_saving(
+                &mut saving,
+                format!("https://example.com/item-{i}.bin"),
+                PathBuf::from(format!("item-{i}.bin")),
+                after_ttl,
+            );
+        }
+        assert_eq!(saving.len(), MAX_SAVING_DOWNLOADS);
+        assert_eq!(
+            take_saving(&mut saving, "https://example.com/item-1.bin"),
+            None
+        );
+        assert_eq!(
+            take_saving(&mut saving, "https://example.com/item-5.bin"),
+            None
+        );
+        assert_eq!(
+            take_saving(&mut saving, "https://example.com/item-6.bin"),
+            Some(PathBuf::from("item-6.bin"))
+        );
+        assert_eq!(
+            take_saving(
+                &mut saving,
+                &format!("https://example.com/item-{}.bin", MAX_SAVING_DOWNLOADS + 5)
+            ),
+            Some(PathBuf::from(format!(
+                "item-{}.bin",
+                MAX_SAVING_DOWNLOADS + 5
             )))
         );
     }

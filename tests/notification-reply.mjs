@@ -10,8 +10,9 @@ const waitFor = async (check, ms) => {
   return null;
 };
 
-function world() {
+function world({ now = Date.now, fast = false } = {}) {
   const w = { sent: [], notices: [], backs: 0, boxes: {}, focused: null, path: '/messages/t/X/' };
+  const delay = (fn, ms) => (fast ? fn() : setTimeout(fn, ms));
   const box = (chat) => (w.boxes[chat] ??= {
     chat,
     textContent: '',
@@ -20,7 +21,7 @@ function world() {
     dispatchEvent(event) {
       if (event.key !== 'Enter' || !this.textContent.trim()) return true;
       w.sent.push([this.chat, this.textContent]);
-      setTimeout(() => (this.textContent = ''), 40);
+      delay(() => (this.textContent = ''), 40);
       return true;
     },
   });
@@ -36,15 +37,16 @@ function world() {
     w.path = `/messages/t/${chat}/`;
     setTimeout(() => w.open(chat), ms);
   };
+  const fastWaitFor = async (check) => check() || null;
   const controller = createReplyController({
     getPathname: () => w.path,
     historyBack: () => { w.backs += 1; },
     getComposer: () => w.current,
-    openChat: (_id, thread) => setTimeout(() => w.open(thread), 150),
+    openChat: (_id, thread) => delay(() => w.open(thread), 150),
     execCommand(cmd, _, value) {
       const target = w.focused;
-      if (cmd === 'delete') setTimeout(() => (target.textContent = ''), 120);
-      if (cmd === 'insertText') setTimeout(() => (target.textContent += value), 120);
+      if (cmd === 'delete') delay(() => (target.textContent = ''), 120);
+      if (cmd === 'insertText') delay(() => (target.textContent += value), 120);
       return true;
     },
     createNotification(title, { body }) {
@@ -52,7 +54,8 @@ function world() {
       return { onclick: null };
     },
     say: (en) => en,
-    waitFor,
+    waitFor: fast ? fastWaitFor : waitFor,
+    now,
     KeyboardEventCtor: class {
       constructor(_type, init) { Object.assign(this, init); }
     },
@@ -162,6 +165,52 @@ const check = (name, ok, detail) => results.push(`${ok ? 'PASS' : 'FAIL'} ${name
   await Promise.all([first, second]);
   await sleep(300);
   check('A, C, then A again: the draft goes back to A once, never to C', (w.boxes.C?.textContent ?? '') === '' && w.boxes.A.textContent === 'my draft', { A: w.boxes.A.textContent, C: w.boxes.C?.textContent });
+}
+{
+  let clock = 1_000_000;
+  const w = world({ now: () => clock });
+  w.open('A');
+  w.boxes.A.textContent = 'stale draft';
+  w.open('X');
+  const done = w.reply(1, 'A', 'quick');
+  while (!w.sent.length) await sleep(5);
+  w.open('B');
+  await done;
+  // Advance past 24-hour TTL -> draft must be pruned and NOT restored.
+  clock += 24 * 60 * 60 * 1000 + 1;
+  w.open('A');
+  await w.returnDraft();
+  await sleep(150);
+  check('strayDrafts expires entries older than 24 hours', w.boxes.A.textContent === '', { A: w.boxes.A.textContent });
+}
+{
+  // Cap at 30 stray drafts (FIFO eviction): 31st draft evicts thread T0 while retaining T30.
+  let clock = 2_000_000;
+  const w = world({ now: () => ++clock, fast: true });
+  for (let i = 0; i < 31; i += 1) {
+    const id = `T${i}`;
+    w.open(id);
+    w.boxes[id].textContent = `draft-${i}`;
+    // Switch away right after delete so draftOut stays true and gets saved in strayDrafts.
+    const origExec = w.boxes[id].dispatchEvent.bind(w.boxes[id]);
+    w.boxes[id].dispatchEvent = (ev) => {
+      const r = origExec(ev);
+      w.open('OTHER');
+      return r;
+    };
+    await w.reply(i + 1, id, `msg-${i}`);
+  }
+  w.open('T0');
+  await w.returnDraft();
+  const evictedText = w.boxes.T0.textContent;
+  w.open('T30');
+  await w.returnDraft();
+  const retainedText = w.boxes.T30.textContent;
+  check(
+    'strayDrafts caps at 30 entries with FIFO eviction',
+    evictedText === '' && retainedText === 'draft-30',
+    { evictedText, retainedText },
+  );
 }
 
 console.log(results.join('\n'));

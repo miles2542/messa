@@ -37,6 +37,47 @@ const PART_CLOSE = 0x0e;
 const CHAT_STATE = 'sendChatStateFromComposer';
 const CHAT_IDLE = 'idle';
 const MAX_AVATAR_RETRIES = 8;
+const MAX_INITIAL_PICTURES = 200;
+
+export interface InitialPictureCache {
+  get: (name: string) => string;
+  readonly size: number;
+}
+
+/** Bounded FIFO cache of SVG data URLs for contact initial avatars. */
+export function createInitialPictureCache(maxEntries = MAX_INITIAL_PICTURES): InitialPictureCache {
+  const cache = new Map<string, string>();
+  const get = (name: string): string => {
+    const letter = (name.match(/[\p{L}\p{N}]/u)?.[0] ?? '').toLocaleUpperCase();
+    const colour = letter
+      ? AVATAR_COLOURS[
+          [...name].reduce((hash, c) => (hash * 31 + c.codePointAt(0)!) >>> 0, 7) % AVATAR_COLOURS.length
+        ]
+      : '#bcc0c4';
+    const key = `${letter}${colour}`;
+    let cached = cache.get(key);
+    if (!cached) {
+      const text = letter
+        ? `<text x='20' y='20' dy='.35em' text-anchor='middle' font-family='-apple-system,system-ui,sans-serif' font-size='18' font-weight='600' fill='white'>${letter}</text>`
+        : '';
+      const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'><circle cx='20' cy='20' r='20' fill='${colour}'/>${text}</svg>`;
+      cached = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+      cache.set(key, cached);
+      while (cache.size > maxEntries) {
+        const oldest = cache.keys().next().value;
+        if (oldest === undefined) break;
+        cache.delete(oldest);
+      }
+    }
+    return cached;
+  };
+  return {
+    get,
+    get size() {
+      return cache.size;
+    },
+  };
+}
 
 let sharedDecoder: TextDecoder | null = null;
 let sharedEncoder: TextEncoder | null = null;
@@ -150,26 +191,8 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
   `;
   rt.withRoot((root) => root.append(avatarStyle));
 
-  const initialPictures = new Map<string, string>();
-  const initialPicture = (name: string): string => {
-    const letter = (name.match(/[\p{L}\p{N}]/u)?.[0] ?? '').toLocaleUpperCase();
-    const colour = letter
-      ? AVATAR_COLOURS[
-          [...name].reduce((hash, c) => (hash * 31 + c.codePointAt(0)!) >>> 0, 7) % AVATAR_COLOURS.length
-        ]
-      : '#bcc0c4';
-    const key = `${letter}${colour}`;
-    let cached = initialPictures.get(key);
-    if (!cached) {
-      const text = letter
-        ? `<text x='20' y='20' dy='.35em' text-anchor='middle' font-family='-apple-system,system-ui,sans-serif' font-size='18' font-weight='600' fill='white'>${letter}</text>`
-        : '';
-      const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'><circle cx='20' cy='20' r='20' fill='${colour}'/>${text}</svg>`;
-      cached = `data:image/svg+xml,${encodeURIComponent(svg)}`;
-      initialPictures.set(key, cached);
-    }
-    return cached;
-  };
+  const initialPictures = createInitialPictureCache();
+  const initialPicture = (name: string): string => initialPictures.get(name);
 
   const pictureName = (picture: Element): string | null | undefined => {
     const box = picture.getBoundingClientRect();
@@ -264,10 +287,14 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
       coverPicture(picture);
       if (picture.hasAttribute(ATTR_AVATAR)) pendingAvatars.delete(picture);
     }
-    if (pendingAvatars.size > 0 && avatarRetries < MAX_AVATAR_RETRIES) {
-      avatarRetries += 1;
-      rt.clearTimeout(avatarRetryTimer);
-      avatarRetryTimer = rt.setTimeout(scheduleAvatarFlush, 250);
+    if (pendingAvatars.size > 0) {
+      if (avatarRetries < MAX_AVATAR_RETRIES) {
+        avatarRetries += 1;
+        rt.clearTimeout(avatarRetryTimer);
+        avatarRetryTimer = rt.setTimeout(scheduleAvatarFlush, 250);
+      } else {
+        pendingAvatars.clear();
+      }
     }
   };
 

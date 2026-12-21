@@ -26,6 +26,8 @@ export interface SoundController {
   getLastSound: () => { at: number; played: Promise<boolean> };
 }
 
+const MAX_SOUND_BUFFERS = 20;
+
 export function createSoundController(env: SoundControllerEnv): SoundController {
   const MediaCtor = env.HTMLMediaElementCtor ?? HTMLMediaElement;
   const AudioCtor = env.HTMLAudioElementCtor ?? HTMLAudioElement;
@@ -59,12 +61,23 @@ export function createSoundController(env: SoundControllerEnv): SoundController 
     const src = element.currentSrc || element.src;
     soundContext ??= new CtxCtor();
     let buffer = soundBuffers.get(src);
-    if (!buffer) {
-      buffer = fetchFn(src)
+    if (buffer) {
+      soundBuffers.delete(src);
+      soundBuffers.set(src, buffer);
+    } else {
+      const pending = fetchFn(src)
         .then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(`HTTP ${response.status}`))))
         .then((data) => soundContext!.decodeAudioData(data));
-      soundBuffers.set(src, buffer);
-      buffer.catch(() => soundBuffers.delete(src));
+      buffer = pending;
+      soundBuffers.set(src, pending);
+      while (soundBuffers.size > MAX_SOUND_BUFFERS) {
+        const oldest = soundBuffers.keys().next().value;
+        if (oldest === undefined) break;
+        soundBuffers.delete(oldest);
+      }
+      pending.catch(() => {
+        if (soundBuffers.get(src) === pending) soundBuffers.delete(src);
+      });
     }
     const awake = Promise.race([
       soundContext.resume(),

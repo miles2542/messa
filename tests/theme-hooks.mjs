@@ -197,7 +197,23 @@ const origNode = globalThis.Node;
 globalThis.Element = FakeElement;
 globalThis.Node = FakeNode;
 
-function createHarness() {
+function createMemoryStorage(initial = {}) {
+  const store = new Map(Object.entries(initial));
+  return {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => {
+      store.set(k, String(v));
+    },
+    removeItem: (k) => {
+      store.delete(k);
+    },
+    clear: () => {
+      store.clear();
+    },
+  };
+}
+
+function createHarness({ session = {}, local = {} } = {}) {
   const root = new FakeElement('html', { 'data-fmess-chats': '' });
   const body = new FakeElement('body');
   root.append(body);
@@ -243,11 +259,15 @@ function createHarness() {
     },
   };
 
+  const sessionStore = createMemoryStorage(session);
+  const localStore = createMemoryStorage(local);
   const winListeners = new Map();
   const win = {
     __fmessDebug: true,
     innerWidth: 1280,
     innerHeight: 800,
+    sessionStorage: sessionStore,
+    localStorage: localStore,
     MutationObserver: FakeMutationObserver,
     getComputedStyle(el) {
       styleReadCount += 1;
@@ -267,6 +287,9 @@ function createHarness() {
           winListeners.set(type, cur.filter((e) => e !== entry));
         }, { once: true });
       }
+    },
+    dispatch(type, event = {}) {
+      for (const entry of [...(winListeners.get(type) ?? [])]) entry.fn(event);
     },
     listenerCount() {
       let n = 0;
@@ -318,6 +341,8 @@ function createHarness() {
     searchInput,
     doc,
     win,
+    sessionStore,
+    localStore,
     cssVars,
     timers,
     getIntervalCount: () => intervalCount,
@@ -491,6 +516,73 @@ try {
     );
     bodyObs?.fire([]);
     check('search-box: creates box once body appears', Boolean(h.doc.getElementById('fmess-search-box')));
+  }
+
+  // 6. ITEM-25: sidebarCollapsed restores from sessionStorage even when localStorage is cleared,
+  //    falls back to localStorage, respects sessionStorage='0', and writes both on toggle.
+  {
+    const hSession = createHarness({ session: { 'fmess.sidebarCollapsed': '1' }, local: {} });
+    check(
+      'sidebarCollapsed: restores from sessionStorage when localStorage is empty',
+      hSession.root.hasAttribute('data-fmess-sidebar-collapsed'),
+    );
+
+    const hLocal = createHarness({ session: {}, local: { 'fmess.sidebarCollapsed': '1' } });
+    check(
+      'sidebarCollapsed: falls back to localStorage and mirrors to sessionStorage',
+      hLocal.root.hasAttribute('data-fmess-sidebar-collapsed') &&
+        hLocal.sessionStore.getItem('fmess.sidebarCollapsed') === '1',
+      {
+        attr: hLocal.root.hasAttribute('data-fmess-sidebar-collapsed'),
+        session: hLocal.sessionStore.getItem('fmess.sidebarCollapsed'),
+      },
+    );
+
+    const hZero = createHarness({
+      session: { 'fmess.sidebarCollapsed': '0' },
+      local: { 'fmess.sidebarCollapsed': '1' },
+    });
+    check(
+      'sidebarCollapsed: sessionStorage "0" takes precedence over stale localStorage "1"',
+      !hZero.root.hasAttribute('data-fmess-sidebar-collapsed'),
+    );
+
+    const hToggle = createHarness();
+    hToggle.cssVars.set(hToggle.root, {
+      '--fmess-window-buttons': 'sidebar 108 8 32',
+    });
+    hToggle.hooks.setActive(true);
+    const noopEvent = {
+      clientX: 120,
+      clientY: 20,
+      preventDefault() {},
+      stopPropagation() {},
+      stopImmediatePropagation() {},
+    };
+    hToggle.win.dispatch('click', noopEvent);
+    check(
+      'sidebarCollapsed: toggle ON sets attr and writes both sessionStorage and localStorage',
+      hToggle.root.hasAttribute('data-fmess-sidebar-collapsed') &&
+        hToggle.sessionStore.getItem('fmess.sidebarCollapsed') === '1' &&
+        hToggle.localStore.getItem('fmess.sidebarCollapsed') === '1',
+      {
+        attr: hToggle.root.hasAttribute('data-fmess-sidebar-collapsed'),
+        session: hToggle.sessionStore.getItem('fmess.sidebarCollapsed'),
+        local: hToggle.localStore.getItem('fmess.sidebarCollapsed'),
+      },
+    );
+    hToggle.win.dispatch('click', noopEvent);
+    check(
+      'sidebarCollapsed: toggle OFF removes attr and writes "0" to both storages',
+      !hToggle.root.hasAttribute('data-fmess-sidebar-collapsed') &&
+        hToggle.sessionStore.getItem('fmess.sidebarCollapsed') === '0' &&
+        hToggle.localStore.getItem('fmess.sidebarCollapsed') === '0',
+      {
+        attr: hToggle.root.hasAttribute('data-fmess-sidebar-collapsed'),
+        session: hToggle.sessionStore.getItem('fmess.sidebarCollapsed'),
+        local: hToggle.localStore.getItem('fmess.sidebarCollapsed'),
+      },
+    );
   }
 } finally {
   globalThis.Element = origElement;

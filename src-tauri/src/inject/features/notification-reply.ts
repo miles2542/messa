@@ -19,6 +19,7 @@ export interface ReplyControllerEnv {
   say: (en: string, vi: string) => string;
   waitFor: <T>(check: () => T | null | undefined | false, ms: number) => Promise<T | null>;
   KeyboardEventCtor?: typeof KeyboardEvent;
+  now?: () => number;
 }
 
 export interface ReplyController {
@@ -26,16 +27,40 @@ export interface ReplyController {
   returnDraft: (previousBox?: unknown, stillHere?: () => boolean) => Promise<void>;
 }
 
+const MAX_STRAY_DRAFTS = 30;
+const STRAY_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+
 /** Coordinates sequential notification replies while preserving in-progress chat drafts. */
 export function createReplyController(env: ReplyControllerEnv): ReplyController {
   const KeyEvent = env.KeyboardEventCtor ?? KeyboardEvent;
+  const now = env.now ?? Date.now;
   let replying: Promise<unknown> = Promise.resolve();
-  const strayDrafts = new Map<string, string>();
+  const strayDrafts = new Map<string, { text: string; at: number }>();
+
+  const pruneStrayDrafts = (ts: number): void => {
+    const cutoff = ts - STRAY_DRAFT_TTL_MS;
+    for (const [key, entry] of strayDrafts) {
+      if (entry.at < cutoff) strayDrafts.delete(key);
+    }
+  };
+
+  const saveStrayDraft = (thread: string, text: string): void => {
+    const ts = now();
+    pruneStrayDrafts(ts);
+    strayDrafts.delete(thread);
+    strayDrafts.set(thread, { text, at: ts });
+    while (strayDrafts.size > MAX_STRAY_DRAFTS) {
+      const oldest = strayDrafts.keys().next().value;
+      if (oldest === undefined) break;
+      strayDrafts.delete(oldest);
+    }
+  };
 
   const returnDraft = async (previousBox?: unknown, stillHere: () => boolean = () => true): Promise<void> => {
     const openThread = () => env.getPathname().match(/^\/messages\/(?:e2ee\/)?t\/([^/]+)/)?.[1];
     const thread = openThread();
-    const draft = thread ? strayDrafts.get(thread) : undefined;
+    pruneStrayDrafts(now());
+    const draft = thread ? strayDrafts.get(thread)?.text : undefined;
     if (!draft || !thread) return;
     const box = await env.waitFor(
       () => (stillHere() && openThread() === thread && env.getComposer() !== previousBox ? env.getComposer() : null),
@@ -100,7 +125,7 @@ export function createReplyController(env: ReplyControllerEnv): ReplyController 
         draftOut = false;
       }
     }
-    if (draftOut) strayDrafts.set(thread, draft);
+    if (draftOut) saveStrayDraft(thread, draft);
     if (!sent) {
       const notice = env.createNotification(env.say('Reply not sent', 'Chưa gửi được tin trả lời'), {
         body: draftOut ? `${text}\n\n${env.say('Your draft', 'Bản nháp của bạn')}: ${draft}` : text,
