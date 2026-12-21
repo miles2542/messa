@@ -295,6 +295,69 @@ const MIN = 60_000;
   await w.advance(5 * MIN);
   check('a chat with its messages: no reload', w.reloads === 0, w.notes);
 }
+{
+  let rectCalls = 0;
+  let innerTextCalls = 0;
+  let queryCalls = 0;
+  let hidden = false;
+  const fakeRow = (spans) => ({
+    isConnected: true,
+    querySelectorAll: (sel) => (sel === 'span[dir="auto"]' ? spans.map((t) => ({ textContent: t })) : []),
+    getBoundingClientRect: () => {
+      rectCalls += 1;
+      return { width: 300 };
+    },
+    get innerText() {
+      innerTextCalls += 1;
+      return spans.join('\n');
+    },
+  });
+  let currentRows = [fakeRow(['Ann', 'hi · 2m']), fakeRow(['Bob', 'ok · 5m']), fakeRow(['Cy', 'yo'])];
+  const win = Object.assign(new EventTarget(), {
+    WebSocket: class extends EventTarget {},
+    __fmessDebug: true,
+    __fmessErrors: [],
+    opener: null,
+  });
+  installRecover(
+    {
+      win,
+      doc: {
+        get hidden() { return hidden; },
+        activeElement: null,
+        querySelectorAll: () => {
+          queryCalls += 1;
+          return currentRows;
+        },
+        querySelector: () => null,
+      },
+      nav: { onLine: true },
+      loc: { reload() {}, pathname: '/messages/' },
+      perf: { now: () => 60_000 },
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      setInterval: () => 0,
+      pushError: () => {},
+      invoke: async () => false,
+    },
+    {
+      now: () => 1_000_000_000,
+      fetchFn: async () => ({ ok: true }),
+      storage: { getItem: () => null, setItem() {} },
+      AbortControllerCtor: AbortController,
+    },
+  );
+  await win.__fmessCheckAwake(1_000_015_000);
+  check('healthy E2EE rows skip getBoundingClientRect and innerText', rectCalls === 0 && innerTextCalls === 0, { rectCalls, innerTextCalls });
+  hidden = true;
+  queryCalls = 0;
+  await win.__fmessCheckAwake(1_000_030_000);
+  check('hidden tab skips encryptedChatsStuck DOM query', queryCalls === 0, queryCalls);
+  hidden = false;
+  currentRows = [fakeRow(['Ann']), fakeRow(['Bob']), fakeRow(['Cy'])];
+  await win.__fmessCheckAwake(1_000_045_000);
+  check('suspected stuck E2EE rows fall back to layout check', rectCalls === 3 && innerTextCalls === 3, { rectCalls, innerTextCalls });
+}
 
 console.log(results.join('\n'));
 if (results.some((line) => line.startsWith('FAIL'))) process.exit(1);

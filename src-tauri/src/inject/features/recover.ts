@@ -170,12 +170,39 @@ export function installRecover(rt: Runtime, env: RecoverEnv = {}): RecoverHandle
       !doc.querySelector?.('[role="main"] [data-message-id]');
 
     const encryptedChatsStuck = (): boolean => {
+      if (doc.hidden) return false;
       const rows = [
         ...(doc.querySelectorAll?.<HTMLElement>('[role="navigation"] [role="grid"] a[href*="/e2ee/t/"]') ?? []),
-      ].filter((row) => row.getBoundingClientRect().width > 0);
+      ];
+      if (rows.length < 3) return false;
+
+      // Layout-free fast path: check span[dir="auto"] text before touching getBoundingClientRect/innerText.
+      let loadedCount = 0;
+      let emptyCount = 0;
+      let canFastCheck = true;
+      for (const row of rows) {
+        if (row.isConnected === false) continue;
+        if (typeof row.querySelectorAll !== 'function') {
+          canFastCheck = false;
+          break;
+        }
+        const spans = row.querySelectorAll('span[dir="auto"]');
+        let nonEmpty = 0;
+        for (const span of spans) {
+          if ((span.textContent ?? '').trim()) {
+            nonEmpty += 1;
+            if (nonEmpty >= 2) break;
+          }
+        }
+        if (nonEmpty >= 2) loadedCount += 1;
+        else emptyCount += 1;
+      }
+      if (canFastCheck && loadedCount > 0 && emptyCount < 3) return false;
+
+      const visible = rows.filter((row) => row.getBoundingClientRect().width > 0);
       return (
-        rows.length >= 3 &&
-        rows.every((row) => row.innerText.split('\n').filter((line) => line.trim()).length <= 1)
+        visible.length >= 3 &&
+        visible.every((row) => row.innerText.split('\n').filter((line) => line.trim()).length <= 1)
       );
     };
 
