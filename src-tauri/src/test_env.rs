@@ -187,7 +187,9 @@ where
     roots
 }
 
-fn normalize_for_compare(path: &Path) -> PathBuf {
+/// Walk up until an existing ancestor can be canonicalized so non-existent
+/// child dirs are still resolved against real filesystem parents/symlinks.
+pub(crate) fn normalize_path_for_compare(path: &Path) -> PathBuf {
     let mut missing = Vec::new();
     let mut cur = path;
     loop {
@@ -249,9 +251,9 @@ fn validate_profile(raw: &str, forbidden_roots: &[PathBuf]) -> Result<PathBuf, S
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err("MESSA_TEST_PROFILE must not contain '..' components".into());
     }
-    let norm = normalize_for_compare(&path);
+    let norm = normalize_path_for_compare(&path);
     for root in forbidden_roots {
-        let norm_root = normalize_for_compare(root);
+        let norm_root = normalize_path_for_compare(root);
         let hits = if cfg!(windows) {
             path_starts_with_ci(&path, root) || path_starts_with_ci(&norm, &norm_root)
         } else {
