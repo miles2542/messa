@@ -39,7 +39,8 @@ export function installPanes(rt: Runtime, settings: FMessSettings): PanesHandle 
     .fmess-pane-edge[data-pane="details"]::after { left: 0; }
     .fmess-pane-edge:hover::after { opacity: 0.6; transition-delay: 0.15s; }
     .fmess-pane-edge.dragging::after { opacity: 0.6; transition-delay: 0s; }
-    html[${ATTR_RESIZING}], html[${ATTR_RESIZING}] * { cursor: col-resize !important; -webkit-user-select: none !important; user-select: none !important; }
+    html[${ATTR_RESIZING}] { cursor: col-resize !important; -webkit-user-select: none !important; user-select: none !important; }
+    html[${ATTR_RESIZING}] :is([role="main"], [${ATTR_LIST_PANE}]) { pointer-events: none !important; }
   `;
   rt.withRoot((root) => root.append(edgeStyle));
 

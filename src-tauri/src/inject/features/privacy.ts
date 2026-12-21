@@ -29,12 +29,112 @@ export interface PrivacyHandle {
 
 const AVATAR_PLACES =
   ':is([role="navigation"] [role="row"], [data-fmess-ui="chat-header"], [role="log"], [data-fmess-ui="details"])';
+const AVATAR_IMG_SELECTOR = `img:not([src*="emoji.php"]):not([${ATTR_AVATAR}]), svg image:not([${ATTR_AVATAR}])`;
 const AVATAR_COLOURS = ['#c4314b', '#e3008c', '#8764b8', '#4f6bed', '#0078d4', '#038387', '#498205', '#ca5010'];
 const TYPING_LABEL = '3';
 const PART_DATA = 0x0d;
 const PART_CLOSE = 0x0e;
 const CHAT_STATE = 'sendChatStateFromComposer';
 const CHAT_IDLE = 'idle';
+const MAX_AVATAR_RETRIES = 8;
+
+let sharedDecoder: TextDecoder | null = null;
+let sharedEncoder: TextEncoder | null = null;
+const getDecoder = (): TextDecoder => (sharedDecoder ??= new TextDecoder());
+const getEncoder = (): TextEncoder => (sharedEncoder ??= new TextEncoder());
+
+const parseJson = (text: string): Record<string, unknown> | null => {
+  try {
+    const value: unknown = JSON.parse(text);
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+};
+
+const editJson = (text: string, edit: (value: Record<string, unknown>) => boolean): string | null => {
+  const value = parseJson(text);
+  if (!value || JSON.stringify(value) !== text) return null;
+  return edit(value) ? JSON.stringify(value) : null;
+};
+
+const editNested = (
+  object: Record<string, unknown>,
+  key: string,
+  edit: (value: Record<string, unknown>) => boolean,
+): boolean => {
+  const value = object?.[key];
+  if (value && typeof value === 'object') return edit(value as Record<string, unknown>);
+  const edited = typeof value === 'string' ? editJson(value, edit) : null;
+  if (edited === null) return false;
+  object[key] = edited;
+  return true;
+};
+
+const editTypingRequest = (request: Record<string, unknown>): boolean => {
+  if (request.type !== 4) return false;
+  return editNested(
+    request,
+    'payload',
+    (update) =>
+      update.label === TYPING_LABEL &&
+      editNested(update, 'payload', (typing) => {
+        if (!typing.is_typing) return false;
+        typing.is_typing = 0;
+        return true;
+      }),
+  );
+};
+
+/** Rewrites Lightspeed WebSocket data frames to zero out `is_typing`, skipping JSON work on non-typing frames. */
+export const editTypingFrame = (bytes: Uint8Array): Uint8Array | null => {
+  const decoder = getDecoder();
+  const parts: Uint8Array[] = [];
+  let edited = false;
+  for (let pos = 0; pos < bytes.length; ) {
+    if (bytes[pos] === PART_CLOSE) {
+      parts.push(bytes.subarray(pos, pos + 3));
+      pos += 3;
+      continue;
+    }
+    if (pos + 6 > bytes.length) return null;
+    const b3 = bytes[pos + 3];
+    const b4 = bytes[pos + 4];
+    const b5 = bytes[pos + 5];
+    if (b3 === undefined || b4 === undefined || b5 === undefined) return null;
+    const end = pos + 6 + (b3 | (b4 << 8) | (b5 << 16));
+    if (end > bytes.length) return null;
+    let part = bytes.subarray(pos, end);
+    const json =
+      bytes[pos] === PART_DATA && end > pos + 8 ? decoder.decode(bytes.subarray(pos + 8, end)) : null;
+    if (!json || !json.includes('is_typing')) {
+      if (!edited && pos === 0 && end === bytes.length) return null;
+      parts.push(part);
+      pos = end;
+      continue;
+    }
+    const request = editJson(json, editTypingRequest);
+    if (request) {
+      const encoded = getEncoder().encode(request);
+      const length = encoded.length + 2;
+      part = new Uint8Array(8 + encoded.length);
+      part.set(bytes.subarray(pos, pos + 3));
+      part.set([length & 0xff, (length >> 8) & 0xff, length >> 16], 3);
+      part.set(bytes.subarray(pos + 6, pos + 8), 6);
+      part.set(encoded, 8);
+      edited = true;
+    }
+    parts.push(part);
+    pos = end;
+  }
+  if (!edited) return null;
+  const frame = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
+  parts.reduce((offset, part) => {
+    frame.set(part, offset);
+    return offset + part.length;
+  }, 0);
+  return frame;
+};
 
 export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHandle {
   const { doc } = rt;
@@ -129,37 +229,93 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
     }
   };
 
+  const pendingAvatars = new Set<Element>();
+  let avatarRetries = 0;
   let pictureFrame = 0;
-  const avatarWatcher = new MutationObserver((records) => {
-    for (const { type, target } of records) {
-      if (type !== 'attributes' || !(target instanceof Element) || !target.hasAttribute(ATTR_AVATAR)) continue;
-      const source = target.getAttribute('href') ?? target.getAttribute('src') ?? '';
-      if (source.startsWith('data:image/svg+xml')) continue;
-      if (target.hasAttribute(ATTR_AVATAR_ORIG_HREF)) target.setAttribute(ATTR_AVATAR_ORIG_HREF, source);
-      target.removeAttribute(ATTR_AVATAR);
+  let avatarRetryTimer: ReturnType<typeof rt.setTimeout> | 0 = 0;
+
+  const queueAvatarCandidate = (el: Element): void => {
+    if (!state.hideAvatars || el.hasAttribute(ATTR_AVATAR)) return;
+    if (!el.matches?.('img, image')) return;
+    if (el.tagName === 'IMG' && (el.getAttribute('src') ?? '').includes('emoji.php')) return;
+    if (!el.closest?.(AVATAR_PLACES)) return;
+    pendingAvatars.add(el);
+  };
+
+  const queueAvatarsInNode = (node: Node): void => {
+    if (node.nodeType !== 1) return;
+    const el = node as Element;
+    queueAvatarCandidate(el);
+    if (!el.querySelectorAll) return;
+    const selector = el.closest?.(AVATAR_PLACES)
+      ? AVATAR_IMG_SELECTOR
+      : `${AVATAR_PLACES} :is(img:not([src*="emoji.php"]), svg image):not([${ATTR_AVATAR}])`;
+    for (const picture of el.querySelectorAll(selector)) pendingAvatars.add(picture);
+  };
+
+  const flushPendingAvatars = (): void => {
+    pictureFrame = 0;
+    if (!state.hideAvatars || pendingAvatars.size === 0) return;
+    for (const picture of [...pendingAvatars]) {
+      if (!picture.isConnected || picture.hasAttribute(ATTR_AVATAR)) {
+        pendingAvatars.delete(picture);
+        continue;
+      }
+      coverPicture(picture);
+      if (picture.hasAttribute(ATTR_AVATAR)) pendingAvatars.delete(picture);
     }
-    if (!pictureFrame) {
-      pictureFrame = rt.requestAnimationFrame(() => {
-        pictureFrame = 0;
-        coverPicturesIn(doc);
-      });
+    if (pendingAvatars.size > 0 && avatarRetries < MAX_AVATAR_RETRIES) {
+      avatarRetries += 1;
+      rt.clearTimeout(avatarRetryTimer);
+      avatarRetryTimer = rt.setTimeout(scheduleAvatarFlush, 250);
+    }
+  };
+
+  const scheduleAvatarFlush = (): void => {
+    if (!pictureFrame && pendingAvatars.size > 0) {
+      pictureFrame = rt.requestAnimationFrame(flushPendingAvatars);
+    }
+  };
+
+  const avatarWatcher = new MutationObserver((records) => {
+    let added = false;
+    for (const { type, target, addedNodes } of records) {
+      if (type === 'attributes' && target.nodeType === 1) {
+        const el = target as Element;
+        if (el.hasAttribute(ATTR_AVATAR)) {
+          const source = el.getAttribute('href') ?? el.getAttribute('src') ?? '';
+          if (source.startsWith('data:image/svg+xml')) continue;
+          if (el.hasAttribute(ATTR_AVATAR_ORIG_HREF)) el.setAttribute(ATTR_AVATAR_ORIG_HREF, source);
+          el.removeAttribute(ATTR_AVATAR);
+        }
+        queueAvatarCandidate(el);
+        added = true;
+      } else if (type === 'childList') {
+        for (const node of addedNodes) queueAvatarsInNode(node);
+        if (addedNodes.length > 0) added = true;
+      }
+    }
+    if (added && pendingAvatars.size > 0) {
+      avatarRetries = 0;
+      scheduleAvatarFlush();
     }
   });
 
-  let avatarTimer: ReturnType<typeof rt.setInterval> | 0 = 0;
   const setHideAvatars = (hide: boolean): void => {
     if (hide === state.hideAvatars) return;
     state.hideAvatars = hide;
     rt.withRoot((root) => root.toggleAttribute(ATTR_HIDE_AVATARS, hide));
     avatarWatcher.disconnect();
-    rt.clearInterval(avatarTimer);
+    rt.clearTimeout(avatarRetryTimer);
+    avatarRetryTimer = 0;
     rt.cancelAnimationFrame(pictureFrame);
     pictureFrame = 0;
+    pendingAvatars.clear();
+    avatarRetries = 0;
     if (hide) {
       rt.withRoot((root) =>
         avatarWatcher.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href'] }),
       );
-      avatarTimer = rt.setInterval(() => coverPicturesIn(doc), 1000);
       coverPicturesIn(doc);
     } else {
       for (const picture of doc.querySelectorAll(`[${ATTR_AVATAR}]`)) uncoverPicture(picture);
@@ -347,13 +503,19 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
   };
 
   let redactFrame = 0;
-  const redactWatcher = new MutationObserver(() => {
-    if (!redactFrame) {
-      redactFrame = rt.requestAnimationFrame(() => {
-        redactFrame = 0;
-        updateRedactions(doc);
-      });
-    }
+  const redactWatcher = new MutationObserver((records) => {
+    if (redactFrame) return;
+    const relevant = records.some((record) => {
+      if (record.type === 'attributes') return true;
+      const target = record.target.nodeType === 1 ? (record.target as Element) : record.target.parentElement;
+      if (target?.closest?.('[role="textbox"], [data-fmess-ui="composer"]')) return false;
+      return record.addedNodes.length > 0 || record.removedNodes.length > 0;
+    });
+    if (!relevant) return;
+    redactFrame = rt.requestAnimationFrame(() => {
+      redactFrame = 0;
+      updateRedactions(doc);
+    });
   });
 
   const setRedactMode = (enabled: boolean): void => {
@@ -373,7 +535,6 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
         redactWatcher.observe(root, {
           childList: true,
           subtree: true,
-          characterData: true,
           attributes: true,
           attributeFilter: [ATTR_UI],
         }),
@@ -389,93 +550,6 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
   };
   setRedactMode(Boolean(settings.redactMode));
 
-  const parseJson = (text: string): Record<string, unknown> | null => {
-    try {
-      const value: unknown = JSON.parse(text);
-      return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const editJson = (text: string, edit: (value: Record<string, unknown>) => boolean): string | null => {
-    const value = parseJson(text);
-    if (!value || JSON.stringify(value) !== text) return null;
-    return edit(value) ? JSON.stringify(value) : null;
-  };
-
-  const editNested = (
-    object: Record<string, unknown>,
-    key: string,
-    edit: (value: Record<string, unknown>) => boolean,
-  ): boolean => {
-    const value = object?.[key];
-    if (value && typeof value === 'object') return edit(value as Record<string, unknown>);
-    const edited = typeof value === 'string' ? editJson(value, edit) : null;
-    if (edited === null) return false;
-    object[key] = edited;
-    return true;
-  };
-
-  const editRequest = (request: Record<string, unknown>): boolean => {
-    if (request.type === 4 && state.blockTyping) {
-      return editNested(
-        request,
-        'payload',
-        (update) =>
-          update.label === TYPING_LABEL &&
-          editNested(update, 'payload', (typing) => {
-            if (!typing.is_typing) return false;
-            typing.is_typing = 0;
-            return true;
-          }),
-      );
-    }
-    return false;
-  };
-
-  const editFrame = (bytes: Uint8Array): Uint8Array | null => {
-    const parts: Uint8Array[] = [];
-    let edited = false;
-    for (let pos = 0; pos < bytes.length; ) {
-      if (bytes[pos] === PART_CLOSE) {
-        parts.push(bytes.subarray(pos, pos + 3));
-        pos += 3;
-        continue;
-      }
-      if (pos + 6 > bytes.length) return null;
-      const b3 = bytes[pos + 3];
-      const b4 = bytes[pos + 4];
-      const b5 = bytes[pos + 5];
-      if (b3 === undefined || b4 === undefined || b5 === undefined) return null;
-      const end = pos + 6 + (b3 | (b4 << 8) | (b5 << 16));
-      if (end > bytes.length) return null;
-      let part = bytes.subarray(pos, end);
-      const json =
-        bytes[pos] === PART_DATA && end > pos + 8 ? new TextDecoder().decode(bytes.subarray(pos + 8, end)) : null;
-      const request = json && editJson(json, editRequest);
-      if (request) {
-        const encoded = new TextEncoder().encode(request);
-        const length = encoded.length + 2;
-        part = new Uint8Array(8 + encoded.length);
-        part.set(bytes.subarray(pos, pos + 3));
-        part.set([length & 0xff, (length >> 8) & 0xff, length >> 16], 3);
-        part.set(bytes.subarray(pos + 6, pos + 8), 6);
-        part.set(encoded, 8);
-        edited = true;
-      }
-      parts.push(part);
-      pos = end;
-    }
-    if (!edited) return null;
-    const frame = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
-    parts.reduce((offset, part) => {
-      frame.set(part, offset);
-      return offset + part.length;
-    }, 0);
-    return frame;
-  };
-
   const nativeSend = WebSocket.prototype.send;
   WebSocket.prototype.send = function (this: WebSocket, data: string | ArrayBufferLike | Blob | ArrayBufferView) {
     const bytes =
@@ -486,7 +560,7 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
           : ArrayBuffer.isView(data)
             ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
             : null;
-    const edited = bytes && editFrame(bytes);
+    const edited = bytes && editTypingFrame(bytes);
     return nativeSend.call(this, (edited ?? data) as string | Blob | BufferSource);
   };
 

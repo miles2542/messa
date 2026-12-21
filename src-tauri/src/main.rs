@@ -145,8 +145,8 @@ fn main() {
             probe::run(handle.clone());
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 if window.label() != MAIN_WINDOW {
                     return;
                 }
@@ -154,10 +154,21 @@ fn main() {
                     // Keep running in the tray so messages keep arriving.
                     api.prevent_close();
                     let _ = window.hide();
+                    webview::schedule_low_memory_if_hidden(window.app_handle());
                 } else {
                     window.app_handle().exit(0);
                 }
             }
+            WindowEvent::Destroyed if window.label().starts_with(webview::POPUP_PREFIX) => {
+                let app = window.app_handle();
+                let main_hidden = app
+                    .get_webview_window(MAIN_WINDOW)
+                    .is_some_and(|main| !main.is_visible().unwrap_or(true));
+                if main_hidden {
+                    webview::schedule_low_memory_if_hidden(app);
+                }
+            }
+            _ => {}
         })
         .build(context)
         .expect("failed to build Messa")
@@ -165,6 +176,7 @@ fn main() {
 }
 
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
+    webview::restore_normal_memory(app);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
         let _ = window.show();
