@@ -69,7 +69,6 @@ function boot(): void {
   let onRecover: (reason: string) => void = () => {};
   let isMuted: () => boolean = () => false;
   let getSoundsOn: () => boolean | undefined = () => undefined;
-  let readMessageDetails: (db: unknown, message: unknown) => Promise<unknown> = async () => null;
   let isOldNews: (db: unknown, message: unknown) => Promise<boolean> = async () => false;
   let clearOpenChatNotifications: () => void = () => {};
   let onRouteChange: () => void = () => {};
@@ -78,7 +77,6 @@ function boot(): void {
   let viewerTick: () => void = () => {};
   let viewerToggle: (open: boolean) => void = () => {};
 
-  const messageDetails = new Map<string, Promise<unknown>>();
   const pageMessages = new Map<string, MessageNotificationMeta>();
 
   const soundController = createSoundController({
@@ -96,9 +94,7 @@ function boot(): void {
     showPinnedChats,
     wrapSoundPlayer: (exports) => soundController.wrapSoundPlayer(exports),
     onRecover: (reason) => onRecover(reason),
-    readMessageDetails: (db, message) => readMessageDetails(db, message),
     isOldNews: (db, message) => isOldNews(db, message),
-    messageDetails,
     pageMessages,
     int64,
     wrapPinnedThreadListFactory: (factory) => wrapPinnedFactory(factory),
@@ -180,12 +176,9 @@ function boot(): void {
   // 12. Notifications & fallback notifier
   const notifications = installNotifications(rt, {
     isMuted: prefs.isMuted,
-    isHideAvatars: () => privacy.state.hideAvatars,
     shouldRing: soundController.shouldRing,
-    messageDetails,
     pageMessages,
   });
-  readMessageDetails = notifications.readMessageDetails;
   isOldNews = notifications.isOldNews;
 
   // 13. Taskbar unread badge
