@@ -18,7 +18,12 @@ import { fileURLToPath } from 'node:url';
 const LOCAL_APP_DATA =
   process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
 
-export const DEFAULT_QUEUE_DIR = path.join(
+export const DEFAULT_PROBE_PROFILE = path.join(
+  LOCAL_APP_DATA,
+  'io.github.miles2542.messa-probe',
+);
+export const DEFAULT_QUEUE_DIR = path.join(DEFAULT_PROBE_PROFILE, 'probe-queue');
+export const LIVE_QUEUE_DIR = path.join(
   LOCAL_APP_DATA,
   'io.github.miles2542.messa',
   'probe-queue',
@@ -245,6 +250,44 @@ export function isSameProcessAlive(pid, expectedCreatedAt, infoMap = null, opts 
   if (!info) return false;
   if (!info.createdAt) return true;
   return info.createdAt === expectedCreatedAt;
+}
+
+export function isProfileInUse(profileDir) {
+  const marker = path.join(path.resolve(profileDir), 'EBWebView');
+  if (process.platform !== 'win32') {
+    return { inUse: false, marker, processes: [] };
+  }
+  const escapedMarker = marker.replace(/'/g, "''");
+  const psScript = [
+    `$marker = '${escapedMarker}';`,
+    '$all = @(Get-CimInstance Win32_Process -Filter "Name=\'messa.exe\' OR Name=\'msedgewebview2.exe\'" -ErrorAction SilentlyContinue |',
+    '  Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine);',
+    '$parents = @{};',
+    'foreach ($p in $all) {',
+    '  if ($p.Name -ieq "msedgewebview2.exe" -and $p.CommandLine -and $p.CommandLine.IndexOf($marker, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {',
+    '    $parents[[int]$p.ParentProcessId] = $true;',
+    '  }',
+    '}',
+    '$matched = @($all | Where-Object { $_.Name -ieq "messa.exe" -and $parents.ContainsKey([int]$_.ProcessId) });',
+    '$procs = @($matched | ForEach-Object { @{ ProcessId = [int]$_.ProcessId; ExecutablePath = $_.ExecutablePath } });',
+    '@{ inUse = ($procs.Count -gt 0 -or $parents.Count -gt 0); marker = $marker; processes = $procs } | ConvertTo-Json -Compress -Depth 4',
+  ].join(' ');
+  const out = execFileSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', psScript],
+    { encoding: 'utf8', windowsHide: true, timeout: 15000 },
+  ).trim();
+  if (!out) return { inUse: false, marker, processes: [] };
+  const parsed = JSON.parse(out);
+  return {
+    inUse: Boolean(parsed.inUse),
+    marker: parsed.marker || marker,
+    processes: Array.isArray(parsed.processes)
+      ? parsed.processes
+      : parsed.processes
+        ? [parsed.processes]
+        : [],
+  };
 }
 
 export function isLiveMessaRunning() {

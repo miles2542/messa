@@ -45,45 +45,55 @@ fn main() {
     #[cfg(not(debug_assertions))]
     let synthetic = false;
 
+    #[cfg(debug_assertions)]
+    let probe_profile = if !synthetic {
+        probe::init_probe_profile()
+    } else {
+        None
+    };
+    #[cfg(not(debug_assertions))]
+    let probe_profile: Option<&std::path::PathBuf> = None;
+
     // Before creating Tauri or acquiring the single-instance mutex, fail fast
-    // if another Messa instance already holds it during probe runs.
+    // if another Messa instance already holds it during legacy shared-profile
+    // probe runs. Dedicated `MESSA_PROBE_PROFILE` runs are isolated from the
+    // user's interactive release instance.
     #[cfg(debug_assertions)]
     let probe_mode = probe::is_probe_mode();
     #[cfg(not(debug_assertions))]
     let probe_mode = false;
     #[cfg(debug_assertions)]
-    if probe_mode && !synthetic {
+    if probe_mode && !synthetic && probe_profile.is_none() {
         probe::preflight_single_instance();
     }
     let mut builder = tauri::Builder::default();
     if !synthetic {
-        builder = builder
-            .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        if probe_profile.is_none() {
+            builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
                 show_main_window(app)
-            }))
-            .plugin(
-                tauri_plugin_window_state::Builder::default()
-                    // Closing only hides the window, so never restore it hidden.
-                    .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
-                    // Not popups: they open centred on Messa's window anyway. On
-                    // Windows restoring one froze Messa. A popup is built on the
-                    // main thread, inside WebView2's new-window callback, and this
-                    // plugin moved it while Tauri held its plugin lock; the move's
-                    // own window events then waited for that lock forever. Labels
-                    // start again at popup-1 each run, so every call after the
-                    // first one closed hung.
-                    .with_filter(move |label| {
-                        !probe_mode && !label.starts_with(webview::POPUP_PREFIX)
-                    })
-                    .build(),
-            );
+            }));
+        }
+        builder = builder.plugin(
+            tauri_plugin_window_state::Builder::default()
+                // Closing only hides the window, so never restore it hidden.
+                .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
+                // Not popups: they open centred on Messa's window anyway. On
+                // Windows restoring one froze Messa. A popup is built on the
+                // main thread, inside WebView2's new-window callback, and this
+                // plugin moved it while Tauri held its plugin lock; the move's
+                // own window events then waited for that lock forever. Labels
+                // start again at popup-1 each run, so every call after the
+                // first one closed hung.
+                .with_filter(move |label| !probe_mode && !label.starts_with(webview::POPUP_PREFIX))
+                .build(),
+        );
     }
     #[cfg_attr(not(debug_assertions), allow(unused_mut))]
     let mut context = tauri::generate_context!();
     #[cfg(debug_assertions)]
-    if let Some(env) = test_env {
+    if let Some(profile) = test_env.map(|env| &env.profile).or(probe_profile) {
         context.config_mut().app.app_directories_override = Some(
-            tauri::utils::config::AppDirectoriesOverride::Root(env.profile.clone()),
+            tauri::utils::config::AppDirectoriesOverride::Root(profile.clone()),
         );
     }
     builder
@@ -144,7 +154,7 @@ fn main() {
                 icon::apply(handle);
             }
             notify::route_clicks(handle)?;
-            if !synthetic && !probe_mode {
+            if !synthetic && !probe_mode && probe_profile.is_none() {
                 update::check_in_background(handle);
             }
             #[cfg(debug_assertions)]

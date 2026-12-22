@@ -6,10 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  DEFAULT_PROBE_PROFILE,
+  LIVE_QUEUE_DIR,
   acquireLease,
   attachLease,
   getProcessInfo,
   isLiveMessaRunning,
+  isProfileInUse,
   parsePriority,
 } from './probe-queue.mjs';
 
@@ -71,6 +74,9 @@ function parseArgs(argv) {
     testProfile: null,
     testAccount: null,
     testAumid: null,
+    probeProfile: null,
+    useLiveProfile: false,
+    login: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -192,9 +198,31 @@ function parseArgs(argv) {
       case '--exe':
         opts.exe = path.resolve(next());
         break;
+      case '--probe-profile':
+        opts.probeProfile = path.resolve(next());
+        break;
+      case '--use-live-profile':
+        opts.useLiveProfile = true;
+        break;
+      case '--login':
+        opts.login = true;
+        break;
       default:
         fail(`unknown argument: ${arg}`);
     }
+  }
+
+  if (opts.login) {
+    if (opts.probe || opts.steps) {
+      fail('--login cannot be combined with --probe or --steps');
+    }
+    if (opts.testUrl || opts.testProfile) {
+      fail('--login cannot be combined with --test-url or --test-profile');
+    }
+    if (opts.useLiveProfile) {
+      fail('--login cannot be combined with --use-live-profile');
+    }
+    return opts;
   }
 
   if (!opts.probe && !opts.steps) {
@@ -206,10 +234,13 @@ function parseArgs(argv) {
   if ((opts.testUrl && !opts.testProfile) || (!opts.testUrl && opts.testProfile)) {
     fail('both --test-url and --test-profile must be provided together', EXIT_COLLISION);
   }
+  if (opts.useLiveProfile && opts.probeProfile) {
+    fail('pass either --probe-profile or --use-live-profile, not both');
+  }
   return opts;
 }
 
-function buildSanitizedEnv(opts, outPath, runId) {
+function buildSanitizedEnv(opts, outPath, runId, probeProfile = null) {
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (key.startsWith('MESSA_')) continue;
@@ -221,6 +252,8 @@ function buildSanitizedEnv(opts, outPath, runId) {
     }
     if (value !== undefined) env[key] = value;
   }
+  if (probeProfile !== null) env.MESSA_PROBE_PROFILE = probeProfile;
+  if (opts.login) return env;
   if (opts.probe !== null) env.MESSA_PROBE = opts.probe;
   if (opts.steps !== null) env.MESSA_PROBE_STEPS = opts.steps;
   if (opts.window !== null) env.MESSA_PROBE_WINDOW = opts.window;
@@ -253,6 +286,31 @@ async function run() {
     fail(`executable not found: ${opts.exe}`);
   }
 
+  if (opts.login) {
+    const probeProfile = opts.probeProfile || DEFAULT_PROBE_PROFILE;
+    const inUse = isProfileInUse(probeProfile);
+    if (inUse.inUse) {
+      fail(`probe profile "${probeProfile}" is already in use`, EXIT_COLLISION);
+    }
+    fs.mkdirSync(probeProfile, { recursive: true });
+    console.error(
+      `[run-probe] opening dedicated probe profile "${probeProfile}" for interactive sign-in. Sign in to Messenger and close the window when done.`,
+    );
+    const env = buildSanitizedEnv(opts, null, null, probeProfile);
+    const child = spawn(opts.exe, [], {
+      windowsHide: false,
+      shell: false,
+      detached: false,
+      stdio: 'inherit',
+      env,
+    });
+    const code = await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (c) => resolve(c ?? 0));
+    });
+    process.exit(code);
+  }
+
   const runId = crypto.randomUUID();
   const outPath =
     opts.out || path.join(os.tmpdir(), `messa-probe-${runId}.json`);
@@ -268,6 +326,9 @@ async function run() {
   }
 
   const synthetic = Boolean(opts.testUrl && opts.testProfile);
+  const probeProfile =
+    synthetic || opts.useLiveProfile ? null : opts.probeProfile || DEFAULT_PROBE_PROFILE;
+  const queueDir = probeProfile ? path.join(probeProfile, 'probe-queue') : LIVE_QUEUE_DIR;
   const label =
     opts.label ||
     path.basename(opts.probe || opts.steps || 'probe');
@@ -300,7 +361,7 @@ async function run() {
     if (!synthetic) {
       if (opts.leaseToken) {
         try {
-          lease = attachLease(opts.leaseToken);
+          lease = attachLease(opts.leaseToken, queueDir);
         } catch (err) {
           throw new ExitError(`invalid --lease-token: ${err.message}`, EXIT_COLLISION);
         }
@@ -310,6 +371,7 @@ async function run() {
             priority: opts.priority,
             label,
             worktree: REPO_ROOT,
+            queueDir,
             queueWaitSec: opts.queueWait,
             onWait: ({ position, waiting, ticketId }) => {
               console.error(`[run-probe] queued (${ticketId}, position ${position}/${waiting}, priority=${opts.priority})`);
@@ -320,21 +382,36 @@ async function run() {
         }
       }
 
-      const live = isLiveMessaRunning();
-      if (live.held) {
-        const desc = live.processes.length
-          ? live.processes
-              .map((p) => `PID ${p.ProcessId}${p.ExecutablePath ? ` (${p.ExecutablePath})` : ''}`)
-              .join(', ')
-          : `mutex ${live.mutex} held`;
-        throw new ExitError(
-          `refusing to run probe while interactive live messa.exe is already running: ${desc}. Close it manually first.`,
-          EXIT_COLLISION,
-        );
+      if (probeProfile) {
+        const inUse = isProfileInUse(probeProfile);
+        if (inUse.inUse) {
+          const desc = inUse.processes.length
+            ? inUse.processes
+                .map((p) => `PID ${p.ProcessId}${p.ExecutablePath ? ` (${p.ExecutablePath})` : ''}`)
+                .join(', ')
+            : `EBWebView marker ${inUse.marker} active`;
+          throw new ExitError(
+            `refusing to run probe while another process is using probe profile "${probeProfile}": ${desc}.`,
+            EXIT_COLLISION,
+          );
+        }
+      } else {
+        const live = isLiveMessaRunning();
+        if (live.held) {
+          const desc = live.processes.length
+            ? live.processes
+                .map((p) => `PID ${p.ProcessId}${p.ExecutablePath ? ` (${p.ExecutablePath})` : ''}`)
+                .join(', ')
+            : `mutex ${live.mutex} held`;
+          throw new ExitError(
+            `refusing to run probe while interactive live messa.exe is already running: ${desc}. Close it manually first.`,
+            EXIT_COLLISION,
+          );
+        }
       }
     }
 
-    const env = buildSanitizedEnv(opts, outPath, runId);
+    const env = buildSanitizedEnv(opts, outPath, runId, probeProfile);
     logStream = fs.createWriteStream(logPath, { flags: 'w' });
     child = spawn(opts.exe, [], {
       windowsHide: true,
@@ -413,6 +490,11 @@ async function run() {
 
     if (opts.snapshot && report.snapshotSaved !== true) {
       console.error(`[run-probe] warning: snapshot was not saved (${opts.snapshot})`);
+    }
+    if (report.status === 'authentication-required' && probeProfile) {
+      console.error(
+        `[run-probe] probe profile "${probeProfile}" is not signed in. Run: node tests/app/run-probe.mjs --login`,
+      );
     }
 
     console.log(JSON.stringify(report));

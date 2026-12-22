@@ -18,17 +18,28 @@ use std::path::PathBuf;
 use tauri::{AppHandle, LogicalSize, Manager, Runtime};
 
 #[cfg(windows)]
-pub use cdp::preflight_single_instance;
+pub use cdp::{apply_background_window, offscreen_window_origin, preflight_single_instance};
+#[cfg(windows)]
+pub use config::probe_profile;
 use config::{build_probe_start_js, exit_code_for_status, parse_probe_steps};
 pub use config::{
-    is_probe_mode, log_navigation, loggable, no_inject, observe_paint, proxy_url,
-    write_report_atomic, ProbeConfig, ProbeReport, ReadyMode, TargetWindow, PAINT_OBSERVER_SCRIPT,
+    init_probe_profile, is_background_window, is_probe_mode, log_navigation, loggable, no_inject,
+    observe_paint, proxy_url, write_report_atomic, ProbeConfig, ProbeReport, ReadyMode,
+    TargetWindow, PAINT_OBSERVER_SCRIPT,
 };
 
 const MAX_PAGE_ERRORS: usize = 200;
 
 #[cfg(not(windows))]
 pub fn preflight_single_instance() {}
+
+#[cfg(not(windows))]
+pub fn offscreen_window_origin() -> (f64, f64) {
+    (16000.0, 0.0)
+}
+
+#[cfg(not(windows))]
+pub fn apply_background_window<R: Runtime>(_window: &tauri::WebviewWindow<R>) {}
 
 #[cfg(not(windows))]
 fn fetch_perf_metrics<R: Runtime>(
@@ -765,6 +776,9 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
                 if idx == 0 {
                     if let Some((width, height)) = cfg.window_size {
                         let _ = win.set_size(LogicalSize::new(width, height));
+                        if cfg.no_focus {
+                            apply_background_window(&win);
+                        }
                         thread::sleep(Duration::from_millis(500));
                     }
                     if !cfg.no_focus {
@@ -1024,6 +1038,9 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
 
         if let Some((width, height)) = cfg.window_size {
             let _ = window.set_size(LogicalSize::new(width, height));
+            if cfg.no_focus {
+                apply_background_window(&window);
+            }
             thread::sleep(Duration::from_millis(500));
         }
         // Focused unless PROBE_NO_FOCUS=1 (so background probes never steal focus).
@@ -1437,5 +1454,38 @@ mod tests {
                 "node --check failed on build_probe_start_js output"
             );
         }
+    }
+
+    #[test]
+    fn probe_profile_validation_isolates_from_production() {
+        use super::config::parse_probe_profile_from_lookup;
+
+        let local_root = std::env::temp_dir().join("messa-local-appdata-test");
+        let prod_dir = local_root.join("io.github.miles2542.messa");
+        let probe_dir = local_root.join("io.github.miles2542.messa-probe");
+
+        let lookup_with = |val: Option<&str>| {
+            let local = local_root.as_os_str().to_os_string();
+            let owned = val.map(OsString::from);
+            move |key: &str| match key {
+                "LOCALAPPDATA" => Some(local.clone()),
+                "MESSA_PROBE_PROFILE" => owned.clone(),
+                _ => None,
+            }
+        };
+
+        assert_eq!(
+            parse_probe_profile_from_lookup(lookup_with(None)).unwrap(),
+            None
+        );
+        assert!(parse_probe_profile_from_lookup(lookup_with(Some(""))).is_err());
+        assert!(parse_probe_profile_from_lookup(lookup_with(Some("relative/path"))).is_err());
+        assert!(
+            parse_probe_profile_from_lookup(lookup_with(Some(&prod_dir.to_string_lossy())))
+                .is_err()
+        );
+        let ok = parse_probe_profile_from_lookup(lookup_with(Some(&probe_dir.to_string_lossy())))
+            .unwrap();
+        assert_eq!(ok, Some(probe_dir));
     }
 }

@@ -25,6 +25,59 @@ use super::{
 #[cfg(windows)]
 const SINGLE_INSTANCE_MUTEX: &str = "io.github.miles2542.messa-sim";
 
+/// Returns a physical off-screen coordinate well to the right of the virtual
+/// desktop (avoiding `-32000`, which Windows uses for minimized windows).
+#[cfg(windows)]
+pub fn offscreen_window_origin() -> (f64, f64) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    };
+    // SAFETY: GetSystemMetrics has no preconditions.
+    let (vx, vw, vy) = unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+        )
+    };
+    let x = if vw > 0 { vx + vw + 1600 } else { 16000 };
+    (f64::from(x), f64::from(vy))
+}
+
+/// Moves a background probe window off-screen, marks it non-activating and
+/// click-through (`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT`),
+/// and reveals it with `SWP_SHOWWINDOW | SWP_NOACTIVATE` so WebView2 keeps
+/// rendering full-size frames without flashing or stealing focus/clicks.
+#[cfg(windows)]
+pub fn apply_background_window<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    };
+
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let raw_hwnd = hwnd.0;
+    let (ox, oy) = offscreen_window_origin();
+    // SAFETY: `raw_hwnd` is a live top-level Win32 HWND owned by this process.
+    unsafe {
+        let ex = GetWindowLongPtrW(raw_hwnd, GWL_EXSTYLE);
+        let extra = (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT) as isize;
+        SetWindowLongPtrW(raw_hwnd, GWL_EXSTYLE, ex | extra);
+        SetWindowPos(
+            raw_hwnd,
+            std::ptr::null_mut(),
+            ox as i32,
+            oy as i32,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+        );
+    }
+}
+
 /// Before building Tauri or acquiring tauri-plugin-single-instance's mutex,
 /// check whether the mutex is already held. Never creates or acquires it.
 #[cfg(windows)]

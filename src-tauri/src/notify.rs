@@ -154,6 +154,10 @@ fn resolve_app_id<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     if let Some(env) = crate::test_env::active() {
         return env.aumid.clone();
     }
+    #[cfg(debug_assertions)]
+    if crate::probe::probe_profile().is_some() {
+        return None;
+    }
     Some(app.config().identifier.clone())
 }
 
