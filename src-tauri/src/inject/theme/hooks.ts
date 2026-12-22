@@ -22,6 +22,7 @@ import {
 export interface ThemeHooksDeps {
   onSearch: () => void;
   getCurrentAccount: () => AccountInfo | null;
+  openAccountMenuAt: (x: number, y: number) => void;
   onScheduleSearchSync: () => void;
 }
 
@@ -581,13 +582,7 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
         event.preventDefault();
         event.stopPropagation();
         if (button.name === 'settings') rt.invoke('open_settings').catch(() => {});
-        else {
-          rt.invoke('show_account_menu', {
-            name: deps.getCurrentAccount()?.name ?? '',
-            x: button.left + button.size + 6,
-            y: button.top,
-          }).catch(() => {});
-        }
+        else deps.openAccountMenuAt(button.left + button.size + 6, button.top);
       },
       { capture: true, signal },
     );
@@ -601,11 +596,10 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
         if (button?.name === 'settings') rt.invoke('open_settings').catch(() => {});
         else if (button?.name === 'sidebar') toggleSidebar();
         else if (button?.name === 'account') {
-          rt.invoke('show_account_menu', {
-            name: deps.getCurrentAccount()?.name ?? '',
-            x: Math.max(0, Math.min(button.left, (viewportW || win.innerWidth) - 200)),
-            y: button.top + button.size + 4,
-          }).catch(() => {});
+          deps.openAccountMenuAt(
+            Math.max(0, Math.min(button.left, (viewportW || win.innerWidth) - 276)),
+            button.top + button.size + 4,
+          );
         }
       },
       { capture: true, signal },

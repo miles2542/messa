@@ -235,6 +235,30 @@ function boot(): void {
   const account = installAccount(rt, {
     onChatsPage: routes.onChatsPage,
     setAccountName: privacy.setAccountName,
+    quickToggles: {
+      getRedactMode: () => Boolean(rt.win.__fmessSettings?.redactMode),
+      getBlockTyping: () => Boolean(rt.win.__fmessSettings?.blockTyping),
+      getHideAvatars: () => Boolean(rt.win.__fmessSettings?.hideAvatars),
+      getSoundsOn: () => prefs.getPrefs()?.soundsOn,
+      setSetting(key, value) {
+        if (key === 'redactMode') privacy.setRedactMode(value);
+        else if (key === 'blockTyping') privacy.setBlockTyping(value);
+        else if (key === 'hideAvatars') privacy.setHideAvatars(value);
+        if (rt.win.__fmessSettings) rt.win.__fmessSettings[key] = value;
+        rt.invoke('get_settings')
+          .then((view: any) => {
+            const { launchAtLogin, messenger, lang: _lang, ...rest } = view;
+            return rt.invoke('update_settings', {
+              settings: { ...rest, [key]: value },
+              launchAtLogin: Boolean(launchAtLogin),
+            });
+          })
+          .catch(() => {});
+      },
+      setSoundsOn(value) {
+        rt.invoke('set_messenger_pref', { name: 'soundsOn', value }).catch(() => {});
+      },
+    },
   });
   syncAccountButton = account.syncButton;
   rt.onCurrentUserReady(() => account.syncButton(true));
@@ -243,6 +267,7 @@ function boot(): void {
   const themeHooks = installThemeHooks(rt, {
     onSearch: shortcuts.search,
     getCurrentAccount: account.currentAccount,
+    openAccountMenuAt: account.openMenuAt,
     onScheduleSearchSync: marker.scheduleSearchSync,
   });
   onSearchInputChange = (placeholder) => themeHooks.syncSearchBox(placeholder);

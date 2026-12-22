@@ -130,7 +130,6 @@ fn main() {
             fonts::remove_font,
             icon::choose_app_icon,
             icon::reset_app_icon,
-            menu::show_account_menu,
             menu::menu_shortcut,
             recover::restart_for_stuck_chats,
             update::check_for_updates,
