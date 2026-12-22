@@ -17,6 +17,7 @@ mod settings;
 #[cfg(debug_assertions)]
 mod test_env;
 mod themes;
+mod update;
 mod webview;
 #[cfg(windows)]
 mod webview2;
@@ -95,6 +96,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             notify::notify,
             notify::clear_notifications,
@@ -121,9 +123,10 @@ fn main() {
             menu::show_account_menu,
             menu::menu_shortcut,
             recover::restart_for_stuck_chats,
+            update::check_for_updates,
         ])
         .on_menu_event(menu::handle)
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle();
             let settings = settings::init(handle);
             #[cfg(windows)]
@@ -141,6 +144,9 @@ fn main() {
                 icon::apply(handle);
             }
             notify::route_clicks(handle)?;
+            if !synthetic && !probe_mode {
+                update::check_in_background(handle);
+            }
             #[cfg(debug_assertions)]
             probe::run(handle.clone());
             Ok(())

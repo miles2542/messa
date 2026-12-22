@@ -19,6 +19,7 @@
     "allow-remove-font",
     "allow-choose-app-icon",
     "allow-reset-app-icon",
+    "allow-check-for-updates",
     "core:app:allow-version"
   ]
 }

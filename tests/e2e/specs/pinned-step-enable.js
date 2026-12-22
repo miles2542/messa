@@ -11,6 +11,10 @@ for (let i = 0; i < 40; i += 1) {
   await sleep(100);
 }
 assert(cb, 'showPinnedChats checkbox not found in settings.html');
+const checkUpdatesBtn = document.getElementById('check-updates');
+assert(checkUpdatesBtn, '#check-updates button not found in settings.html');
+const versionText = document.getElementById('version')?.textContent?.trim() ?? '';
+assert(versionText.startsWith('Messa '), `unexpected version text: ${versionText}`);
 const checkedBefore = cb.checked;
 assert(checkedBefore === false, `expected showPinnedChats to start false, got ${checkedBefore}`);
 

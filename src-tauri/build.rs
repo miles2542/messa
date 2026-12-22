@@ -94,6 +94,7 @@ fn main() {
             "reset_app_icon",
             "show_download",
             "restart_for_stuck_chats",
+            "check_for_updates",
         ]),
     ))
     .expect("failed to run tauri-build");
