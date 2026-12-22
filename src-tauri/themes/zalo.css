@@ -493,7 +493,7 @@ img[alt="👍"] { content: url("data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIG
   --z-details: 1;
   border-left: 1px solid var(--z-line) !important;
   background: var(--z-layer) !important;
-  /* One line before the details: the pane's own, not fMess's too. */
+  /* One line before the details: the pane's own, not Messa's too. */
   box-shadow: none !important;
 }
 [role="main"] [data-fmess-ui="details"]::before {

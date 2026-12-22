@@ -40,7 +40,7 @@ export function installLayout(rt: Runtime): void {
     html[${ATTR_MEDIA}] [role="dialog"] .__fb-dark-mode,
     html[${ATTR_MEDIA}] [role="dialog"] .__fb-light-mode { --header-height: 56px !important; }
     /* Facebook shows the viewer's close button and logo in its top bar,
-       which fMess hides, and keeps the viewer's own copy transparent. Show
+       which Messa hides, and keeps the viewer's own copy transparent. Show
        that copy's close button (placeViewerClose moves it) without the logo. */
     html[${ATTR_MEDIA}] [${ATTR_UI}="viewer-close"] {
       opacity: 1 !important;

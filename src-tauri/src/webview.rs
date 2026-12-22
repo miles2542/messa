@@ -377,7 +377,7 @@ fn browser_args() -> String {
 /// inject.js, preceded by what it needs from Messa: its settings, and (for the
 /// main window) the cached loading-screen logo.
 fn initialization_script<R: Runtime>(app: &AppHandle<R>, is_popup: bool) -> String {
-    // Debug builds: MESSA_NO_INJECT=1 / FMESS_NO_INJECT=1 leaves the page as
+    // Debug builds: MESSA_NO_INJECT=1 leaves the page as
     // the webview shows it, to measure what Messa's own script costs.
     #[cfg(debug_assertions)]
     if crate::probe::no_inject() {

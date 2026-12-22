@@ -194,7 +194,7 @@ html[data-fmess-chats] :has(> [data-fmess-list]) {
 
 /* Teams' title bar: a 48px band over the whole window (the window buttons
    stay where the system puts them), Messenger's search field centred in it,
-   "…" (fMess's Settings) and your picture at the right. Messenger's page
+   "…" (Messa's Settings) and your picture at the right. Messenger's page
    starts under the band (--header-height). Outside the chats only the strip
    under the window buttons is coloured (0 where the system draws the title
    bar). */
@@ -253,7 +253,7 @@ html[data-fmess-chats] body::before {
     radial-gradient(circle 6px at calc(100% - 19px) 33px, #000 96%, transparent 100%);
 }
 /* Teams' sidebar button in the band, right of the window buttons: it folds
-   the app bar away and back (fMess's "sidebar" window button). */
+   the app bar away and back (Messa's "sidebar" window button). */
 html[data-fmess-chats] body::after {
   content: "";
   position: fixed;
@@ -271,7 +271,7 @@ html[data-fmess-chats] body::after {
 html[data-fmess-chats][data-fmess-sidebar-collapsed] body::after {
   -webkit-mask-image: {{icon:panel-left-text-20-regular}};
 }
-/* The strip fMess drags the window by (macOS) covers the whole band, with
+/* The strip Messa drags the window by (macOS) covers the whole band, with
    a hole for the search field; "…" and the picture take their own clicks. */
 html[data-fmess-chats]:not([data-fmess-media]) [data-tauri-drag-region] {
   height: var(--tm-band) !important;
@@ -304,7 +304,7 @@ html[data-fmess-chats] [data-fmess-list] > div:not(.fmess-pane-edge) {
    Teams' order: Chat, Meet, People, Copilot (its own colour picture),
    Communities, Calendar, Activity. Under the pointer the slot turns white
    (#242424 in dark), the icon filled in Teams' gradient, and Teams' white
-   tooltip names it. They are --fmess-buttons that do nothing; fMess marks
+   tooltip names it. They are --fmess-buttons that do nothing; Messa marks
    the lit one (data-fmess-hover). Chat, the open app, keeps its slot clear. */
 html[data-fmess-chats] [data-fmess-list] {
   --fmess-buttons: chat 12 46 44, meet 12 90 44, people 12 134 44, copilot 12 178 44, communities 12 222 44, calendar 12 266 44, activity 12 310 44;
@@ -506,7 +506,7 @@ html[data-fmess-chats] [data-fmess-list] a[href="/messages/new/"]:hover svg {
   -webkit-mask-image: {{icon:compose-20-filled}};
 }
 
-/* Search: Teams' box in the band is fMess's own (#fmess-search-box, asked
+/* Search: Teams' box in the band is Messa's own (#fmess-search-box, asked
    for with --fmess-search-box): it carries Messenger's placeholder and
    focuses Messenger's field, as ⌘K does. That field stays in the list,
    folded away until it is used; while searching it shows at the top of the
@@ -1243,7 +1243,7 @@ html[data-fmess-chats] [role="main"] [data-fmess-ui="composer-bar"] > div {
 }
 
 /* A message's hover actions: one Teams card (white, 8px corners, shadow16)
-   above the message, at its right: Teams' four quick reactions (fMess adds
+   above the message, at its right: Teams' four quick reactions (Messa adds
    them, --fmess-quick-reactions), add-reaction, a divider, reply, more, in
    Teams' icons. Messenger's buttons are found by their icons (react, reply,
    more), in Teams' order. */
@@ -1271,7 +1271,7 @@ html[data-fmess-chats] [role="main"] [data-scope="messages_table"] > [role="pres
   position: relative !important;
 }
 /* After a quick reaction the card goes, as Messenger's own actions do,
-   until the pointer leaves the message (fMess's data-fmess-reacted). Kept
+   until the pointer leaves the message (Messa's data-fmess-reacted). Kept
    in place, hidden: Messenger's picker is anchored to its react button. */
 html[data-fmess-chats] [role="main"] [data-scope="messages_table"][data-fmess-reacted] [role="toolbar"] > [role="presentation"] > [role="presentation"] {
   visibility: hidden !important;

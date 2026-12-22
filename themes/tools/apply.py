@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Wraps a built theme into a probe for the debug app (FMESS_PROBE, testing.md).
+"""Wraps a built theme into a probe for the debug app (MESSA_PROBE).
 
   python3 apply.py <theme.css> <out.js> [body.js ...] [--dark]
 
-The probe puts the CSS in <style id="fmess-theme"> the way fMess does (without
+The probe puts the CSS in <style id="fmess-theme"> the way Messa does (without
 UNDER_EVERY_THEME), waits 1.5 s, with --dark turns the page dark (in the page
 only: nothing is saved, and it lasts until Facebook rewrites the class or the
 page reloads), then runs the body files one after the other. The last body must
