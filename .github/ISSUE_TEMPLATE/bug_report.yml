@@ -50,7 +50,7 @@ body:
       description: |
         In Settings, or in About Messa from the tray icon menu.
         Xem trong Cài đặt, hoặc mục Giới thiệu trong menu khay hệ thống.
-      placeholder: "0.1.39"
+      placeholder: "26.12.0"
     validations:
       required: true
 
