@@ -301,6 +301,55 @@ function buildSpecs(tempRoot) {
         return `splashGone=true, quickToggles=${r.quickToggleCount}, threeDotTeardown=ok`;
       },
     },
+    {
+      name: 'settings-ux',
+      setup() {
+        const stepsPath = path.join(tempRoot, 'settings-ux.steps.json');
+        const steps = [
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'settings-ux-step-settings.js'),
+            ready: 'settings',
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'settings-ux-step-main.js'),
+            ready: 'chats',
+          },
+        ];
+        fs.writeFileSync(stepsPath, JSON.stringify(steps, null, 2), 'utf8');
+        return stepsPath;
+      },
+      argsFor(stepsPath) {
+        return [
+          '--steps', stepsPath,
+          '--ready', 'chats',
+          '--delay', '0.5',
+          '--wait', '45',
+          '--window-size', '1200x800',
+        ];
+      },
+      verify(report) {
+        const steps = report.result?.steps;
+        if (!Array.isArray(steps) || steps.length !== 2) {
+          throw new Error(`expected 2 step results, got ${steps?.length}`);
+        }
+        const s0 = steps[0].result;
+        const s1 = steps[1].result;
+        if (
+          !Array.isArray(s0?.checkedStates) ||
+          s0.checkedStates.length !== 7 ||
+          !s0?.imeIgnored ||
+          !s0?.searchCleared ||
+          !s0?.dropdownClosed ||
+          !s0?.escapeCloseScheduled ||
+          !s1?.mainAlive
+        ) {
+          throw new Error(`settings-ux check failed: ${JSON.stringify({ s0, s1 })}`);
+        }
+        return `bannerStates=${s0.checkedStates.length}, esc=ime+search+dd+close, mainAlive=true`;
+      },
+    },
   ];
 }
 

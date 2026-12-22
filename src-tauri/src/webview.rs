@@ -154,6 +154,31 @@ pub fn open_settings<R: Runtime>(app: AppHandle<R>) {
     open_settings_window(&app);
 }
 
+/// Restores focus to the main Messenger window when Settings closes (if main is
+/// visible and not running as an off-screen background probe).
+pub fn focus_main_after_settings_close<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(debug_assertions)]
+    if crate::probe::is_background_window() {
+        return;
+    }
+    if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
+        if main.is_visible().unwrap_or(false) {
+            let _ = main.unminimize();
+            let _ = main.set_focus();
+        }
+    }
+}
+
+/// Called by the Settings window (e.g., pressing Escape) to close Settings and
+/// return focus cleanly to the main Messenger window underneath.
+#[tauri::command]
+pub fn close_settings<R: Runtime>(app: AppHandle<R>) {
+    focus_main_after_settings_close(&app);
+    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
+        let _ = window.close();
+    }
+}
+
 pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(debug_assertions)]
     let background_probe = crate::probe::is_background_window();

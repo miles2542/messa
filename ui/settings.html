@@ -34,6 +34,13 @@
     --shadow-popover: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
     --seg-bg: #eef0f6;
     --seg-thumb: #ffffff;
+    --banner-bg: linear-gradient(135deg, rgba(79, 70, 229, 0.065) 0%, rgba(244, 246, 251, 0.94) 52%, rgba(56, 189, 248, 0.07) 100%);
+    --banner-border: rgba(79, 70, 229, 0.16);
+    --banner-border-active: rgba(79, 70, 229, 0.34);
+    --banner-divider: rgba(79, 70, 229, 0.11);
+    --banner-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 2px 10px rgba(79, 70, 229, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    --banner-pill-bg: rgba(79, 70, 229, 0.09);
+    --banner-pill-text: #4338ca;
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
     color-scheme: light dark;
@@ -68,6 +75,13 @@
       --shadow-popover: 0 16px 38px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.28);
       --seg-bg: #15171e;
       --seg-thumb: #2b2e39;
+      --banner-bg: linear-gradient(135deg, rgba(99, 102, 241, 0.15) 0%, rgba(37, 39, 48, 0.94) 54%, rgba(34, 211, 238, 0.08) 100%);
+      --banner-border: rgba(129, 140, 248, 0.24);
+      --banner-border-active: rgba(129, 140, 248, 0.45);
+      --banner-divider: rgba(255, 255, 255, 0.085);
+      --banner-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 4px 14px rgba(0, 0, 0, 0.28);
+      --banner-pill-bg: rgba(99, 102, 241, 0.2);
+      --banner-pill-text: #c7d2fe;
     }
   }
 
@@ -263,20 +277,50 @@
     background-clip: content-box;
   }
 
-  /* Brand Header (clean, zero halo) */
+  /* Brand & Update Banner Card */
   .brand-header {
+    position: relative;
+    overflow: hidden;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding-bottom: 18px;
+    flex-direction: column;
+    gap: 13px;
+    padding: 16px 18px 14px;
     margin-bottom: 18px;
-    border-bottom: 1px solid var(--separator);
+    border-radius: 12px;
+    background: var(--banner-bg);
+    border: 1px solid var(--banner-border);
+    box-shadow: var(--banner-shadow);
+    transition: border-color 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
+  }
+  .brand-header::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, #38bdf8, #4f46e5, #c4b5fd);
+    opacity: 0.48;
+    transition: opacity 180ms var(--ease-out);
+    pointer-events: none;
+  }
+  .brand-header[data-update-state="available"],
+  .brand-header[data-update-state="ready"] {
+    border-color: var(--banner-border-active);
+  }
+  .brand-header[data-update-state="available"]::before,
+  .brand-header[data-update-state="downloading"]::before,
+  .brand-header[data-update-state="ready"]::before {
+    opacity: 0.95;
   }
   .brand-left {
     display: flex;
     align-items: center;
     gap: 13px;
+    min-width: 0;
+  }
+  .brand-copy {
+    flex: 1;
     min-width: 0;
   }
   .brand-mark {
@@ -287,7 +331,7 @@
   }
   .brand-title-row {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 8px;
     flex-wrap: wrap;
   }
@@ -299,32 +343,118 @@
     line-height: 1.2;
   }
   .brand-version {
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 99px;
+    background: var(--banner-pill-bg);
+    color: var(--banner-pill-text);
+    font-size: 11.5px;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
+    line-height: 1.45;
   }
+  .brand-version:empty { display: none; }
   .brand-tagline {
-    margin: 2px 0 0;
-    font-size: 12px;
-    color: var(--muted);
+    margin: 3px 0 0;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    line-height: 1.4;
+    overflow-wrap: break-word;
+  }
+  .brand-update-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    flex-wrap: wrap;
+    padding-top: 12px;
+    border-top: 1px solid var(--banner-divider);
+  }
+  .update-meta {
+    flex: 1 1 180px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .update-status-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .update-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--muted);
+    opacity: 0.72;
+    transition: background-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+  }
+  .brand-header[data-update-state="checking"] .update-dot,
+  .brand-header[data-update-state="downloading"] .update-dot {
+    background: var(--accent);
+    opacity: 1;
+    animation: update-dot-pulse 1.15s ease-in-out infinite;
+  }
+  .brand-header[data-update-state="up-to-date"] .update-dot,
+  .brand-header[data-update-state="ready"] .update-dot {
+    background: var(--ok);
+    opacity: 1;
+  }
+  .brand-header[data-update-state="available"] .update-dot {
+    background: var(--accent);
+    opacity: 1;
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .brand-header[data-update-state="error"] .update-dot {
+    background: var(--error);
+    opacity: 1;
+  }
+  @keyframes update-dot-pulse {
+    0%, 100% { opacity: 0.4; transform: scale(0.92); }
+    50% { opacity: 1; transform: scale(1.12); }
+  }
+  .update-status {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-secondary);
     line-height: 1.35;
+    text-align: left;
+    overflow-wrap: break-word;
+    min-width: 0;
+  }
+  .brand-header[data-update-state="up-to-date"] .update-status,
+  .brand-header[data-update-state="ready"] .update-status { color: var(--ok); }
+  .brand-header[data-update-state="available"] .update-status {
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+  .brand-header[data-update-state="error"] .update-status { color: var(--error); }
+  .update-progress {
+    width: 100%;
+    max-width: 260px;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--separator-strong);
+    overflow: hidden;
+  }
+  .update-progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 99px;
+    background: linear-gradient(90deg, #38bdf8, #4f46e5, #c4b5fd);
+    transition: width 220ms var(--ease-out);
   }
   .brand-actions {
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 4px;
-    flex: none;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    margin-left: auto;
   }
-  .update-status {
-    font-size: 11px;
-    color: var(--muted);
-    min-height: 15px;
-    text-align: right;
-  }
-  .update-status.ok { color: var(--ok); }
-  .update-status.err { color: var(--error); }
 
   /* Sections & rows */
   .section {
@@ -894,9 +1024,8 @@
     .app-shell {
       grid-template-columns: 184px minmax(0, 1fr);
     }
-    .sheet { padding: 18px 18px 26px; }
-    .brand-header { flex-direction: column; align-items: flex-start; }
-    .brand-actions { align-items: flex-start; }
+    .sheet { padding: 16px 16px 26px; }
+    .brand-header { padding: 14px 14px 12px; gap: 11px; }
   }
 
   :root[data-fmess-motion="off"] *,
@@ -972,7 +1101,7 @@
     </aside>
 
     <main class="sheet" id="sheet">
-      <header class="brand-header" id="brand-header">
+      <header class="brand-header" id="brand-header" data-update-state="idle">
         <div class="brand-left">
           <svg class="brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" aria-hidden="true">
             <defs>
@@ -1018,7 +1147,7 @@
               </g>
             </g>
           </svg>
-          <div>
+          <div class="brand-copy">
             <div class="brand-title-row">
               <span class="brand-name">Messa</span>
               <span class="brand-version" id="version"></span>
@@ -1026,9 +1155,19 @@
             <p class="brand-tagline" data-i18n="tagline">A snappy, lightweight Windows app for Messenger with a few useful extras.</p>
           </div>
         </div>
-        <div class="brand-actions">
-          <button type="button" class="btn-subtle" id="check-updates" data-i18n="checkNow">Check for updates</button>
-          <span class="update-status" id="update-status" aria-live="polite"></span>
+        <div class="brand-update-bar">
+          <div class="update-meta">
+            <div class="update-status-row">
+              <span class="update-dot" aria-hidden="true"></span>
+              <span class="update-status" id="update-status" aria-live="polite">Automatic updates enabled</span>
+            </div>
+            <div class="update-progress" id="update-progress" hidden>
+              <div class="update-progress-fill" id="update-progress-fill"></div>
+            </div>
+          </div>
+          <div class="brand-actions">
+            <button type="button" class="btn-subtle" id="check-updates" data-i18n="checkNow">Check for updates</button>
+          </div>
         </div>
       </header>
 
@@ -1414,6 +1553,81 @@
 
   let lang = window.__fmessLang ?? 'en';
   const say = (en, vi) => (lang === 'vi' ? vi : en);
+  const brandHeader = document.getElementById('brand-header');
+  const updateBtn = document.getElementById('check-updates');
+  const updateStatus = document.getElementById('update-status');
+  const updateProgress = document.getElementById('update-progress');
+  const updateProgressFill = document.getElementById('update-progress-fill');
+  let updateBannerState = { state: 'idle', version: null, progress: null, message: null };
+
+  function renderUpdateBanner() {
+    const { state, version, progress, message } = updateBannerState;
+    brandHeader.dataset.updateState = state;
+    const ver = version ? `v${String(version).replace(/^v/i, '')}` : '';
+    const pct = typeof progress === 'number' && Number.isFinite(progress)
+      ? Math.max(0, Math.min(100, Math.round(progress)))
+      : null;
+
+    let statusText = message;
+    let btnLabel = say('Check for updates', 'Kiểm tra cập nhật');
+    let btnClass = 'btn-subtle';
+    let btnDisabled = false;
+    let showProgress = false;
+
+    if (state === 'idle') {
+      statusText ??= say('Automatic updates enabled', 'Tự động cập nhật đang bật');
+    } else if (state === 'checking') {
+      statusText ??= say('Checking for updates…', 'Đang kiểm tra cập nhật…');
+      btnLabel = say('Checking…', 'Đang kiểm tra…');
+      btnDisabled = true;
+    } else if (state === 'up-to-date') {
+      statusText ??= say("You're up to date", 'Bạn đang dùng bản mới nhất');
+    } else if (state === 'available') {
+      statusText ??= ver
+        ? say(`Messa ${ver} is available`, `Đã có Messa ${ver}`)
+        : say('A new update is available', 'Đã có bản cập nhật mới');
+      btnLabel = say('Install & restart', 'Cài & khởi động lại');
+      btnClass = 'btn-primary';
+    } else if (state === 'downloading') {
+      const pctText = pct !== null ? ` (${pct}%)` : '';
+      statusText ??= ver
+        ? say(`Downloading Messa ${ver}…${pctText}`, `Đang tải Messa ${ver}…${pctText}`)
+        : say(`Downloading update…${pctText}`, `Đang tải bản cập nhật…${pctText}`);
+      btnLabel = say('Downloading…', 'Đang tải…');
+      btnDisabled = true;
+      showProgress = true;
+    } else if (state === 'ready') {
+      statusText ??= ver
+        ? say(`Messa ${ver} is ready to install`, `Messa ${ver} đã sẵn sàng cài đặt`)
+        : say('Update ready to restart', 'Bản cập nhật đã sẵn sàng');
+      btnLabel = say('Restart to update', 'Khởi động lại để cập nhật');
+      btnClass = 'btn-primary';
+    } else if (state === 'error') {
+      statusText ??= say("Couldn't check for updates", 'Không kiểm tra được cập nhật');
+      btnLabel = say('Try again', 'Thử lại');
+    }
+
+    updateStatus.textContent = statusText;
+    updateBtn.textContent = btnLabel;
+    updateBtn.className = btnClass;
+    updateBtn.disabled = btnDisabled;
+    updateProgress.hidden = !showProgress;
+    if (showProgress) {
+      updateProgressFill.style.width = `${pct ?? 35}%`;
+    }
+  }
+
+  function setUpdateBanner(state, opts = {}) {
+    updateBannerState = {
+      state,
+      version: opts.version ?? null,
+      progress: opts.progress ?? null,
+      message: opts.message ?? null,
+    };
+    renderUpdateBanner();
+  }
+  window.__messaSetUpdateState = setUpdateBanner;
+
   const english = new Map();
   const englishLabels = new Map();
   const englishPlaceholders = new Map();
@@ -1435,6 +1649,7 @@
     }
     syncAllDropdowns();
     syncSegmented();
+    renderUpdateBanner();
   }
 
   /* Custom dropdown manager backed by hidden native <select> elements */
@@ -1584,7 +1799,7 @@
       else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         if (focusedIdx >= 0 && optButtons[focusedIdx]) optButtons[focusedIdx].click();
-      } else if (e.key === 'Escape') {
+      } else if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
         e.stopPropagation();
         closeOpenDropdown(true);
@@ -1687,6 +1902,7 @@
 
   /* Ctrl-held shortcut hint reveal */
   const setCtrlHeld = (on) => document.body.classList.toggle('ctrl-held', on);
+  window.__messaCloseSettings = () => invoke('close_settings').catch(() => window.close());
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Control') setCtrlHeld(true);
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -1696,6 +1912,7 @@
       return;
     }
     if (e.key === 'Escape') {
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (openDropdown) {
         e.preventDefault();
         closeOpenDropdown(true);
@@ -1707,6 +1924,9 @@
         filterSettings();
         return;
       }
+      e.preventDefault();
+      window.__messaCloseSettings();
+      return;
     }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && /^[1-6]$/.test(e.key)) {
       const idx = Number(e.key) - 1;
@@ -2115,22 +2335,18 @@
   invoke('plugin:app|version').then((version) => {
     document.getElementById('version').textContent = `v${version}`;
   }, () => {});
-  const updateBtn = document.getElementById('check-updates');
-  const updateStatus = document.getElementById('update-status');
+  renderUpdateBanner();
+
   updateBtn.addEventListener('click', async () => {
-    updateBtn.disabled = true;
-    updateStatus.className = 'update-status';
-    updateStatus.textContent = say('Checking…', 'Đang kiểm tra…');
+    setUpdateBanner('checking');
     try {
       await invoke('check_for_updates');
-      updateStatus.className = 'update-status ok';
-      updateStatus.textContent = say('Check started', 'Đã gửi yêu cầu kiểm tra');
+      setUpdateBanner('up-to-date', {
+        message: say('Update check started', 'Đã bắt đầu kiểm tra cập nhật'),
+      });
     } catch (err) {
-      updateStatus.className = 'update-status err';
-      updateStatus.textContent = say('Could not check', 'Không kiểm tra được');
+      setUpdateBanner('error');
       showError(err);
-    } finally {
-      updateBtn.disabled = false;
     }
   });
   const refresh = () => {
