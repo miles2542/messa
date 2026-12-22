@@ -63,10 +63,10 @@ Remotes: `origin` is `miles2542/messa`; `upstream` is `toanbku/fmess` (read-only
 - Every meaningful change must pass `node tests/run-all.mjs`.
 - Add or update synthetic E2E coverage in `tests/e2e/specs/` for new behavior.
 - Live authenticated Messenger (Env #2) verification is mandatory on every PR (following the read-only safeguards above).
-- Attach redacted real-environment media (`--redact`) for UI/visual/theme changes (or `tests/app/visual-diff.mjs` output) — never synthetic fixture screenshots.
-- Include a scannable **Before / After / Delta** comparison table near the top of every PR description.
+- Push autonomous verification as far as possible (disposable probes, Win32/OS window checks, real end-to-end flows rather than partial mocks) and cross-check every explicit requirement across backend and frontend before opening a PR so avoidable misses are caught before merge. When a recurring verification gap can be closed by improving the test or probe infrastructure, add that capability or propose it to Miles rather than repeatedly deferring it.
+- Treat `.github/pull_request_template.md` as a flexible default, not a rigid stamp: include or adapt a **Before / After / Delta** table when it clarifies impact (omit for small/non-comparative changes), group redacted real-environment screenshots (`--redact` or `tests/app/visual-diff.mjs`, never synthetic fixture screenshots) cleanly in Markdown tables or multi-row grids instead of stacking one image per line, and write PR bodies, comments, and tests strictly for the final state without conversational meta-notes.
 - Capture `tests/app/bench.mjs` deltas for perf-sensitive changes.
-- Explicitly report any remaining live-only or human-only verification gaps.
+- Note any remaining unverified paths under `Not verified yet` (omit the section if everything is verified, and skip obvious routine release steps).
 
 ## How It Works
 
