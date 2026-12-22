@@ -12,6 +12,7 @@ export interface FMessFontFace {
 
 export interface FMessSettings {
   lang?: string;
+  motion?: 'on' | 'off' | null;
   blockTyping?: boolean;
   hideAvatars?: boolean;
   redactMode?: boolean;
@@ -90,6 +91,7 @@ declare global {
     __fmessDebug?: boolean;
     __fmessSettings?: FMessSettings;
     __fmessDark?: boolean;
+    __fmessCustomIcon?: boolean;
     __fmessSplashLogo?: string;
     __fmessListenerLog?: FMessListenerLogEntry[];
     __fmessPerfStats?: FMessPerfStats;

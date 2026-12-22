@@ -284,6 +284,23 @@ function buildSpecs(tempRoot) {
         return `quickTap=noFlicker, hudItems=${r.hudItemCount}, esc=ok, privacy=ok, linear=ok`;
       },
     },
+    {
+      name: 'ui-redesign',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'ui-redesign.js'),
+        '--ready', 'chats',
+        '--delay', '0.5',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (!r || !r.splashGone || r.customIcon !== false || r.quickToggleCount !== 3 || !r.threeDotInjectedAndTornDown) {
+          throw new Error(`ui-redesign check failed: ${JSON.stringify(r)}`);
+        }
+        return `splashGone=true, quickToggles=${r.quickToggleCount}, threeDotTeardown=ok`;
+      },
+    },
   ];
 }
 

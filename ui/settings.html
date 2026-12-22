@@ -896,8 +896,18 @@
     .brand-actions { align-items: flex-start; }
   }
 
+  :root[data-fmess-motion="off"] *,
+  :root[data-fmess-motion="off"] *::before,
+  :root[data-fmess-motion="off"] *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
+    :root:not([data-fmess-motion="on"]) *,
+    :root:not([data-fmess-motion="on"]) *::before,
+    :root:not([data-fmess-motion="on"]) *::after {
       transition-duration: 0.01ms !important;
       animation-duration: 0.01ms !important;
       scroll-behavior: auto !important;
@@ -1160,6 +1170,22 @@
             </div>
           </div>
           <div class="row" data-row>
+            <span class="label"><span data-i18n="animations">Animations</span>
+              <span class="hint" data-i18n="animationsHint">Messa's transitions and loading motion. Choose On to keep animations even when Windows reduced motion is enabled.</span>
+            </span>
+            <select data-key="motion" class="native-select-hidden" aria-hidden="true" tabindex="-1">
+              <option value="off" data-i18n="off">Off</option>
+              <option value="on" data-i18n="on">On</option>
+              <option value="" data-i18n="automatic">Automatic</option>
+            </select>
+            <div class="seg" id="motion-seg" data-for-seg-key="motion" role="radiogroup" aria-label="Animations" data-i18n-label="animations">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="off" aria-checked="false" data-i18n="off">Off</button>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="on" aria-checked="false" data-i18n="on">On</button>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="" aria-checked="false" data-i18n="automatic">Automatic</button>
+            </div>
+          </div>
+          <div class="row" data-row>
             <span class="label"><span data-i18n="textSize">Text size</span>
               <span class="hint"><kbd data-zoom-shortcuts></kbd></span>
             </span>
@@ -1351,6 +1377,8 @@
     hideAvatarsHint: 'Chỉ hiện chữ cái đầu của tên, tiện khi người khác nhìn thấy màn hình.',
     darkMode: 'Chế độ tối',
     darkModeHint: 'Giao diện của Messenger. Tự động là theo hệ thống.',
+    animations: 'Hiệu ứng chuyển động',
+    animationsHint: 'Hiệu ứng chuyển cảnh và màn hình chờ của Messa. Chọn Bật để giữ hiệu ứng ngay cả khi Windows đang bật giảm chuyển động.',
   };
 
   let lang = window.__fmessLang ?? 'en';
@@ -1562,52 +1590,69 @@
     syncSegmented();
   });
 
-  /* Sliding segmented control for Dark Mode */
-  const seg = document.getElementById('dark-mode-seg');
-  const segThumb = seg.querySelector('.seg-thumb');
-  const segButtons = [...seg.querySelectorAll('.seg-btn')];
-  const darkModeSelect = document.querySelector('select[data-pref="darkMode"]');
-
+  /* Sliding segmented controls (Dark Mode & Animations) */
+  const segmentedControllers = [];
+  function bindSegmented(segEl, selectEl) {
+    const thumb = segEl.querySelector('.seg-thumb');
+    const buttons = [...segEl.querySelectorAll('.seg-btn')];
+    const sync = () => {
+      const value = selectEl.value;
+      let activeBtn = null;
+      for (const btn of buttons) {
+        const checked = btn.dataset.segValue === value;
+        btn.setAttribute('aria-checked', String(checked));
+        btn.disabled = Boolean(selectEl.disabled);
+        if (checked) activeBtn = btn;
+      }
+      if (activeBtn) {
+        thumb.style.width = `${activeBtn.offsetWidth}px`;
+        thumb.style.transform = `translateX(${activeBtn.offsetLeft - 3}px)`;
+        thumb.style.opacity = '1';
+      } else {
+        thumb.style.opacity = '0';
+      }
+    };
+    buttons.forEach((btn, idx) => {
+      btn.addEventListener('click', () => {
+        if (selectEl.disabled) return;
+        if (selectEl.value !== btn.dataset.segValue) {
+          selectEl.value = btn.dataset.segValue;
+          selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        sync();
+      });
+      btn.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          const next = buttons[(idx + 1) % buttons.length];
+          next.focus();
+          next.click();
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const prev = buttons[(idx - 1 + buttons.length) % buttons.length];
+          prev.focus();
+          prev.click();
+        }
+      });
+    });
+    segmentedControllers.push(sync);
+  }
   function syncSegmented() {
-    const value = darkModeSelect.value;
-    let activeBtn = null;
-    for (const btn of segButtons) {
-      const checked = btn.dataset.segValue === value;
-      btn.setAttribute('aria-checked', String(checked));
-      btn.disabled = Boolean(darkModeSelect.disabled);
-      if (checked) activeBtn = btn;
-    }
-    if (activeBtn) {
-      segThumb.style.width = `${activeBtn.offsetWidth}px`;
-      segThumb.style.transform = `translateX(${activeBtn.offsetLeft - 3}px)`;
-      segThumb.style.opacity = '1';
+    for (const sync of segmentedControllers) sync();
+  }
+  bindSegmented(document.getElementById('dark-mode-seg'), document.querySelector('select[data-pref="darkMode"]'));
+  bindSegmented(document.getElementById('motion-seg'), document.querySelector('select[data-key="motion"]'));
+
+  function applyMotionDom(motion) {
+    if (motion === 'on' || motion === 'off') {
+      document.documentElement.dataset.fmessMotion = motion;
+      try { localStorage.setItem('messa.motion', motion); } catch {}
     } else {
-      segThumb.style.opacity = '0';
+      delete document.documentElement.dataset.fmessMotion;
+      try { localStorage.removeItem('messa.motion'); } catch {}
     }
   }
-  segButtons.forEach((btn, idx) => {
-    btn.addEventListener('click', () => {
-      if (darkModeSelect.disabled) return;
-      if (darkModeSelect.value !== btn.dataset.segValue) {
-        darkModeSelect.value = btn.dataset.segValue;
-        darkModeSelect.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-      syncSegmented();
-    });
-    btn.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        const next = segButtons[(idx + 1) % segButtons.length];
-        next.focus();
-        next.click();
-      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        const prev = segButtons[(idx - 1 + segButtons.length) % segButtons.length];
-        prev.focus();
-        prev.click();
-      }
-    });
-  });
+  applyMotionDom(window.__fmessMotion ?? null);
 
   /* Ctrl-held shortcut hint reveal */
   const setCtrlHeld = (on) => document.body.classList.toggle('ctrl-held', on);
@@ -1765,6 +1810,7 @@
     }
     document.querySelector('[data-zoom-shortcuts]').textContent = 'Ctrl+  Ctrl−  Ctrl+0';
     renderMessenger(view.messenger);
+    applyMotionDom(view.motion ?? null);
     syncAllDropdowns();
     syncSegmented();
   }
@@ -1910,7 +1956,7 @@
       const key = input.dataset.key;
       const value =
         input.type === 'checkbox' ? input.checked
-        : input.type === 'text' || key === 'language' || key === 'font' ? input.value.trim() || null
+        : input.type === 'text' || key === 'language' || key === 'font' || key === 'motion' ? input.value.trim() || null
         : Number(input.value);
       if (key === 'launchAtLogin') continue;
       settings[key] = value;

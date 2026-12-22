@@ -6,66 +6,616 @@
 <title>Messa</title>
 <style>
   :root {
-    --bg: #ffffff;
-    --text: #111827;
-    --muted: #6b7280;
-    --accent: #4f46e5;
-    --border: rgba(17, 24, 39, 0.12);
+    --font-display: "Segoe UI Variable Display", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --font-ui: "Segoe UI Variable Text", "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+
+    --bg: #FFFFFF;
+    --text: #0F172A;
+    --body: #586074;
+    --status: #6B7280;
+    --title-grad: linear-gradient(180deg, #0F172A 0%, #312E81 100%);
+    --btn-bg: linear-gradient(180deg, #574FEF 0%, #4F46E5 100%);
+    --btn-border: rgba(79, 70, 229, 0.24);
+    --btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 6px -1px rgba(79, 70, 229, 0.28), 0 1px 2px rgba(15, 23, 42, 0.10);
+    --btn-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 6px 15px -4px rgba(79, 70, 229, 0.38), 0 2px 4px rgba(15, 23, 42, 0.12);
+    --focus: #4F46E5;
     color-scheme: light dark;
   }
+
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #1c1c1d;
-      --text: #e4e6eb;
-      --muted: #9ca3af;
-      --accent: #6366f1;
-      --border: rgba(255, 255, 255, 0.12);
+      --bg: #1C1C1D;
+      --text: #ECEEF4;
+      --body: #969EB0;
+      --status: #8E95A5;
+      --title-grad: linear-gradient(180deg, #FFFFFF 0%, #C7D2FE 100%);
+      --btn-bg: linear-gradient(180deg, #6B6EF7 0%, #6366F1 100%);
+      --btn-border: rgba(165, 180, 252, 0.24);
+      --btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 3px 10px -2px rgba(0, 0, 0, 0.45);
+      --btn-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 6px 16px -4px rgba(99, 102, 241, 0.42), 0 2px 4px rgba(0, 0, 0, 0.35);
+      --focus: #818CF8;
     }
   }
-  * { box-sizing: border-box; }
-  body {
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body {
     margin: 0;
-    min-height: 100vh;
-    display: grid;
-    place-items: center;
-    padding: 24px;
+    height: 100%;
     background: var(--bg);
     color: var(--text);
-    font: 14px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-family: var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
-  main {
-    max-width: 360px;
+
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 32px 28px;
     text-align: center;
+    user-select: none;
+    overflow: hidden;
   }
+
+  .offline-core {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    max-width: 360px;
+    width: 100%;
+    transform: translateY(-6px);
+    perspective: 760px;
+    animation: offline-enter 440ms var(--ease-out) both;
+  }
+
+  @keyframes offline-enter {
+    from { opacity: 0; transform: translateY(2px); }
+    to   { opacity: 1; transform: translateY(-6px); }
+  }
+
+  /* Tier 1: Hero Visual Unit (Dormant Quartz + Parted Dual Caustic Arcs) */
+  .offline-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .offline-crystal-stage {
+    position: relative;
+    width: 116px;
+    height: 116px;
+    display: grid;
+    place-items: center;
+    transform-style: preserve-3d;
+    transition: transform 220ms var(--ease-out);
+  }
+
+  @media (max-width: 440px) {
+    .offline-crystal-stage { width: 102px; height: 102px; }
+  }
+
+  .crystal-layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .crystal-layer svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    overflow: visible;
+  }
+
+  .crystal-layer--color {
+    clip-path: inset(100% 0% 0% 0%);
+    opacity: 0;
+    transition: clip-path 580ms var(--ease-in-out), opacity 280ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    body[data-state="idle"][data-hover-retry="true"] .crystal-layer--color {
+      clip-path: inset(66% 0% 0% 0%);
+      opacity: 0.56;
+    }
+  }
+
+  body[data-state="checking"] .crystal-layer--color {
+    opacity: 1;
+    animation: crystal-probe-fill 1220ms var(--ease-in-out) infinite;
+  }
+
+  @keyframes crystal-probe-fill {
+    0%   { clip-path: inset(100% 0% 0% 0%); }
+    48%  { clip-path: inset(6% 0% 0% 0%); }
+    100% { clip-path: inset(100% 0% 0% 0%); }
+  }
+
+  body[data-state="connected"] .crystal-layer--color {
+    clip-path: inset(0% 0% 0% 0%);
+    opacity: 1;
+    animation: none;
+  }
+
+  body[data-ripple="true"] .offline-crystal-stage {
+    animation: quartz-settle 460ms var(--ease-out);
+  }
+
+  @keyframes quartz-settle {
+    0%   { transform: scale(1); }
+    35%  { transform: scale(0.968); }
+    72%  { transform: scale(1.014); }
+    100% { transform: scale(1); }
+  }
+
+  .off-settled .ml-front { transform: translateY(8px); transition: transform 420ms var(--ease-out); }
+  .off-settled .ml-back  { transform: translateY(4px); transition: transform 420ms var(--ease-out); }
+
+  body[data-hover-retry="true"] .off-settled .ml-front { transform: translateY(2px); }
+  body[data-state="checking"] .off-settled .ml-front,
+  body[data-state="checking"] .off-settled .ml-back,
+  body[data-state="connected"] .off-settled .ml-front,
+  body[data-state="connected"] .off-settled .ml-back { transform: translateY(0); }
+
+  .off-dual-arc {
+    width: 184px;
+    height: 24px;
+    margin-top: 3px;
+    overflow: visible;
+  }
+
+  .off-arc-l, .off-arc-r { transition: transform 420ms var(--ease-out), opacity 260ms ease; }
+  body[data-state="checking"] .off-arc-l { animation: off-reach-l 1220ms var(--ease-in-out) infinite; }
+  body[data-state="checking"] .off-arc-r { animation: off-reach-r 1220ms var(--ease-in-out) infinite; }
+
+  @keyframes off-reach-l { 0%, 100% { transform: translateX(0); opacity: 0.62; } 50% { transform: translateX(9px); opacity: 1; } }
+  @keyframes off-reach-r { 0%, 100% { transform: translateX(0); opacity: 0.62; } 50% { transform: translateX(-9px); opacity: 1; } }
+
+  body[data-state="connected"] .off-arc-l { transform: translateX(11px); opacity: 1; }
+  body[data-state="connected"] .off-arc-r { transform: translateX(-11px); opacity: 1; }
+
+  /* Tier 2: Distinct Visual Hierarchy Separation (30px gap below hero visual) */
+  .offline-copy-group {
+    margin-top: 30px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
   h1 {
-    margin: 0 0 8px;
-    font-size: 20px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
+    margin: 0;
+    font: 600 20px/1.22 var(--font-display);
+    letter-spacing: -0.02em;
+    background: var(--title-grad);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
   }
-  p {
-    margin: 0 0 18px;
-    color: var(--muted);
+
+  .offline-body {
+    margin: 9px 0 0;
+    font: 400 13.5px/1.55 var(--font-ui);
+    color: var(--body);
+    max-width: 304px;
+    text-wrap: balance;
   }
-  button {
-    font: inherit;
-    font-weight: 500;
-    color: #ffffff;
-    background: var(--accent);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 8px 16px;
+
+  .retry-btn {
+    position: relative;
+    margin-top: 24px;
+    min-width: 152px;
+    height: 40px;
+    padding: 0 22px;
+    border-radius: 10px;
+    border: 1px solid var(--btn-border);
+    background: var(--btn-bg);
+    color: #FFFFFF;
+    font: 500 13.5px/1 var(--font-ui);
+    letter-spacing: -0.005em;
     cursor: pointer;
+    overflow: hidden;
+    display: inline-grid;
+    place-items: center;
+    box-shadow: var(--btn-shadow);
+    transition: transform 140ms var(--ease-out), box-shadow 180ms var(--ease-out), background 180ms ease, border-color 180ms ease;
   }
-  button:hover { opacity: 0.92; }
-  button:active { opacity: 0.82; }
+
+  @media (hover: hover) and (pointer: fine) {
+    .retry-btn:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: var(--btn-shadow-hover);
+    }
+    .retry-btn:hover:not(:disabled)::before { transform: translateX(135%); }
+  }
+
+  .retry-btn:active:not(:disabled) { transform: scale(0.97); }
+  .retry-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+  .retry-btn:disabled { cursor: default; }
+
+  .retry-btn::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(110deg, transparent 28%, rgba(255, 255, 255, 0.26) 50%, transparent 72%);
+    transform: translateX(-135%);
+    transition: transform 520ms var(--ease-out);
+    pointer-events: none;
+  }
+
+  .retry-btn::after {
+    content: "";
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, #67E8F9, #FFFFFF, #C4B5FD, transparent);
+    background-size: 200% 100%;
+    opacity: 0;
+    transition: opacity 200ms ease;
+    pointer-events: none;
+  }
+
+  body[data-state="checking"] .retry-btn::after {
+    opacity: 0.96;
+    animation: retry-edge-shimmer 1150ms linear infinite;
+  }
+
+  @keyframes retry-edge-shimmer {
+    from { background-position: 100% 0; }
+    to   { background-position: -100% 0; }
+  }
+
+  .retry-slot {
+    grid-area: 1 / 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    white-space: nowrap;
+    transition: opacity 180ms var(--ease-out), transform 200ms var(--ease-out);
+  }
+
+  .retry-slot--checking, .retry-slot--connected { opacity: 0; transform: translateY(6px); pointer-events: none; }
+  body[data-state="checking"] .retry-slot--idle,
+  body[data-state="connected"] .retry-slot--idle { opacity: 0; transform: translateY(-6px); }
+  body[data-state="checking"] .retry-slot--checking { opacity: 1; transform: translateY(0); }
+  body[data-state="connected"] .retry-slot--connected { opacity: 1; transform: translateY(0); }
+
+  body[data-state="connected"] .retry-btn {
+    background: linear-gradient(180deg, #10B981 0%, #059669 100%);
+    border-color: rgba(167, 243, 208, 0.28);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 4px 12px -3px rgba(5, 150, 105, 0.34);
+  }
+
+  .retry-ico { width: 14px; height: 14px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }
+  .retry-spinner { width: 14px; height: 14px; flex: none; animation: retry-spin 820ms linear infinite; }
+  @keyframes retry-spin { to { transform: rotate(360deg); } }
+
+  .offline-status {
+    position: absolute;
+    top: calc(100% + 14px);
+    left: 50%;
+    transform: translate(-50%, 4px);
+    margin: 0;
+    white-space: nowrap;
+    font: 400 12.5px/18px var(--font-ui);
+    color: var(--status);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 240ms var(--ease-out), transform 240ms var(--ease-out);
+  }
+
+  .offline-status[data-visible="true"] { opacity: 1; transform: translate(-50%, 0); }
+
+  :root[data-fmess-motion="off"] *,
+  :root[data-fmess-motion="off"] *::before,
+  :root[data-fmess-motion="off"] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 120ms !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-fmess-motion="on"]) *,
+    :root:not([data-fmess-motion="on"]) *::before,
+    :root:not([data-fmess-motion="on"]) *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 120ms !important;
+    }
+  }
 </style>
 </head>
-<body>
-  <main>
-    <h1>Messa</h1>
-    <p>Messa loads Messenger from the web. If you see this page, check your connection and try again.</p>
-    <button type="button" onclick="location.reload()">Retry</button>
+<body data-state="idle">
+  <main class="offline-core">
+    <div class="offline-hero">
+      <div class="offline-crystal-stage off-settled" id="crystal-stage">
+        <div class="crystal-layer crystal-layer--quartz" id="quartz-mount"></div>
+        <div class="crystal-layer crystal-layer--color" id="color-mount"></div>
+      </div>
+      <div id="arc-mount"></div>
+    </div>
+
+    <div class="offline-copy-group">
+      <h1 id="offline-title">You're offline</h1>
+      <p class="offline-body" id="offline-body">Messa couldn't reach Messenger. Check your connection and try again.</p>
+      <button type="button" class="retry-btn" id="retry-btn">
+        <span class="retry-slot retry-slot--idle">
+          <svg class="retry-ico" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M13.2 8a5.2 5.2 0 1 1-1.35-3.5"/>
+            <path d="M13.2 3.2v3.3H9.9"/>
+          </svg>
+          <span id="lbl-retry">Try again</span>
+        </span>
+        <span class="retry-slot retry-slot--checking" aria-hidden="true">
+          <svg class="retry-spinner" viewBox="0 0 16 16">
+            <circle cx="8" cy="8" r="5.6" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1.8"/>
+            <path d="M8 2.4A5.6 5.6 0 0 1 13.6 8" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span id="lbl-checking">Connecting&#8230;</span>
+        </span>
+        <span class="retry-slot retry-slot--connected" aria-hidden="true">
+          <svg class="retry-ico" viewBox="0 0 16 16">
+            <path d="M3.2 8.4 6.5 11.6 12.8 4.6"/>
+          </svg>
+          <span id="lbl-connected">Connected</span>
+        </span>
+      </button>
+    </div>
+
+    <p class="offline-status" id="offline-status" role="status" aria-live="polite" data-visible="false">Still unable to connect</p>
   </main>
+
+<script>
+(() => {
+  'use strict';
+
+  const COPY = {
+    en: {
+      title: "You're offline",
+      body: "Messa couldn't reach Messenger. Check your connection and try again.",
+      retry: 'Try again',
+      checking: 'Connecting\u2026',
+      connected: 'Connected',
+      still: 'Still unable to connect',
+    },
+    vi: {
+      title: 'Đang ngoại tuyến',
+      body: 'Messa chưa kết nối được với Messenger. Kiểm tra mạng rồi thử lại nhé.',
+      retry: 'Thử lại',
+      checking: 'Đang kết nối\u2026',
+      connected: 'Đã kết nối',
+      still: 'Vẫn chưa có kết nối',
+    },
+  };
+
+  const rawLang = (window.__fmessLang || navigator.language || 'en').toLowerCase();
+  const lang = rawLang.startsWith('vi') ? 'vi' : 'en';
+  document.documentElement.lang = lang;
+  const copy = COPY[lang];
+
+  document.getElementById('offline-title').textContent = copy.title;
+  document.getElementById('offline-body').textContent = copy.body;
+  document.getElementById('lbl-retry').textContent = copy.retry;
+  document.getElementById('lbl-checking').textContent = copy.checking;
+  document.getElementById('lbl-connected').textContent = copy.connected;
+  document.getElementById('offline-status').textContent = copy.still;
+
+  const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+
+  function buildCrystal(uid, variant) {
+    const isQL = variant === 'quartz-light';
+    const isQD = variant === 'quartz-dark';
+    const isQ = isQL || isQD;
+
+    const backStops = isQL
+      ? '<stop offset="0%" stop-color="#94A8C4"/><stop offset="48%" stop-color="#64748B"/><stop offset="100%" stop-color="#475569"/>'
+      : isQD
+      ? '<stop offset="0%" stop-color="#64748B"/><stop offset="48%" stop-color="#475569"/><stop offset="100%" stop-color="#2E3646"/>'
+      : '<stop offset="0%" stop-color="#38BDF8"/><stop offset="46%" stop-color="#4F46E5"/><stop offset="100%" stop-color="#4C1D95"/>';
+    const backGlowStops = isQL
+      ? '<stop offset="0%" stop-color="#F1F5F9" stop-opacity="0.62"/><stop offset="58%" stop-color="#CBD5E1" stop-opacity="0.22"/><stop offset="100%" stop-color="#CBD5E1" stop-opacity="0"/>'
+      : isQD
+      ? '<stop offset="0%" stop-color="#CBD5E1" stop-opacity="0.34"/><stop offset="58%" stop-color="#94A3B8" stop-opacity="0.12"/><stop offset="100%" stop-color="#64748B" stop-opacity="0"/>'
+      : '<stop offset="0%" stop-color="#A5F3FC" stop-opacity="0.40"/><stop offset="55%" stop-color="#C4B5FD" stop-opacity="0.16"/><stop offset="100%" stop-color="#C4B5FD" stop-opacity="0"/>';
+    const midStops = isQL
+      ? '<stop offset="0%" stop-color="#52627A"/><stop offset="50%" stop-color="#7C8EA8"/><stop offset="100%" stop-color="#B0C4DE"/>'
+      : isQD
+      ? '<stop offset="0%" stop-color="#364154"/><stop offset="50%" stop-color="#53627A"/><stop offset="100%" stop-color="#7B93B2"/>'
+      : '<stop offset="0%" stop-color="#3730A3"/><stop offset="48%" stop-color="#6366F1"/><stop offset="100%" stop-color="#22D3EE"/>';
+    const frontStops = isQL
+      ? '<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/><stop offset="36%" stop-color="#F1F5F9" stop-opacity="0.95"/><stop offset="72%" stop-color="#DCE5F0" stop-opacity="0.92"/><stop offset="100%" stop-color="#B8C7DC" stop-opacity="0.94"/>'
+      : isQD
+      ? '<stop offset="0%" stop-color="#64748B" stop-opacity="0.96"/><stop offset="40%" stop-color="#4E5B70" stop-opacity="0.94"/><stop offset="75%" stop-color="#3B4558" stop-opacity="0.92"/><stop offset="100%" stop-color="#31394A" stop-opacity="0.95"/>'
+      : '<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.97"/><stop offset="34%" stop-color="#ECFEFF" stop-opacity="0.91"/><stop offset="70%" stop-color="#E0E7FF" stop-opacity="0.88"/><stop offset="100%" stop-color="#C4B5FD" stop-opacity="0.91"/>';
+    const causticStops = isQL
+      ? '<stop offset="0%" stop-color="#CBDCEB" stop-opacity="0.86"/><stop offset="44%" stop-color="#B3C6DD" stop-opacity="0.78"/><stop offset="78%" stop-color="#9EB1CC" stop-opacity="0.76"/><stop offset="100%" stop-color="#B8C4DC" stop-opacity="0.80"/>'
+      : isQD
+      ? '<stop offset="0%" stop-color="#768FA8" stop-opacity="0.62"/><stop offset="44%" stop-color="#5D6F8E" stop-opacity="0.56"/><stop offset="78%" stop-color="#525F80" stop-opacity="0.54"/><stop offset="100%" stop-color="#464E70" stop-opacity="0.56"/>'
+      : '<stop offset="0%" stop-color="#67E8F9" stop-opacity="0.95"/><stop offset="38%" stop-color="#38BDF8" stop-opacity="0.88"/><stop offset="72%" stop-color="#818CF8" stop-opacity="0.88"/><stop offset="100%" stop-color="#A855F7" stop-opacity="0.90"/>';
+    const edgeIridStops = isQL
+      ? '<stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.82"/><stop offset="52%" stop-color="#E2E8F0" stop-opacity="0.76"/><stop offset="100%" stop-color="#DDD6FE" stop-opacity="0.72"/>'
+      : isQD
+      ? '<stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.52"/><stop offset="52%" stop-color="#CBD5E1" stop-opacity="0.46"/><stop offset="100%" stop-color="#C4B5FD" stop-opacity="0.48"/>'
+      : '<stop offset="0%" stop-color="#67E8F9" stop-opacity="0.92"/><stop offset="52%" stop-color="#A7F3D0" stop-opacity="0.86"/><stop offset="100%" stop-color="#E879F9" stop-opacity="0.72"/>';
+    const rimStops = isQL
+      ? '<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/><stop offset="38%" stop-color="#CBD5E1" stop-opacity="0.92"/><stop offset="76%" stop-color="#64748B" stop-opacity="0.72"/><stop offset="100%" stop-color="#A5B4FC" stop-opacity="0.78"/>'
+      : isQD
+      ? '<stop offset="0%" stop-color="#E2E8F0" stop-opacity="0.76"/><stop offset="42%" stop-color="#94A3B8" stop-opacity="0.58"/><stop offset="76%" stop-color="#64748B" stop-opacity="0.52"/><stop offset="100%" stop-color="#A5B4FC" stop-opacity="0.58"/>'
+      : '<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.99"/><stop offset="38%" stop-color="#A5F3FC" stop-opacity="0.90"/><stop offset="72%" stop-color="#DDD6FE" stop-opacity="0.88"/><stop offset="100%" stop-color="#F0ABFC" stop-opacity="0.86"/>';
+
+    const shadowPrimary = isQL ? '#0F172A' : isQD ? '#000000' : '#1E1B4B';
+    const shadowPrimaryOp = isQL ? '0.20' : isQD ? '0.46' : '0.26';
+    const shadowSec = isQ ? '#334155' : '#6366F1';
+    const shadowSecOp = isQ ? '0.12' : '0.18';
+
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" aria-hidden="true">
+      <defs>
+        <filter id="${uid}_shadow" x="-18%" y="-18%" width="136%" height="140%">
+          <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="${shadowPrimary}" flood-opacity="${shadowPrimaryOp}"/>
+          <feDropShadow dx="0" dy="4" stdDeviation="7" flood-color="${shadowSec}" flood-opacity="${shadowSecOp}"/>
+        </filter>
+        <filter id="${uid}_ao" x="-22%" y="-22%" width="144%" height="144%">
+          <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="${shadowPrimary}" flood-opacity="${isQL ? '0.22' : '0.30'}"/>
+        </filter>
+        <linearGradient id="${uid}_back" x1="4%" y1="0%" x2="96%" y2="100%">${backStops}</linearGradient>
+        <radialGradient id="${uid}_backGlow" cx="32%" cy="22%" r="60%">${backGlowStops}</radialGradient>
+        <linearGradient id="${uid}_mid" x1="0%" y1="100%" x2="100%" y2="0%">${midStops}</linearGradient>
+        <linearGradient id="${uid}_front" x1="0%" y1="0%" x2="100%" y2="100%">${frontStops}</linearGradient>
+        <linearGradient id="${uid}_caustic" x1="0%" y1="0%" x2="100%" y2="100%">${causticStops}</linearGradient>
+        <linearGradient id="${uid}_sheen" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#FFFFFF" stop-opacity="${isQD ? '0.12' : '0.14'}"/>
+          <stop offset="44%" stop-color="#FFFFFF" stop-opacity="${isQD ? '0.52' : '0.96'}"/>
+          <stop offset="76%" stop-color="#E0F2FE" stop-opacity="${isQD ? '0.30' : '0.54'}"/>
+          <stop offset="100%" stop-color="#F5D0FE" stop-opacity="${isQD ? '0.18' : '0.30'}"/>
+        </linearGradient>
+        <linearGradient id="${uid}_rim" x1="0%" y1="0%" x2="100%" y2="100%">${rimStops}</linearGradient>
+        <linearGradient id="${uid}_edgeIrid" x1="0%" y1="100%" x2="100%" y2="0%">${edgeIridStops}</linearGradient>
+        <linearGradient id="${uid}_glint" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#38BDF8" stop-opacity="0"/>
+          <stop offset="46%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+          <stop offset="100%" stop-color="#C4B5FD" stop-opacity="0"/>
+        </linearGradient>
+        <clipPath id="${uid}_frontClip"><path d="M174 612 C148 524 206 434 322 398 C442 360 546 396 632 320 C698 262 742 208 796 234 C858 264 892 372 854 486 C818 594 716 670 584 666 C458 662 376 648 268 712 C218 742 188 698 174 612 Z"/></clipPath>
+        <clipPath id="${uid}_midClip"><path d="M710 278 C836 398 872 586 774 716 C680 842 496 876 352 814 L228 858 C206 866 186 846 196 824 L236 694 C346 676 482 640 578 560 C658 494 686 394 710 278 Z"/></clipPath>
+      </defs>
+      <g filter="url(#${uid}_shadow)" transform="translate(-121.64,-134.04) scale(1.24)">
+        <g class="ml-back">
+          <path d="M174 612 C122 480 168 318 292 238 C418 156 598 172 710 278 C758 326 788 384 800 442 C728 374 608 354 502 404 C396 454 322 560 256 666 C226 714 190 658 174 612 Z" fill="url(#${uid}_back)" stroke="${isQD ? '#94A3B8' : '#E0E7FF'}" stroke-width="4.5" stroke-opacity="${isQD ? '0.42' : '0.54'}"/>
+          <path d="M174 612 C122 480 168 318 292 238 C418 156 598 172 710 278 C758 326 788 384 800 442 C728 374 608 354 502 404 C396 454 322 560 256 666 C226 714 190 658 174 612 Z" fill="url(#${uid}_backGlow)"/>
+          <path d="M300 254 C418 180 580 192 686 284" fill="none" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-opacity="${isQD ? '0.32' : '0.58'}"/>
+        </g>
+        <g class="ml-mid">
+          <path d="M710 278 C836 398 872 586 774 716 C680 842 496 876 352 814 L228 858 C206 866 186 846 196 824 L236 694 C346 676 482 640 578 560 C658 494 686 394 710 278 Z" fill="url(#${uid}_mid)" stroke="${isQD ? '#94A3B8' : '#C7D2FE'}" stroke-width="4" stroke-opacity="${isQD ? '0.38' : '0.44'}"/>
+          <g clip-path="url(#${uid}_midClip)">
+            <path d="M276 784 C438 842 626 818 742 706" fill="none" stroke="${isQD ? '#CBD5E1' : '#A5F3FC'}" stroke-width="11" stroke-linecap="round" stroke-opacity="${isQD ? '0.30' : '0.38'}"/>
+          </g>
+        </g>
+        <g class="ml-front" filter="url(#${uid}_ao)">
+          <path d="M174 612 C148 524 206 434 322 398 C442 360 546 396 632 320 C698 262 742 208 796 234 C858 264 892 372 854 486 C818 594 716 670 584 666 C458 662 376 648 268 712 C218 742 188 698 174 612 Z" fill="url(#${uid}_front)"/>
+          <g clip-path="url(#${uid}_frontClip)">
+            <path d="M144 628 C174 476 318 366 504 366 C644 366 762 316 854 220 L904 464 C744 572 584 602 430 652 C320 688 232 744 170 750 Z" fill="url(#${uid}_caustic)" stroke="url(#${uid}_edgeIrid)" stroke-width="11"/>
+            <path d="M266 714 C424 588 612 496 836 428 L890 524 C684 644 532 716 368 770 Z" fill="#FFFFFF" fill-opacity="${isQD ? '0.16' : '0.30'}"/>
+            <path d="M230 526 C312 442 424 434 532 406 C634 380 720 314 786 280" fill="none" stroke="url(#${uid}_sheen)" stroke-width="24" stroke-linecap="round"/>
+            ${isQ ? `<g id="quartz-glint"><rect x="250" y="160" width="220" height="660" transform="skewX(-24)" fill="url(#${uid}_glint)" opacity="0.28"/></g>` : ''}
+            <path d="M848 480 C814 584 718 658 588 660" fill="none" stroke="#FFFFFF" stroke-width="7.5" stroke-linecap="round" stroke-opacity="${isQD ? '0.42' : '0.90'}"/>
+            <path d="M202 576 C196 508 244 442 332 412 C436 378 538 408 624 336" fill="none" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" stroke-opacity="${isQD ? '0.36' : '0.74'}"/>
+          </g>
+          <path d="M174 612 C148 524 206 434 322 398 C442 360 546 396 632 320 C698 262 742 208 796 234 C858 264 892 372 854 486 C818 594 716 670 584 666 C458 662 376 648 268 712 C218 742 188 698 174 612 Z" fill="none" stroke="url(#${uid}_rim)" stroke-width="7"/>
+        </g>
+      </g>
+    </svg>`;
+  }
+
+  function buildPartedArcs(isDark) {
+    const cL = isDark ? '#7DD3FC' : '#38BDF8';
+    const cR = isDark ? '#A5B4FC' : '#4F46E5';
+    const op = isDark ? '0.68' : '0.52';
+    return `<svg class="off-dual-arc" viewBox="0 0 184 24" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="off_ol" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="${cL}" stop-opacity="0"/>
+          <stop offset="100%" stop-color="${cL}" stop-opacity="${op}"/>
+        </linearGradient>
+        <linearGradient id="off_or" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="${cR}" stop-opacity="${op}"/>
+          <stop offset="100%" stop-color="#C4B5FD" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <path class="off-arc-l" d="M14 8 C38 14.5 62 16.5 79 16.5" stroke="url(#off_ol)" stroke-width="1.85" stroke-linecap="round"/>
+      <path class="off-arc-r" d="M105 16.5 C122 16.5 146 14.5 170 8" stroke="url(#off_or)" stroke-width="1.85" stroke-linecap="round"/>
+      <path class="off-arc-l" d="M38 16.5 C53 20.5 67 22 81 22" stroke="url(#off_ol)" stroke-width="1.2" stroke-linecap="round" opacity="0.58"/>
+      <path class="off-arc-r" d="M103 22 C117 22 131 20.5 146 16.5" stroke="url(#off_or)" stroke-width="1.2" stroke-linecap="round" opacity="0.58"/>
+    </svg>`;
+  }
+
+  function renderThemeVisuals() {
+    const isDark = darkMq.matches;
+    document.getElementById('quartz-mount').innerHTML = buildCrystal('off_q', isDark ? 'quartz-dark' : 'quartz-light');
+    document.getElementById('arc-mount').innerHTML = buildPartedArcs(isDark);
+  }
+
+  document.getElementById('color-mount').innerHTML = buildCrystal('off_c', 'live');
+  renderThemeVisuals();
+  darkMq.addEventListener('change', renderThemeVisuals);
+
+  const stage = document.getElementById('crystal-stage');
+  const btn = document.getElementById('retry-btn');
+  const statusEl = document.getElementById('offline-status');
+  const reducedMq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let motionPref = window.__fmessMotion || '';
+  if (!motionPref) {
+    try { motionPref = localStorage.getItem('messa.motion') || ''; } catch {}
+  }
+  if (motionPref === 'on' || motionPref === 'off') {
+    document.documentElement.dataset.fmessMotion = motionPref;
+  }
+  const isReducedMotion = () =>
+    motionPref === 'off' || (motionPref !== 'on' && reducedMq.matches);
+
+  if (window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    document.addEventListener('pointermove', (e) => {
+      if (isReducedMotion() || document.body.dataset.state !== 'idle') return;
+      const nx = (e.clientX / window.innerWidth - 0.5) * 2;
+      const ny = (e.clientY / window.innerHeight - 0.5) * 2;
+      stage.style.transform = `rotateX(${(-ny * 5.2).toFixed(2)}deg) rotateY(${(nx * 5.8).toFixed(2)}deg) translate3d(${(nx * 2.0).toFixed(2)}px, ${(ny * 1.6).toFixed(2)}px, 0)`;
+      const glint = document.getElementById('quartz-glint');
+      if (glint) glint.style.transform = `translateX(${(nx * 160).toFixed(1)}px)`;
+    });
+    document.addEventListener('pointerleave', () => {
+      stage.style.transform = '';
+      const glint = document.getElementById('quartz-glint');
+      if (glint) glint.style.transform = '';
+    });
+  }
+
+  btn.addEventListener('pointerenter', () => document.body.setAttribute('data-hover-retry', 'true'));
+  btn.addEventListener('pointerleave', () => document.body.removeAttribute('data-hover-retry'));
+
+  const attemptRetry = () => {
+    if (document.body.dataset.state === 'checking') return;
+    document.body.dataset.state = 'checking';
+    document.body.removeAttribute('data-ripple');
+    btn.disabled = true;
+    statusEl.dataset.visible = 'false';
+
+    setTimeout(() => {
+      if (navigator.onLine) {
+        document.body.dataset.state = 'connected';
+        setTimeout(() => {
+          const isTauriAppOrigin = /(^|\.)tauri\.localhost$|^tauri:$/.test(
+            location.hostname || location.protocol,
+          );
+          if (isTauriAppOrigin && window.__TAURI_INTERNALS__?.invoke) {
+            window.__TAURI_INTERNALS__
+              .invoke('menu_shortcut', { id: 'messages' })
+              .catch(() => location.reload());
+          } else {
+            location.reload();
+          }
+        }, 320);
+      } else {
+        document.body.dataset.state = 'idle';
+        btn.disabled = false;
+        document.body.setAttribute('data-ripple', 'true');
+        statusEl.dataset.visible = 'true';
+        setTimeout(() => document.body.removeAttribute('data-ripple'), 520);
+      }
+    }, 650);
+  };
+
+  btn.addEventListener('click', attemptRetry);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !btn.disabled) attemptRetry();
+  });
+})();
+</script>
 </body>
 </html>

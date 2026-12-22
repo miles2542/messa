@@ -321,8 +321,11 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       color: var(--secondary-text, #65676b);
       flex: none;
     }
+    html[data-fmess-motion="off"] #${ID_ACCOUNT_MENU},
+    html[data-fmess-motion="off"] #${ID_ACCOUNT_MENU} * { transition-duration: 0.01ms !important; }
     @media (prefers-reduced-motion: reduce) {
-      #${ID_ACCOUNT_MENU}, #${ID_ACCOUNT_MENU} * { transition-duration: 0.01ms !important; }
+      html:not([data-fmess-motion="on"]) #${ID_ACCOUNT_MENU},
+      html:not([data-fmess-motion="on"]) #${ID_ACCOUNT_MENU} * { transition-duration: 0.01ms !important; }
     }
   `;
   rt.withRoot((root) => root.append(accountStyle));

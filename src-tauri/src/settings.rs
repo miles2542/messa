@@ -67,6 +67,9 @@ pub struct Settings {
     pub pinned_chats: BTreeMap<String, AccountPinnedChats>,
     /// Messa's own language, "en" or "vi"; none follows the system (i18n.rs).
     pub language: Option<String>,
+    /// Messa's own motion preference, "on" (always animate) or "off" (always
+    /// reduce); none follows the system's reduced-motion setting.
+    pub motion: Option<String>,
 }
 
 /// In CSS pixels. Set by the page (set_pane_widths), not the Settings window.
@@ -232,6 +235,7 @@ impl Default for Settings {
             show_pinned_chats: false,
             pinned_chats: BTreeMap::new(),
             language: None,
+            motion: None,
         }
     }
 }
@@ -647,6 +651,7 @@ pub fn page_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> Str
         "showPinnedChats": settings.show_pinned_chats,
         // For the notifications the page writes itself.
         "lang": Lang::from_setting(settings.language.as_deref()),
+        "motion": settings.motion,
     })
     .to_string()
 }
@@ -663,6 +668,7 @@ pub fn popup_page_settings(settings: &Settings) -> String {
         "paneWidths": settings.pane_widths,
         "showPinnedChats": settings.show_pinned_chats,
         "lang": Lang::from_setting(settings.language.as_deref()),
+        "motion": settings.motion,
     })
     .to_string()
 }
@@ -686,6 +692,9 @@ fn build_settings_patch_json(
     }
     if next.spell_check != previous.spell_check {
         patch.insert("spellCheck".into(), serde_json::json!(next.spell_check));
+    }
+    if next.motion != previous.motion {
+        patch.insert("motion".into(), serde_json::json!(next.motion));
     }
     if language_changed {
         patch.insert(

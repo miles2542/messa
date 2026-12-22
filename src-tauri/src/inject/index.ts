@@ -64,6 +64,16 @@ function boot(): void {
   rt.installDebugInstrumentation();
 
   const settings: FMessSettings = rt.win.__fmessSettings ?? {};
+  const applyMotionPref = (motion: FMessSettings['motion']): void => {
+    rt.withRoot((root) => {
+      if (motion === 'on' || motion === 'off') {
+        root.setAttribute('data-fmess-motion', motion);
+      } else {
+        root.removeAttribute('data-fmess-motion');
+      }
+    });
+  };
+  applyMotionPref(settings.motion);
   const showPinnedChats = readInitialShowPinned(settings);
   rt.setLocale(settings.lang);
 
@@ -306,6 +316,7 @@ function boot(): void {
     }
     if ('blockTyping' in next) privacy.setBlockTyping(Boolean(next.blockTyping));
     if ('lang' in next) rt.setLocale(next.lang);
+    if ('motion' in next) applyMotionPref(next.motion);
     if ('hideAvatars' in next) {
       privacy.setHideAvatars(Boolean(next.hideAvatars));
       mruSwitcher.syncPrivacy();
