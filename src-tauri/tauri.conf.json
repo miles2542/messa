@@ -16,8 +16,8 @@
     "active": true,
     "targets": "all",
     "category": "SocialNetworking",
-    "shortDescription": "Unofficial desktop app for Messenger on the web",
-    "longDescription": "Messa wraps Messenger on the web in a small native window with notifications, an unread badge and a tray icon. Based on fMess. Not affiliated with Meta.",
+    "shortDescription": "A snappy, lightweight Windows app for Messenger with a few useful extras.",
+    "longDescription": "Messa is a snappy, lightweight Windows WebView2 app for Messenger on the web, with thoughtful extras like pinned chats, keyboard navigation, privacy toggles, and custom themes. Based on fMess (MIT). Not affiliated with Meta.",
     "copyright": "© 2026 Messa & fMess contributors. Messenger is a trademark of Meta Platforms, Inc.",
     "icon": [
       "icons/32x32.png",

@@ -54,7 +54,7 @@ export function installSplash(rt: Runtime, deps: SplashDeps): SplashHandle {
       inset: 0;
       width: 40%;
       border-radius: 2px;
-      background: #ff6a13;
+      background: linear-gradient(90deg, #38BDF8, #4F46E5, #C4B5FD);
       animation: fmess-slide 1.1s ease-in-out infinite;
     }
     @keyframes fmess-breathe { 50% { transform: scale(0.95); } }

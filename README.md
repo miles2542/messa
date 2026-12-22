@@ -1,22 +1,27 @@
-# Messa
+<p align="center">
+  <img src="branding/icon-1024.svg" width="96" alt="Messa">
+</p>
 
-A Windows-focused unofficial desktop client for Messenger on the web (`https://www.facebook.com/messages/`), forked from [toanbku/fmess](https://github.com/toanbku/fmess) under the MIT License.
+<h1 align="center">Messa</h1>
 
-> Icons and visual branding assets are still a work in progress.
+<p align="center">
+  A snappy, lightweight Windows app for Messenger with a few useful extras.<br>
+  <a href="README.vi.md">Tiếng Việt</a>
+</p>
+
+Messa wraps `https://www.facebook.com/messages/` in a dedicated Windows WebView2 window built with Tauri v2, forked from [toanbku/fmess](https://github.com/toanbku/fmess) under the MIT License.
 
 ## Features
 
-- **Pinned chats (opt-in).** Displays server-synced mobile pins and per-account local pins at the top of the chat list.
-- **Just your chats.** Opens Messenger in a dedicated WebView2 window without the Facebook feed or top bar.
-- **Block Typing & Redact mode.** Privacy controls toggled from Settings.
-- **Themes & fonts.** Built-in Zalo, WhatsApp, and Teams themes, plus custom `.css` themes (supports both `/* fMess theme` and `/* Messa theme` headers) and local `.ttf`/`.otf` fonts.
-- **Messenger settings in one place.** Syncs sounds, Do Not Disturb, dark mode, and active status alongside Messa's own settings.
-- **Keyboard shortcuts & tray.** Unread badge on the taskbar, close-to-tray support, and quick navigation shortcuts (`Ctrl+K`, `Ctrl+N`, `Ctrl+1`–`9`, `Ctrl+,`).
-- **Small footprint.** Uses the system WebView2 runtime instead of bundling Chromium.
+- **Focused chat window.** Opens Messenger directly without the Facebook News Feed, Reels, or top navigation chrome.
+- **Pinned chats.** Surfaces server-synced mobile pins and per-account local pins at the top of your chat list.
+- **Privacy controls.** Toggle Block Typing, Hide Avatars, and Redact Mode directly from Settings.
+- **Themes & custom fonts.** Built-in Zalo, WhatsApp, and Teams themes (with matching badged app icons), custom `.css` themes (supporting both `/* Messa theme` and `/* fMess theme` headers), and local `.ttf`/`.otf` fonts.
+- **Unified Messenger preferences.** Syncs notification sounds, Do Not Disturb, dark mode, and Active Status alongside Messa's own settings.
+- **Keyboard-first navigation & tray.** Taskbar unread badge, close-to-tray support, and fast shortcuts across chats and settings.
+- **Small footprint.** Uses Windows's built-in WebView2 runtime instead of bundling Chromium.
 
 ## Keyboard shortcuts
-
-On Windows and Linux, use `Ctrl` instead of `⌘`.
 
 | Shortcut | Action |
 |---|---|
@@ -30,36 +35,30 @@ On Windows and Linux, use `Ctrl` instead of `⌘`.
 
 ## Privacy
 
-Messa loads `facebook.com/messages` directly in the system webview. You sign in on Facebook's page; Messa never sees your password, has no server, and sends no analytics. The page only has access to the narrow Tauri command allowlist in `src-tauri/capabilities/messenger-web.json`.
+Messa loads `facebook.com/messages` directly in the system WebView2 runtime. You sign in on Facebook's own page; Messa never sees your password, runs no backend server, and sends no analytics. The webview only has access to the narrow Tauri command allowlist in `src-tauri/capabilities/messenger-web.json`.
 
 ## Build from source
 
-You need Rust (stable), Node.js, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
+Requires Windows 10/11, Rust (stable), Node.js, pnpm, and the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
-cargo build --manifest-path src-tauri/Cargo.toml
+pnpm install
+pnpm tauri dev
 ```
 
-For development with npm/Tauri CLI:
+Build and run the full automated test suite:
 
 ```sh
-npm install
-npm run tauri dev
-```
-
-Run tests:
-
-```sh
-cargo test --manifest-path src-tauri/Cargo.toml
+node tests/run-all.mjs
 ```
 
 ## Themes
 
-A theme is a single `.css` file added in **Settings › Theme › Add…**. Start from [`themes/starter/starter.css`](themes/starter/starter.css) or see [`themes/README.md`](themes/README.md).
+A theme is a single `.css` file added in **Settings › Theme › Add…**. Start from [`themes/starter/starter.css`](themes/starter/starter.css) or read [`themes/README.md`](themes/README.md).
 
 ## How it works
 
-The main window loads `facebook.com/messages` directly. At build time, `src-tauri/build.rs` concatenates `src-tauri/src/inject/*.js` into one script injected before page scripts load. It styles the page through Facebook's CSS variables, adds shortcuts and settings, handles notifications and badges, and exposes optional theme hooks. Internal JS/CSS hook names (`window.__fmess*`, `data-fmess-*`, `fmess://close-window`) are retained for compatibility with existing themes and scripts.
+The main window loads `facebook.com/messages` directly. At build time, `src-tauri/build.rs` runs `scripts/build-inject.mjs` (`esbuild`) to bundle the TypeScript modules under `src-tauri/src/inject/` into a single script injected before page scripts load. It styles the page through Facebook's CSS variables, adds keyboard shortcuts, pinned chats, and settings sync, handles native notifications and badges, and exposes optional theme hooks. Legacy internal hook names (`window.__fmess*`, `data-fmess-*`, `--fmess-*`) are kept intact for compatibility with existing themes and scripts.
 
 ## Credits
 
