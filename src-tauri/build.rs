@@ -84,6 +84,7 @@ fn main() {
             "open_messenger_preferences",
             "test_notification",
             "open_settings",
+            "close_settings",
             "list_themes",
             "add_theme",
             "remove_theme",
@@ -94,7 +95,9 @@ fn main() {
             "reset_app_icon",
             "show_download",
             "restart_for_stuck_chats",
+            "get_update_status",
             "check_for_updates",
+            "install_update",
         ]),
     ))
     .expect("failed to run tauri-build");

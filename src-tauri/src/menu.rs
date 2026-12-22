@@ -164,7 +164,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, id: &str) {
             }
         }
         SETTINGS => webview::open_settings_window(app),
-        CHECK_FOR_UPDATES => update::check_now(app),
+        CHECK_FOR_UPDATES => update::check_from_tray(app),
         ABOUT => about::show(app),
         ZOOM_IN => settings::zoom_by(app, 1),
         ZOOM_OUT => settings::zoom_by(app, -1),

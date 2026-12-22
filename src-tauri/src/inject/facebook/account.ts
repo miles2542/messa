@@ -134,6 +134,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
   const accountStyle = doc.createElement('style');
   accountStyle.textContent = `
     #${ID_ACCOUNT} {
+      position: relative;
       flex: none;
       width: 32px;
       height: 32px;
@@ -145,6 +146,18 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       font: 600 15px/32px system-ui, -apple-system, sans-serif;
       text-align: center;
       cursor: pointer;
+    }
+    #${ID_ACCOUNT}[data-update-available="1"]::after {
+      content: '';
+      position: absolute;
+      top: -1px;
+      right: -1px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #38bdf8, #4f46e5);
+      box-shadow: 0 0 0 2px var(--surface-background, var(--web-wash, #ffffff));
+      pointer-events: none;
     }
     #${ID_ACCOUNT}:hover { filter: brightness(0.9); }
     #${ID_ACCOUNT}:focus-visible { outline: 2px solid #4f46e5; outline-offset: 2px; }
@@ -303,6 +316,20 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       line-height: 1.25;
       margin-top: 1px;
     }
+    .mm-item-sub-update {
+      color: var(--mm-accent);
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .mm-update-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex: none;
+      background: linear-gradient(135deg, #38bdf8, #4f46e5);
+    }
     .mm-kbd {
       font-size: 11.5px;
       font-weight: 500;
@@ -438,6 +465,23 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
   let lastAnchor: HTMLElement | null = null;
   let customizing = false;
   let visibleToggles: ToggleId[] = readVisibleToggleIds();
+  let updateAvailableVersion: string | null = null;
+
+  const syncUpdateDot = (): void => {
+    const btn = cachedButton?.isConnected ? cachedButton : doc.getElementById(ID_ACCOUNT);
+    if (!btn) return;
+    if (updateAvailableVersion) {
+      btn.dataset.updateAvailable = '1';
+    } else {
+      delete btn.dataset.updateAvailable;
+    }
+  };
+
+  win.__messaSetUpdateAvailable = (version: string | null) => {
+    updateAvailableVersion = version ? String(version).trim() || null : null;
+    syncUpdateDot();
+    if (menuOpen) renderMenu();
+  };
 
   const toggleState = (id: ToggleId): boolean => {
     const q = deps.quickToggles;
@@ -599,8 +643,19 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     const settingsTitle = doc.createElement('span');
     settingsTitle.textContent = rt.say('Messa settings', 'Cài đặt Messa');
     const settingsSub = doc.createElement('span');
-    settingsSub.className = 'mm-item-sub';
-    settingsSub.textContent = rt.say('Themes, privacy, updates', 'Giao diện, riêng tư, cập nhật');
+    if (updateAvailableVersion) {
+      const ver = `v${updateAvailableVersion.replace(/^v/i, '')}`;
+      settingsSub.className = 'mm-item-sub mm-item-sub-update';
+      const dot = doc.createElement('span');
+      dot.className = 'mm-update-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      const text = doc.createElement('span');
+      text.textContent = rt.say(`Update available (${ver})`, `Có bản cập nhật (${ver})`);
+      settingsSub.append(dot, text);
+    } else {
+      settingsSub.className = 'mm-item-sub';
+      settingsSub.textContent = rt.say('Themes, privacy, updates', 'Giao diện, riêng tư, cập nhật');
+    }
     settingsBody.append(settingsTitle, settingsSub);
     const kbd = doc.createElement('span');
     kbd.className = 'mm-kbd';
@@ -759,6 +814,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       button.style.backgroundImage = account.picture ? `url("${account.picture}")` : '';
       button.textContent = account.picture ? '' : account.initial;
     }
+    syncUpdateDot();
   };
 
   win.__fmessLogOut = () => {
