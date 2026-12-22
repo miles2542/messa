@@ -158,6 +158,16 @@ function safeUnlink(filePath) {
   }
 }
 
+const PS_TIMEOUT_MS = 30000;
+
+function runPowerShell(psScript, timeout = PS_TIMEOUT_MS) {
+  return execFileSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', psScript],
+    { encoding: 'utf8', windowsHide: true, timeout },
+  ).trim();
+}
+
 export function getProcessInfoMap(pids, { fresh = false } = {}) {
   const unique = [...new Set(pids.filter((p) => Number.isInteger(p) && p > 0))];
   const map = new Map();
@@ -190,20 +200,24 @@ export function getProcessInfoMap(pids, { fresh = false } = {}) {
   }
   if (toQuery.length === 0) return map;
 
-  const filter = toQuery.map((p) => `ProcessId=${p}`).join(' OR ');
+  // Query Win32 process handles directly via .NET instead of WMI/CIM (`Get-CimInstance`),
+  // which frequently stalls past timeout on cold Windows CI runners under parallel load.
+  const idList = toQuery.join(',');
   const psScript = [
-    `$procs = @(Get-CimInstance Win32_Process -Filter "${filter}" -ErrorAction SilentlyContinue |`,
-    '  ForEach-Object {',
-    '    $cd = if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString("o") } else { $null };',
-    '    @{ pid = [int]$_.ProcessId; createdAt = $cd; exe = $_.ExecutablePath }',
-    '  });',
-    'if ($procs.Count -eq 0) { "[]" } else { $procs | ConvertTo-Json -Compress }',
+    `$ids = @(${idList});`,
+    '$procs = @();',
+    'foreach ($id in $ids) {',
+    '  $p = $null;',
+    '  try {',
+    '    $p = [System.Diagnostics.Process]::GetProcessById($id);',
+    '    $cd = try { $p.StartTime.ToUniversalTime().ToString("o") } catch { $null };',
+    '    $exe = try { $p.MainModule.FileName } catch { $null };',
+    '    $procs += @{ pid = $id; createdAt = $cd; exe = $exe };',
+    '  } catch {} finally { if ($p) { $p.Dispose() } }',
+    '}',
+    'if ($procs.Count -eq 0) { "[]" } else { ConvertTo-Json -InputObject $procs -Compress }',
   ].join(' ');
-  const out = execFileSync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', psScript],
-    { encoding: 'utf8', windowsHide: true, timeout: 15000 },
-  ).trim();
+  const out = runPowerShell(psScript);
   const returned = new Set();
   if (out) {
     const parsed = JSON.parse(out);
@@ -260,6 +274,10 @@ export function isProfileInUse(profileDir) {
   const escapedMarker = marker.replace(/'/g, "''");
   const psScript = [
     `$marker = '${escapedMarker}';`,
+    'if ([System.Diagnostics.Process]::GetProcessesByName("msedgewebview2").Count -eq 0) {',
+    '  @{ inUse = $false; marker = $marker; processes = @() } | ConvertTo-Json -Compress -Depth 4;',
+    '  exit 0;',
+    '}',
     '$all = @(Get-CimInstance Win32_Process -Filter "Name=\'messa.exe\' OR Name=\'msedgewebview2.exe\'" -ErrorAction SilentlyContinue |',
     '  Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine);',
     '$parents = @{};',
@@ -272,11 +290,7 @@ export function isProfileInUse(profileDir) {
     '$procs = @($matched | ForEach-Object { @{ ProcessId = [int]$_.ProcessId; ExecutablePath = $_.ExecutablePath } });',
     '@{ inUse = ($procs.Count -gt 0 -or $parents.Count -gt 0); marker = $marker; processes = $procs } | ConvertTo-Json -Compress -Depth 4',
   ].join(' ');
-  const out = execFileSync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', psScript],
-    { encoding: 'utf8', windowsHide: true, timeout: 15000 },
-  ).trim();
+  const out = runPowerShell(psScript);
   if (!out) return { inUse: false, marker, processes: [] };
   const parsed = JSON.parse(out);
   return {
@@ -321,11 +335,7 @@ export function isLiveMessaRunning() {
     '}',
     '@{ held = $held; denied = $denied; mutex = $mutexName; processes = $procs } | ConvertTo-Json -Compress -Depth 4',
   ].join(' ');
-  const out = execFileSync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-Command', psScript],
-    { encoding: 'utf8', windowsHide: true, timeout: 15000 },
-  ).trim();
+  const out = runPowerShell(psScript);
   if (!out) return { held: false, denied: false, mutex: LIVE_MUTEX_NAME, processes: [] };
   const parsed = JSON.parse(out);
   return {
