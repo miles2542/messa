@@ -205,6 +205,7 @@ pub fn init_probe_profile() -> Option<&'static PathBuf> {
     PROBE_PROFILE.get().and_then(Option::as_ref)
 }
 
+#[cfg(windows)]
 pub fn probe_profile() -> Option<&'static PathBuf> {
     PROBE_PROFILE.get().and_then(Option::as_ref)
 }

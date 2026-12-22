@@ -19,11 +19,13 @@ use tauri::{AppHandle, LogicalSize, Manager, Runtime};
 
 #[cfg(windows)]
 pub use cdp::{apply_background_window, offscreen_window_origin, preflight_single_instance};
+#[cfg(windows)]
+pub use config::probe_profile;
 use config::{build_probe_start_js, exit_code_for_status, parse_probe_steps};
 pub use config::{
     init_probe_profile, is_background_window, is_probe_mode, log_navigation, loggable, no_inject,
-    observe_paint, probe_profile, proxy_url, write_report_atomic, ProbeConfig, ProbeReport,
-    ReadyMode, TargetWindow, PAINT_OBSERVER_SCRIPT,
+    observe_paint, proxy_url, write_report_atomic, ProbeConfig, ProbeReport, ReadyMode,
+    TargetWindow, PAINT_OBSERVER_SCRIPT,
 };
 
 const MAX_PAGE_ERRORS: usize = 200;
