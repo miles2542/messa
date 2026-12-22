@@ -183,8 +183,8 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
         // So the page is in its language from the first frame, before it
         // has asked for the settings.
         .initialization_script(format!("window.__fmessLang = {};", serde_json::json!(lang)))
-        .inner_size(640.0, 780.0)
-        .min_inner_size(560.0, 560.0)
+        .inner_size(820.0, 680.0)
+        .min_inner_size(640.0, 540.0)
         .resizable(true)
         .minimizable(false)
         .maximizable(false);
