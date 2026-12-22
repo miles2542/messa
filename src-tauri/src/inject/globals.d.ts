@@ -112,6 +112,7 @@ declare global {
     __fmessGatewaySockets?: () => Record<string, { open: boolean; worked: boolean; since: number }>;
     __fmessPinned?: FMessPinnedApi;
     __fmessApplySettings?: (next: Partial<FMessSettings>) => void;
+    __messaSetUpdateAvailable?: (version: string | null) => void;
     __d?: (name: string, deps: unknown, factory: (...args: unknown[]) => unknown, ...rest: unknown[]) => unknown;
     __TAURI_INTERNALS__?: TauriInternals;
     __messaTest?: Record<string, unknown>;

@@ -378,6 +378,50 @@
     flex: 0 0 auto;
     margin-left: auto;
   }
+  .update-notes {
+    border-radius: 8px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--separator);
+    padding: 10px 12px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+  }
+  .update-notes[hidden] { display: none; }
+  .update-notes-title {
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 6px;
+  }
+  .update-notes-body {
+    max-height: 148px;
+    overflow-y: auto;
+    padding-right: 4px;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .update-notes-body ul {
+    margin: 0;
+    padding-left: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .update-notes-body li {
+    overflow-wrap: break-word;
+  }
+  .update-notes-body li strong {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .update-notes-body p {
+    margin: 0 0 6px;
+    overflow-wrap: break-word;
+  }
+  .update-notes-body p:last-child { margin-bottom: 0; }
 
   /* Sections & rows */
   .section {
@@ -1089,6 +1133,10 @@
             <button type="button" class="btn-subtle" id="check-updates" data-i18n="checkNow">Check for updates</button>
           </div>
         </div>
+        <div class="update-notes" id="update-notes" hidden>
+          <div class="update-notes-title" id="update-notes-title">What's new</div>
+          <div class="update-notes-body" id="update-notes-body"></div>
+        </div>
       </header>
 
       <section class="section" id="sec-general" data-section>
@@ -1478,10 +1526,61 @@
   const updateStatus = document.getElementById('update-status');
   const updateProgress = document.getElementById('update-progress');
   const updateProgressFill = document.getElementById('update-progress-fill');
-  let updateBannerState = { state: 'idle', version: null, progress: null, message: null };
+  const updateNotes = document.getElementById('update-notes');
+  const updateNotesTitle = document.getElementById('update-notes-title');
+  const updateNotesBody = document.getElementById('update-notes-body');
+  let updateBannerState = {
+    state: 'idle',
+    version: null,
+    progress: null,
+    message: null,
+    notes: null,
+    error: null,
+    portable: false,
+  };
+
+  function appendFormattedInline(parent, text) {
+    const parts = String(text).split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+    for (const part of parts) {
+      if (!part) continue;
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+        const strong = document.createElement('strong');
+        strong.textContent = part.slice(2, -2);
+        parent.append(strong);
+      } else if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+        const code = document.createElement('code');
+        code.textContent = part.slice(1, -1);
+        parent.append(code);
+      } else {
+        parent.append(document.createTextNode(part));
+      }
+    }
+  }
+
+  function renderReleaseNotes(notesText) {
+    updateNotesBody.replaceChildren();
+    const lines = String(notesText || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    let list = null;
+    for (const line of lines) {
+      if (line.startsWith('- ') || line.startsWith('* ')) {
+        if (!list) {
+          list = document.createElement('ul');
+          updateNotesBody.append(list);
+        }
+        const li = document.createElement('li');
+        appendFormattedInline(li, line.slice(2));
+        list.append(li);
+      } else {
+        list = null;
+        const p = document.createElement('p');
+        appendFormattedInline(p, line);
+        updateNotesBody.append(p);
+      }
+    }
+  }
 
   function renderUpdateBanner() {
-    const { state, version, progress, message } = updateBannerState;
+    const { state, version, progress, message, notes, error, portable } = updateBannerState;
     brandHeader.dataset.updateState = state;
     const ver = version ? `v${String(version).replace(/^v/i, '')}` : '';
     const pct = typeof progress === 'number' && Number.isFinite(progress)
@@ -1493,6 +1592,7 @@
     let btnClass = 'btn-subtle';
     let btnDisabled = false;
     let showProgress = false;
+    let showNotes = false;
 
     if (state === 'idle') {
       statusText ??= say('Automatic updates enabled', 'Tự động cập nhật đang bật');
@@ -1506,8 +1606,11 @@
       statusText ??= ver
         ? say(`Messa ${ver} is available`, `Đã có Messa ${ver}`)
         : say('A new update is available', 'Đã có bản cập nhật mới');
-      btnLabel = say('Install & restart', 'Cài & khởi động lại');
+      btnLabel = portable
+        ? say('Download', 'Tải về')
+        : say('Install & restart', 'Cài & khởi động lại');
       btnClass = 'btn-primary';
+      showNotes = Boolean(notes && String(notes).trim());
     } else if (state === 'downloading') {
       const pctText = pct !== null ? ` (${pct}%)` : '';
       statusText ??= ver
@@ -1523,7 +1626,9 @@
       btnLabel = say('Restart to update', 'Khởi động lại để cập nhật');
       btnClass = 'btn-primary';
     } else if (state === 'error') {
-      statusText ??= say("Couldn't check for updates", 'Không kiểm tra được cập nhật');
+      statusText ??= error
+        ? say(`Couldn't check for updates: ${error}`, `Không kiểm tra được cập nhật: ${error}`)
+        : say("Couldn't check for updates", 'Không kiểm tra được cập nhật');
       btnLabel = say('Try again', 'Thử lại');
     }
 
@@ -1535,6 +1640,13 @@
     if (showProgress) {
       updateProgressFill.style.width = `${pct ?? 35}%`;
     }
+    updateNotesTitle.textContent = say("What's new", 'Có gì mới');
+    updateNotes.hidden = !showNotes;
+    if (showNotes) {
+      renderReleaseNotes(notes);
+    } else {
+      updateNotesBody.replaceChildren();
+    }
   }
 
   function setUpdateBanner(state, opts = {}) {
@@ -1543,10 +1655,24 @@
       version: opts.version ?? null,
       progress: opts.progress ?? null,
       message: opts.message ?? null,
+      notes: opts.notes ?? null,
+      error: opts.error ?? null,
+      portable: Boolean(opts.portable),
     };
     renderUpdateBanner();
   }
+  function applyUpdateStatus(snap) {
+    if (!snap || typeof snap !== 'object') return;
+    setUpdateBanner(snap.state || 'idle', {
+      version: snap.version ?? null,
+      progress: snap.progress ?? null,
+      notes: snap.notes ?? null,
+      error: snap.error ?? null,
+      portable: Boolean(snap.portable),
+    });
+  }
   window.__messaSetUpdateState = setUpdateBanner;
+  window.__messaApplyUpdateStatus = applyUpdateStatus;
 
   const english = new Map();
   const englishLabels = new Map();
@@ -1822,7 +1948,7 @@
 
   /* Ctrl-held shortcut hint reveal */
   const setCtrlHeld = (on) => document.body.classList.toggle('ctrl-held', on);
-  window.__messaCloseSettings = () => invoke('close_settings').catch(() => window.close());
+  window.__messaCloseSettings = () => invoke('close_settings');
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Control') setCtrlHeld(true);
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -1844,8 +1970,17 @@
         filterSettings();
         return;
       }
+      if (
+        document.activeElement &&
+        document.activeElement !== searchInput &&
+        (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')
+      ) {
+        e.preventDefault();
+        document.activeElement.blur();
+        return;
+      }
       e.preventDefault();
-      window.__messaCloseSettings();
+      window.__messaCloseSettings().catch((err) => showError(err));
       return;
     }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && /^[1-6]$/.test(e.key)) {
@@ -2256,17 +2391,25 @@
     document.getElementById('version').textContent = `v${version}`;
   }, () => {});
   renderUpdateBanner();
+  invoke('get_update_status').then(applyUpdateStatus, () => {});
 
   updateBtn.addEventListener('click', async () => {
+    const { state } = updateBannerState;
+    if (state === 'available' || state === 'ready') {
+      try {
+        const snap = await invoke('install_update');
+        applyUpdateStatus(snap);
+      } catch (err) {
+        setUpdateBanner('error', { error: String(err) });
+      }
+      return;
+    }
     setUpdateBanner('checking');
     try {
-      await invoke('check_for_updates');
-      setUpdateBanner('up-to-date', {
-        message: say('Update check started', 'Đã bắt đầu kiểm tra cập nhật'),
-      });
+      const snap = await invoke('check_for_updates');
+      applyUpdateStatus(snap);
     } catch (err) {
-      setUpdateBanner('error');
-      showError(err);
+      setUpdateBanner('error', { error: String(err) });
     }
   });
   const refresh = () => {

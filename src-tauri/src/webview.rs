@@ -34,6 +34,8 @@ const BASE_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartS
 
 const SPLASH_DARK: tauri::window::Color = tauri::window::Color(28, 28, 29, 255);
 const SPLASH_LIGHT: tauri::window::Color = tauri::window::Color(255, 255, 255, 255);
+const SETTINGS_SHELL_DARK: tauri::window::Color = tauri::window::Color(19, 21, 28, 255);
+const SETTINGS_SHELL_LIGHT: tauri::window::Color = tauri::window::Color(234, 237, 244, 255);
 
 /// Whether a page has started to arrive in the main window.
 static PAGE_ARRIVED: AtomicBool = AtomicBool::new(false);
@@ -96,13 +98,13 @@ pub fn create_main_window<R: Runtime>(
                         window.app_handle(),
                         settings.theme.as_deref(),
                     ) != init_custom_theme_stamp;
-                    if settings::generation() == init_gen && !theme_file_changed {
-                        return;
+                    if settings::generation() != init_gen || theme_file_changed {
+                        let _ = window.eval(settings::page_settings_script(
+                            window.app_handle(),
+                            &settings,
+                        ));
                     }
-                    let _ = window.eval(settings::page_settings_script(
-                        window.app_handle(),
-                        &settings,
-                    ));
+                    crate::update::sync_main_window(window.app_handle());
                 }
             });
     #[cfg(debug_assertions)]
@@ -174,8 +176,65 @@ pub fn focus_main_after_settings_close<R: Runtime>(app: &AppHandle<R>) {
 #[tauri::command]
 pub fn close_settings<R: Runtime>(app: AppHandle<R>) {
     focus_main_after_settings_close(&app);
-    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
-        let _ = window.close();
+    // Close asynchronously off the IPC callback so WebView2 never tears down its
+    // own message handler synchronously and leaves a blank white HWND behind.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
+            let _ = window.close();
+        }
+    });
+}
+
+/// Applies Windows 11 DWM caption, border, and title text colors matching
+/// `ui/settings.html`'s `--shell` surface so the Settings window frame blends
+/// cleanly with Messa's light/dark theme. Silently ignored on Windows 10.
+#[cfg(windows)]
+pub fn apply_settings_chrome_hwnd(hwnd: *mut core::ffi::c_void, dark: bool) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
+    };
+
+    // Win32 COLORREF is 0x00BBGGRR:
+    // Dark:  shell #13151c, border #2c303d, text #f1f3f9
+    // Light: shell #eaedf4, border #d0d5e0, text #14161f
+    let use_dark: i32 = if dark { 1 } else { 0 };
+    let caption: u32 = if dark { 0x001c_1513 } else { 0x00f4_edea };
+    let border: u32 = if dark { 0x003d_302c } else { 0x00e0_d5d0 };
+    let text: u32 = if dark { 0x00f9_f3f1 } else { 0x001f_1614 };
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            (&use_dark as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CAPTION_COLOR as u32,
+            (&caption as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR as u32,
+            (&border as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TEXT_COLOR as u32,
+            (&text as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+}
+
+#[cfg(windows)]
+pub fn apply_settings_chrome<R: Runtime>(window: &tauri::Window<R>) {
+    if let Ok(hwnd) = window.hwnd() {
+        apply_settings_chrome_hwnd(hwnd.0, matches!(window.theme(), Ok(tauri::Theme::Dark)));
     }
 }
 
@@ -218,6 +277,19 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
         .resizable(true)
         .minimizable(false)
         .maximizable(false);
+        let effective_theme =
+            settings::messenger_theme(settings::current(&app).messenger_dark_mode.as_deref())
+                .or_else(|| {
+                    app.get_webview_window(MAIN_WINDOW)
+                        .and_then(|w| w.theme().ok())
+                });
+        if let Some(theme) = effective_theme {
+            builder = builder.background_color(if matches!(theme, tauri::Theme::Dark) {
+                SETTINGS_SHELL_DARK
+            } else {
+                SETTINGS_SHELL_LIGHT
+            });
+        }
         #[cfg(debug_assertions)]
         if background_probe {
             let (ox, oy) = crate::probe::offscreen_window_origin();
@@ -235,6 +307,13 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
                 #[cfg(debug_assertions)]
                 if background_probe {
                     crate::probe::apply_background_window(&window);
+                }
+                #[cfg(windows)]
+                if let Ok(hwnd) = window.hwnd() {
+                    apply_settings_chrome_hwnd(
+                        hwnd.0,
+                        matches!(window.theme(), Ok(tauri::Theme::Dark)),
+                    );
                 }
                 icon::apply_to(&window);
             }

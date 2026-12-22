@@ -133,7 +133,9 @@ fn main() {
             icon::reset_app_icon,
             menu::menu_shortcut,
             recover::restart_for_stuck_chats,
+            update::get_update_status,
             update::check_for_updates,
+            update::install_update,
         ])
         .on_menu_event(menu::handle)
         .setup(move |app| {
@@ -181,6 +183,10 @@ fn main() {
             }
             WindowEvent::Destroyed if window.label() == webview::SETTINGS_WINDOW => {
                 webview::focus_main_after_settings_close(window.app_handle());
+            }
+            WindowEvent::ThemeChanged(_) if window.label() == webview::SETTINGS_WINDOW => {
+                #[cfg(windows)]
+                webview::apply_settings_chrome(window);
             }
             WindowEvent::Destroyed if window.label().starts_with(webview::POPUP_PREFIX) => {
                 let app = window.app_handle();

@@ -20,16 +20,23 @@ const bar = header?.querySelector('.brand-update-bar');
 const statusEl = document.getElementById('update-status');
 const btn = document.getElementById('check-updates');
 const progress = document.getElementById('update-progress');
-assert(header && bar && statusEl && btn && progress, 'brand/update banner elements missing');
+const notesBox = document.getElementById('update-notes');
+const notesBody = document.getElementById('update-notes-body');
+assert(header && bar && statusEl && btn && progress && notesBox && notesBody, 'brand/update banner elements missing');
 
+// Verify get_update_status IPC is permitted and returns a valid snapshot.
+const liveStatus = await window.__TAURI_INTERNALS__.invoke('get_update_status');
+assert(liveStatus && typeof liveStatus.state === 'string', `unexpected get_update_status payload: ${JSON.stringify(liveStatus)}`);
+
+const sampleNotes = '- **Faster switching:** Jump between recent chats.\n- **Cleaner updates:** Progress and notes stay inside Settings.';
 const states = [
   ['idle', {}],
   ['checking', {}],
   ['up-to-date', {}],
-  ['available', { version: '0.2.0' }],
-  ['downloading', { version: '0.2.0', progress: 64 }],
-  ['ready', { version: '0.2.0' }],
-  ['error', {}],
+  ['available', { version: '26.12.1', notes: sampleNotes }],
+  ['downloading', { version: '26.12.1', progress: 64 }],
+  ['ready', { version: '26.12.1' }],
+  ['error', { error: 'Network unavailable' }],
 ];
 
 const checkedStates = [];
@@ -38,6 +45,12 @@ for (const [state, opts] of states) {
   await sleep(30);
   assert(header.dataset.updateState === state, `expected data-update-state=${state}, got ${header.dataset.updateState}`);
   assert(progress.hidden === (state !== 'downloading'), `progress visibility mismatch in state=${state}`);
+  assert(notesBox.hidden === (state !== 'available'), `notes visibility mismatch in state=${state}`);
+  if (state === 'available') {
+    assert(notesBody.querySelectorAll('li').length === 2, 'expected 2 rendered release-note bullets');
+    const nr = notesBody.getBoundingClientRect();
+    assert(nr.height <= 152, `notes body exceeded max-height (${nr.height})`);
+  }
   const hr = header.getBoundingClientRect();
   const br = btn.getBoundingClientRect();
   const sr = statusEl.getBoundingClientRect();
@@ -52,7 +65,7 @@ await sleep(30);
 
 // Escape precedence checks:
 // Wrap window.__messaCloseSettings so we can assert close_settings is NOT called
-// for IME / search-clear / dropdown-close, and IS called on the final Escape
+// for IME / search-clear / dropdown-close / text-input-blur, and IS called on the final Escape
 // (deferring the actual window teardown so probe/mod.rs reads our return value first).
 let closeSettingsCalls = 0;
 const origClose = window.__messaCloseSettings;
@@ -60,8 +73,9 @@ assert(typeof origClose === 'function', '__messaCloseSettings missing');
 window.__messaCloseSettings = function () {
   closeSettingsCalls += 1;
   setTimeout(() => {
-    origClose();
+    origClose().catch((err) => { console.error('close_settings failed:', err); });
   }, 500);
+  return Promise.resolve();
 };
 
 // 1. IME composition Escape must NOT clear search or close window.
