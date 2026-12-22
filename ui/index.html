@@ -613,6 +613,7 @@
 
   btn.addEventListener('click', attemptRetry);
   window.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !btn.disabled) attemptRetry();
   });
 })();

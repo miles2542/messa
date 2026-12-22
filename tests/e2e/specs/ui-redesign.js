@@ -61,13 +61,64 @@ if (document.documentElement.hasAttribute('data-fmess-redact')) {
 redactRow.click();
 await t.sleep(80);
 
+// Customize mode retains keyboard focus on the toggled checkbox row.
+const custBtn = menu.querySelector('.mm-cust-btn');
+assert(custBtn, 'Customize button missing in account popup');
+custBtn.click();
+await t.sleep(60);
+const custCheck = menu.querySelector('[role="menuitemcheckbox"][data-toggle-id]');
+assert(custCheck, 'Customize toggle checkbox missing data-toggle-id');
+const toggleId = custCheck.getAttribute('data-toggle-id');
+custCheck.focus();
+custCheck.click();
+await t.sleep(60);
+assert(
+  document.activeElement?.getAttribute?.('data-toggle-id') === toggleId,
+  `Customize toggle lost keyboard focus (active=${document.activeElement?.tagName})`,
+);
+// Restore toggle and exit Customize mode.
+document.activeElement.click();
+await t.sleep(60);
+menu.querySelector('.mm-cust-btn')?.click();
+await t.sleep(60);
+
 // Escape closes menu and returns focus to #fmess-account.
 menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 await t.sleep(80);
 assert(menu.dataset.open === '0', 'Escape did not close account popup');
 assert(document.activeElement === accountBtn, 'Escape did not return focus to #fmess-account');
 
-// 3. Three-dot menu injection + clean teardown on reused [role="menu"] node.
+// 3. Left-sidebar chat-row `...` menu (separator after item 2, NOT item 0) must NOT get Messa settings.
+const chatRowMenu = document.createElement('div');
+chatRowMenu.setAttribute('role', 'menu');
+Object.assign(chatRowMenu.style, {
+  position: 'fixed',
+  left: '40px',
+  top: '200px',
+  width: '240px',
+  height: '220px',
+  background: '#fff',
+});
+for (let i = 0; i < 5; i += 1) {
+  const item = document.createElement('div');
+  item.setAttribute('role', 'menuitem');
+  item.textContent = `Chat action ${i}`;
+  chatRowMenu.append(item);
+  if (i === 2) {
+    const sep = document.createElement('div');
+    sep.setAttribute('role', 'separator');
+    chatRowMenu.append(sep);
+  }
+}
+document.body.append(chatRowMenu);
+await t.sleep(160);
+assert(
+  !chatRowMenu.querySelector('[data-fmess-messa-entry="1"]'),
+  'chat-row context menu falsely received Messa settings injection',
+);
+chatRowMenu.remove();
+
+// 4. Top-left Chats three-dot menu injection + clean teardown on reused [role="menu"] node.
 const mockMenu = document.createElement('div');
 mockMenu.setAttribute('role', 'menu');
 Object.assign(mockMenu.style, {

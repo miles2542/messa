@@ -457,11 +457,13 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
 
   const getFocusable = (): HTMLElement[] =>
     menuEl
-      ? [
-          ...menuEl.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"], [role="menuitem"]'),
-          ...menuEl.querySelectorAll<HTMLElement>('.mm-cust-btn'),
-        ]
+      ? [...menuEl.querySelectorAll<HTMLElement>('.mm-cust-btn, [role="menuitemcheckbox"], [role="menuitem"]')]
       : [];
+
+  const focusFirstMenuItem = (): void => {
+    const first = menuEl?.querySelector<HTMLElement>('[role="menuitemcheckbox"], [role="menuitem"]');
+    (first ?? getFocusable()[0])?.focus();
+  };
 
   const closeMenu = (returnFocus = false): void => {
     if (!menuOpen) return;
@@ -518,7 +520,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
         e.stopPropagation();
         customizing = !customizing;
         renderMenu();
-        getFocusable()[0]?.focus();
+        focusFirstMenuItem();
       });
       microRow.append(micro, custBtn);
       menuEl.append(microRow);
@@ -529,6 +531,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
           const item = doc.createElement('button');
           item.type = 'button';
           item.className = 'mm-item';
+          item.dataset.toggleId = def.id;
           item.setAttribute('role', 'menuitemcheckbox');
           item.setAttribute('aria-checked', String(shown));
           const box = doc.createElement('span');
@@ -548,6 +551,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
             }
             writeVisibleToggleIds(visibleToggles);
             renderMenu();
+            menuEl?.querySelector<HTMLElement>(`[data-toggle-id="${def.id}"]`)?.focus();
           });
           menuEl.append(item);
         }
@@ -681,9 +685,22 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     // Trigger layout before setting data-open so enter transition runs cleanly.
     void el.offsetWidth;
     el.dataset.open = '1';
-    if (fromKeyboard) getFocusable()[0]?.focus();
+    if (fromKeyboard) focusFirstMenuItem();
     else el.focus?.();
   };
+
+  doc.addEventListener(
+    'keydown',
+    (event) => {
+      if (!menuOpen || event.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeMenu(true);
+      }
+    },
+    true,
+  );
 
   doc.addEventListener(
     'pointerdown',
@@ -769,15 +786,20 @@ function isTopLeftChatsMenu(menu: Element, doc: Document): boolean {
   // Messenger's top-left three-dot menu puts Preferences as item 0 right above
   // a divider, separated from the rest of the menu.
   const first = items[0];
-  if (!first) return false;
+  const second = items[1];
+  if (!first || !second) return false;
   const rect = menu.getBoundingClientRect();
   if (rect.width === 0 || rect.height === 0) return false;
   if (rect.left > Math.max(460, (doc.defaultView?.innerWidth || 1280) * 0.45)) return false;
-  const hasDividerAfterFirst =
-    Boolean(first.nextElementSibling?.matches('[role="separator"], hr')) ||
-    Boolean(first.parentElement?.nextElementSibling?.matches('[role="separator"], hr'));
-  const hasSeparators = menu.querySelectorAll('[role="separator"], hr').length >= 1;
-  return hasDividerAfterFirst || hasSeparators;
+  // Require a separator specifically between item 0 (Preferences) and item 1 so
+  // left-sidebar chat-row `...` menus (which group 3+ items before their first
+  // divider) never match.
+  const separators = [...menu.querySelectorAll('[role="separator"], hr')];
+  return separators.some(
+    (sep) =>
+      Boolean(first.compareDocumentPosition(sep) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+      Boolean(sep.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING),
+  );
 }
 
 function installThreeDotMenuEntry(rt: Runtime): void {

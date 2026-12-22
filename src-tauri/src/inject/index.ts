@@ -251,9 +251,15 @@ function boot(): void {
       getHideAvatars: () => Boolean(rt.win.__fmessSettings?.hideAvatars),
       getSoundsOn: () => prefs.getPrefs()?.soundsOn,
       setSetting(key, value) {
-        if (key === 'redactMode') privacy.setRedactMode(value);
-        else if (key === 'blockTyping') privacy.setBlockTyping(value);
-        else if (key === 'hideAvatars') privacy.setHideAvatars(value);
+        if (key === 'redactMode') {
+          privacy.setRedactMode(value);
+          mruSwitcher.syncPrivacy();
+        } else if (key === 'blockTyping') {
+          privacy.setBlockTyping(value);
+        } else if (key === 'hideAvatars') {
+          privacy.setHideAvatars(value);
+          mruSwitcher.syncPrivacy();
+        }
         if (rt.win.__fmessSettings) rt.win.__fmessSettings[key] = value;
         rt.invoke('get_settings')
           .then((view: any) => {
