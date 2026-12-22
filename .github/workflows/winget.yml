@@ -1,0 +1,48 @@
+name: Publish to WinGet
+
+# One-time setup prerequisites before this workflow submits PRs automatically:
+# 1. Flip miles2542/messa to public (microsoft/winget-pkgs requires public URLs).
+# 2. Fork microsoft/winget-pkgs under miles2542.
+# 3. Publish the first public release (e.g. v0.2.0) and submit the initial
+#    manifest PR for `miles2542.Messa` via `wingetcreate new`.
+# 4. Create a classic GitHub PAT with `public_repo` + `workflow` scopes and
+#    store it as the `WINGET_TOKEN` repository secret.
+# Until `WINGET_TOKEN` is configured, this workflow skips cleanly without failing.
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (e.g. 0.2.0)'
+        required: false
+        type: string
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - name: Check WINGET_TOKEN configuration
+        id: preflight
+        shell: pwsh
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINGET_TOKEN)) {
+            Write-Host "WINGET_TOKEN secret is not configured; skipping WinGet publish."
+            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          } else {
+            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          }
+
+      - name: Submit manifest PR to microsoft/winget-pkgs
+        if: steps.preflight.outputs.enabled == 'true'
+        uses: vedantmgoyal2009/winget-releaser@v2
+        with:
+          identifier: 'miles2542.Messa'
+          # Match Tauri v2 versioned NSIS installer (Messa_<ver>_x64-setup.exe),
+          # matching the signed auto-updater installer type; exclude MSI, stable-named, and portable files.
+          installers-regex: '(?i)x64-setup\.exe$'
+          version: ${{ inputs.version }}
+          token: ${{ secrets.WINGET_TOKEN }}
