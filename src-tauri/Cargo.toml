@@ -1,6 +1,6 @@
 [package]
 name = "messa"
-version = "26.12.0"
+version = "26.12.1"
 description = "Unofficial desktop client for Messenger on the web"
 authors = ["Miles", "toanbku"]
 license = "MIT"
