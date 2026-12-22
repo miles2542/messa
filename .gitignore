@@ -6,6 +6,6 @@ src-tauri/gen/schemas/
 # Python
 __pycache__/
 
-# A theme's measurements and reference screenshots (.claude/skills/fmess-theme):
-# they come from someone's real account, so they stay on their machine.
+# Theme reference screenshots and measurements come from real accounts,
+# so they stay local and untracked.
 themes/*/spec/
