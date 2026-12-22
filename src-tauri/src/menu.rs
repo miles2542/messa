@@ -7,7 +7,7 @@ use tauri::{
 use crate::{
     about,
     i18n::{self, pick, Lang},
-    settings, show_main_window,
+    settings, show_main_window, update,
     webview::{self, messages_url},
     MAIN_WINDOW,
 };
@@ -25,6 +25,7 @@ const ZOOM_IN: &str = "zoom-in";
 const ZOOM_OUT: &str = "zoom-out";
 const ZOOM_RESET: &str = "zoom-reset";
 const ABOUT: &str = "about";
+const CHECK_FOR_UPDATES: &str = "check-for-updates";
 const QUIT: &str = "quit";
 const TOGGLE_FULLSCREEN: &str = "toggle-fullscreen";
 
@@ -84,6 +85,13 @@ fn tray_menu<R: Runtime>(app: &AppHandle<R>, lang: Lang) -> tauri::Result<Menu<R
                 app,
                 SETTINGS,
                 t("Settings…", "Cài đặt…"),
+                true,
+                None::<&str>,
+            )?,
+            &MenuItem::with_id(
+                app,
+                CHECK_FOR_UPDATES,
+                t("Check for Updates…", "Kiểm tra cập nhật…"),
                 true,
                 None::<&str>,
             )?,
@@ -190,6 +198,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, id: &str) {
             }
         }
         SETTINGS => webview::open_settings_window(app),
+        CHECK_FOR_UPDATES => update::check_now(app),
         ABOUT => about::show(app),
         ZOOM_IN => settings::zoom_by(app, 1),
         ZOOM_OUT => settings::zoom_by(app, -1),

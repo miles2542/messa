@@ -1,6 +1,6 @@
 [package]
 name = "messa"
-version = "0.1.39"
+version = "0.2.0"
 description = "Unofficial desktop client for Messenger on the web"
 authors = ["Miles", "toanbku"]
 license = "MIT"
@@ -23,6 +23,7 @@ base64 = "0.21"
 # Already part of Tauri: reads a theme the way the browser will.
 cssparser = "0.37"
 tauri-plugin-dialog = "2.7.3"
+tauri-plugin-updater = "2"
 # The system's preferred language, for Messa's own words (see i18n.rs).
 sys-locale = "0.3"
 # Settings › Font: the fonts the system has, and the names in a font file.

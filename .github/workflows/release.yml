@@ -1,36 +1,66 @@
 name: Release
 
-# Manual only until Messa has its own release pipeline and signing keys.
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build/attach (defaults to tag ref or v<version> from package.json)'
+        required: false
+        type: string
 
 jobs:
   # One draft for every build to upload to. Each build used to find or create
-  # it by tag, and builds that started together each made their own (v0.1.12
-  # came out as two drafts, each with half the files and its own latest.json).
+  # it by tag, and builds that started together each made their own.
   create-release:
     permissions:
       contents: write
     runs-on: ubuntu-latest
     outputs:
       id: ${{ steps.release.outputs.id }}
+      tag: ${{ steps.release.outputs.tag }}
     steps:
+      - uses: actions/checkout@v4
       - id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
           REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
         run: |
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          else
+            TAG="v$(jq -r '.version' package.json)"
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) echo "Release tag must start with 'v' (got '$TAG')"; exit 1 ;;
+          esac
+
           # A re-run uses the draft that is already there.
           draft_id() { gh api "repos/$REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\" and .draft) | .id" | head -1; }
           id=$(draft_id)
           # The new draft's id comes back from creating it: listing the
-          # releases right after can miss it (v0.1.13's check had no id).
+          # releases right after can miss it.
           if [ -z "$id" ]; then
-            id=$(gh api "repos/$REPO/releases" -f tag_name="$TAG" -f name="Messa $TAG" -f body="See the assets below to download Messa for your system." -F draft=true --jq .id)
+            id=$(gh api "repos/$REPO/releases" \
+              -f tag_name="$TAG" \
+              -f target_commitish="$SHA" \
+              -f name="Messa $TAG" \
+              -f body="See the assets below to download Messa for Windows." \
+              -F draft=true \
+              --jq .id)
           fi
           [ -n "$id" ] || { echo "No draft release for $TAG"; exit 1; }
           echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
   build:
     needs: create-release
@@ -66,9 +96,9 @@ jobs:
         with:
           releaseId: ${{ needs.create-release.outputs.id }}
           # Still set, so latest.json points at this version's files.
-          tagName: ${{ github.ref_name }}
-          releaseName: Messa ${{ github.ref_name }}
-          releaseBody: See the assets below to download Messa for your system.
+          tagName: ${{ needs.create-release.outputs.tag }}
+          releaseName: Messa ${{ needs.create-release.outputs.tag }}
+          releaseBody: See the assets below to download Messa for Windows.
           releaseDraft: true
           includeUpdaterJson: true
 
@@ -79,6 +109,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PATHS: ${{ steps.tauri.outputs.artifactPaths }}
+          TAG: ${{ needs.create-release.outputs.tag }}
         run: |
           mkdir -p stable
           echo "$PATHS" | jq -r '.[]' | while read -r path; do
@@ -88,24 +119,30 @@ jobs:
               *.msi) cp "$path" stable/Messa-windows.msi ;;
             esac
           done
+          test -f stable/Messa-windows-setup.exe || { echo "Missing NSIS installer in artifactPaths"; exit 1; }
+          test -f stable/Messa-windows.msi || { echo "Missing MSI installer in artifactPaths"; exit 1; }
           ls -la stable
-          gh release upload "${{ github.ref_name }}" stable/* --clobber --repo "${{ github.repository }}"
+          gh release upload "$TAG" stable/* --clobber --repo "${{ github.repository }}"
 
       # Windows also as one .exe that runs without installing, for computers
-      # that don't allow installing software. Reuse the binary built above.
-      - name: Attach the portable Windows app
+      # that don't allow installing software. Rebuild the messa crate with
+      # MESSA_PORTABLE=1 so update prompts open the portable download URL.
+      - name: Build and attach the portable Windows app
         if: runner.os == 'Windows'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MESSA_PORTABLE: '1'
+          TAG: ${{ needs.create-release.outputs.tag }}
         run: |
+          cargo build --release --manifest-path src-tauri/Cargo.toml
           mkdir -p portable
           cp src-tauri/target/release/messa.exe portable/Messa-windows-portable.exe
           ls -la portable
-          gh release upload "${{ github.ref_name }}" portable/Messa-windows-portable.exe --clobber --repo "${{ github.repository }}"
+          gh release upload "$TAG" portable/Messa-windows-portable.exe --clobber --repo "${{ github.repository }}"
 
-  # Make sure the draft contains the Windows updater entry and portable binary
-  # before it is published.
+  # Make sure the draft contains the signed Windows updater entry, stable
+  # installers, and portable binary before it is published.
   check:
     needs: [create-release, build]
     permissions:
@@ -118,7 +155,15 @@ jobs:
           ID: ${{ needs.create-release.outputs.id }}
         run: |
           asset=$(gh api "repos/$REPO/releases/$ID" --jq '.assets[] | select(.name == "latest.json") | .id')
+          [ -n "$asset" ] || { echo "No latest.json asset in draft release"; exit 1; }
           gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$asset" > latest.json
-          jq -e '.platforms["windows-x86_64"]' latest.json > /dev/null || { echo "latest.json has no windows-x86_64"; exit 1; }
+          jq -e '.platforms["windows-x86_64"] | (.signature | type == "string" and length > 0) and (.url | type == "string" and length > 0)' latest.json > /dev/null || {
+            echo "latest.json windows-x86_64 entry is missing signature or url"
+            cat latest.json
+            exit 1
+          }
           jq -r '.platforms | keys | join(", ")' latest.json
-          gh api "repos/$REPO/releases/$ID" --jq '.assets[].name' | grep -qx Messa-windows-portable.exe || { echo "No Messa-windows-portable.exe"; exit 1; }
+          assets=$(gh api "repos/$REPO/releases/$ID" --jq '.assets[].name')
+          for expected in Messa-windows-portable.exe Messa-windows-setup.exe Messa-windows.msi; do
+            echo "$assets" | grep -qx "$expected" || { echo "Missing $expected"; exit 1; }
+          done
