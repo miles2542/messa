@@ -8,7 +8,8 @@
     "tauri": "tauri",
     "build:inject": "node scripts/build-inject.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/run-all.mjs"
+    "test": "node tests/run-all.mjs",
+    "probe:login": "node tests/app/run-probe.mjs --login"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.4",

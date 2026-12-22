@@ -56,6 +56,10 @@ pub fn create_main_window<R: Runtime>(
 ) -> tauri::Result<()> {
     let launched_at_login = std::env::args().any(|arg| arg == AUTOSTART_ARG);
     let start_hidden = launched_at_login && settings.start_hidden;
+    #[cfg(debug_assertions)]
+    let background_probe = crate::probe::is_background_window();
+    #[cfg(not(debug_assertions))]
+    let background_probe = false;
     // On Windows start on about:blank so WebView2 settings take effect before
     // the single top-level Navigate to messages_url().
     #[cfg(windows)]
@@ -64,41 +68,48 @@ pub fn create_main_window<R: Runtime>(
     let initial_url = messages_url();
     let init_gen = settings::generation();
     let init_custom_theme_stamp = crate::themes::custom_theme_stamp(app, settings.theme.as_deref());
-    let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(initial_url))
-        .title(settings.app_name())
-        .inner_size(1100.0, 760.0)
-        .min_inner_size(420.0, 520.0)
-        .visible(!start_hidden)
-        .on_page_load(move |window, payload| match payload.event() {
-            PageLoadEvent::Started => {
-                if payload.url().as_str() == "about:blank" {
-                    return;
+    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+    let mut builder =
+        WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(initial_url))
+            .title(settings.app_name())
+            .inner_size(1100.0, 760.0)
+            .min_inner_size(420.0, 520.0)
+            .visible(!start_hidden && !background_probe)
+            .on_page_load(move |window, payload| match payload.event() {
+                PageLoadEvent::Started => {
+                    if payload.url().as_str() == "about:blank" {
+                        return;
+                    }
+                    PAGE_ARRIVED.store(true, Ordering::Relaxed);
+                    if should_leave_feed(payload.url()) {
+                        let _ = window.navigate(messages_url());
+                    }
                 }
-                PAGE_ARRIVED.store(true, Ordering::Relaxed);
-                if should_leave_feed(payload.url()) {
-                    let _ = window.navigate(messages_url());
+                PageLoadEvent::Finished => {
+                    if payload.url().as_str() == "about:blank" {
+                        return;
+                    }
+                    // Reloads replay the initialization_script baked at window creation,
+                    // so re-apply only if settings changed or a custom theme file was edited on disk.
+                    let settings = settings::current(window.app_handle());
+                    let theme_file_changed = crate::themes::custom_theme_stamp(
+                        window.app_handle(),
+                        settings.theme.as_deref(),
+                    ) != init_custom_theme_stamp;
+                    if settings::generation() == init_gen && !theme_file_changed {
+                        return;
+                    }
+                    let _ = window.eval(settings::page_settings_script(
+                        window.app_handle(),
+                        &settings,
+                    ));
                 }
-            }
-            PageLoadEvent::Finished => {
-                if payload.url().as_str() == "about:blank" {
-                    return;
-                }
-                // Reloads replay the initialization_script baked at window creation,
-                // so re-apply only if settings changed or a custom theme file was edited on disk.
-                let settings = settings::current(window.app_handle());
-                let theme_file_changed = crate::themes::custom_theme_stamp(
-                    window.app_handle(),
-                    settings.theme.as_deref(),
-                ) != init_custom_theme_stamp;
-                if settings::generation() == init_gen && !theme_file_changed {
-                    return;
-                }
-                let _ = window.eval(settings::page_settings_script(
-                    window.app_handle(),
-                    &settings,
-                ));
-            }
-        });
+            });
+    #[cfg(debug_assertions)]
+    if background_probe {
+        let (ox, oy) = crate::probe::offscreen_window_origin();
+        builder = builder.focused(false).skip_taskbar(true).position(ox, oy);
+    }
     // Messenger's colours from the first frame, before the page paints.
     let builder = match settings::messenger_theme(settings.messenger_dark_mode.as_deref()) {
         Some(tauri::Theme::Dark) => builder.background_color(SPLASH_DARK),
@@ -106,6 +117,10 @@ pub fn create_main_window<R: Runtime>(
         None => builder,
     };
     let window = configure(builder, app, MAIN_WINDOW).build()?;
+    #[cfg(debug_assertions)]
+    if background_probe {
+        crate::probe::apply_background_window(&window);
+    }
     #[cfg(windows)]
     configure_webview2(&window);
     if start_hidden {
@@ -140,9 +155,15 @@ pub fn open_settings<R: Runtime>(app: AppHandle<R>) {
 }
 
 pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(debug_assertions)]
+    let background_probe = crate::probe::is_background_window();
+    #[cfg(not(debug_assertions))]
+    let background_probe = false;
     if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
-        let _ = window.show();
-        let _ = window.set_focus();
+        if !background_probe {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
         return;
     }
     // Built away from the main thread: Settings opens from synchronous
@@ -152,7 +173,8 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let lang = i18n::current(&app);
-        let builder = WebviewWindowBuilder::new(
+        #[cfg_attr(not(debug_assertions), allow(unused_mut))]
+        let mut builder = WebviewWindowBuilder::new(
             &app,
             SETTINGS_WINDOW,
             WebviewUrl::App("settings.html".into()),
@@ -166,11 +188,26 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
         .resizable(true)
         .minimizable(false)
         .maximizable(false);
+        #[cfg(debug_assertions)]
+        if background_probe {
+            let (ox, oy) = crate::probe::offscreen_window_origin();
+            builder = builder
+                .visible(false)
+                .focused(false)
+                .skip_taskbar(true)
+                .position(ox, oy);
+        }
         #[cfg(windows)]
         let builder = builder.additional_browser_args(&browser_args());
         let result = builder.build();
         match result {
-            Ok(window) => icon::apply_to(&window),
+            Ok(window) => {
+                #[cfg(debug_assertions)]
+                if background_probe {
+                    crate::probe::apply_background_window(&window);
+                }
+                icon::apply_to(&window);
+            }
             Err(err) => eprintln!("could not open settings: {err}"),
         }
     });
@@ -439,15 +476,34 @@ fn open_popup<R: Runtime>(
         "{POPUP_PREFIX}{}",
         NEXT_POPUP.fetch_add(1, Ordering::Relaxed)
     );
+    #[cfg(debug_assertions)]
+    let background_probe = crate::probe::is_background_window();
+    #[cfg(not(debug_assertions))]
+    let background_probe = false;
     let size = features.size().map(|size| (size.width, size.height));
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .title(settings::current(app).app_name())
         .window_features(features);
-    if let Some((x, y)) = centred_on_main_window(app, size) {
-        builder = builder.position(x, y);
+    #[cfg(debug_assertions)]
+    if background_probe {
+        let (ox, oy) = crate::probe::offscreen_window_origin();
+        builder = builder
+            .visible(false)
+            .focused(false)
+            .skip_taskbar(true)
+            .position(ox, oy);
+    }
+    if !background_probe {
+        if let Some((x, y)) = centred_on_main_window(app, size) {
+            builder = builder.position(x, y);
+        }
     }
     match configure(builder, app, &label).build() {
         Ok(window) => {
+            #[cfg(debug_assertions)]
+            if background_probe {
+                crate::probe::apply_background_window(&window);
+            }
             restore_normal_memory(app);
             icon::apply_to(&window);
             NewWindowResponse::Create { window }

@@ -11,6 +11,7 @@ import {
   getLeaseInfo,
   getQueueStatus,
   isLiveMessaRunning,
+  isProfileInUse,
   parsePriority,
   queuePaths,
   releaseLease,
@@ -332,12 +333,18 @@ assert.throws(() => parsePriority(10));
   }
 }
 
-// 7. isLiveMessaRunning returns valid structured result
+// 7. isLiveMessaRunning and isProfileInUse return valid structured results
 {
   const live = isLiveMessaRunning();
   assert.equal(typeof live.held, 'boolean');
   assert.equal(typeof live.mutex, 'string');
   assert.ok(Array.isArray(live.processes));
+
+  const fakeDir = path.join(os.tmpdir(), `messa-unused-profile-${Date.now()}`);
+  const profileState = isProfileInUse(fakeDir);
+  assert.equal(profileState.inUse, false);
+  assert.ok(profileState.marker.endsWith('EBWebView'));
+  assert.ok(Array.isArray(profileState.processes));
 }
 
 console.log('probe-queue: all assertions passed');

@@ -171,7 +171,7 @@ fn validate_url(raw: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-fn forbidden_profile_roots<F>(lookup: &F) -> Vec<PathBuf>
+pub(crate) fn forbidden_profile_roots<F>(lookup: &F) -> Vec<PathBuf>
 where
     F: Fn(&str) -> Option<OsString>,
 {
@@ -238,7 +238,7 @@ fn path_starts_with_ci(path: &Path, root: &Path) -> bool {
     !r.is_empty() && p.len() >= r.len() && p[..r.len()] == r[..]
 }
 
-fn validate_profile(raw: &str, forbidden_roots: &[PathBuf]) -> Result<PathBuf, String> {
+pub(crate) fn validate_profile(raw: &str, forbidden_roots: &[PathBuf]) -> Result<PathBuf, String> {
     if raw.is_empty() {
         return Err("MESSA_TEST_PROFILE must not be empty".into());
     }

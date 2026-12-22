@@ -11,7 +11,8 @@
 //   MESSA_PROBE_DELAY=<seconds>      post-ready settle (1 in structured chats, 0 any/none/settings, 15 legacy)
 //   MESSA_PROBE_WAIT=<seconds>       overall probe execution timeout (default 60)
 //   MESSA_PROBE_MAX_RELOADS=<n>      cap on probe-requested reloads (default 3)
-//   MESSA_PROBE_NO_FOCUS=0|1         do not focus target window (default false)
+//   MESSA_PROBE_NO_FOCUS=0|1         do not focus target window; run off-screen & non-activating (default false)
+//   MESSA_PROBE_PROFILE=<abs_dir>    isolated persistent profile for Env #2 live probes (skips prod single-instance mutex)
 //   MESSA_PROBE_OBSERVE_PAINT=0|1    install document-start paint observer before inject.js
 //   MESSA_PROBE_PERF_METRICS=0|1     capture WebView2 CDP Performance.getMetrics in report
 //   MESSA_PROBE_RUN_ID=<id>          echoed in the structured report
@@ -28,6 +29,7 @@ use std::{
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 #[cfg(any(windows, test))]
@@ -157,8 +159,69 @@ pub(crate) fn env_bool(suffix: &str) -> Option<bool> {
     env_bool_from(suffix, |key| std::env::var_os(key))
 }
 
+static PROBE_PROFILE: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+pub(crate) fn parse_probe_profile_from_lookup<F>(lookup: F) -> Result<Option<PathBuf>, String>
+where
+    F: Fn(&str) -> Option<OsString>,
+{
+    let Some(raw) = lookup("MESSA_PROBE_PROFILE") else {
+        return Ok(None);
+    };
+    let trimmed = raw.to_string_lossy().trim().to_owned();
+    if trimmed.is_empty() {
+        return Err("MESSA_PROBE_PROFILE must not be empty when set".into());
+    }
+    let forbidden = crate::test_env::forbidden_profile_roots(&lookup);
+    let profile = crate::test_env::validate_profile(&trimmed, &forbidden)
+        .map_err(|err| err.replace("MESSA_TEST_PROFILE", "MESSA_PROBE_PROFILE"))?;
+    Ok(Some(profile))
+}
+
+/// Validates and caches `MESSA_PROBE_PROFILE` before Tauri plugins initialize.
+/// Rejects relative paths, `..`, or paths inside the production profile.
+pub fn init_probe_profile() -> Option<&'static PathBuf> {
+    if let Some(cached) = PROBE_PROFILE.get() {
+        return cached.as_ref();
+    }
+    let parsed = match parse_probe_profile_from_lookup(|k| std::env::var_os(k)) {
+        Ok(Some(profile)) => {
+            if let Err(err) = fs::create_dir_all(&profile) {
+                eprintln!(
+                    "[probe] could not create MESSA_PROBE_PROFILE {}: {err}",
+                    profile.display()
+                );
+                std::process::exit(EXIT_COLLISION);
+            }
+            Some(profile)
+        }
+        Ok(None) => None,
+        Err(err) => {
+            eprintln!("[probe] {err}");
+            std::process::exit(EXIT_COLLISION);
+        }
+    };
+    let _ = PROBE_PROFILE.set(parsed);
+    PROBE_PROFILE.get().and_then(Option::as_ref)
+}
+
+pub fn probe_profile() -> Option<&'static PathBuf> {
+    PROBE_PROFILE.get().and_then(Option::as_ref)
+}
+
 pub fn is_probe_mode() -> bool {
     env_string("PROBE").is_some() || env_string("PROBE_STEPS").is_some()
+}
+
+pub fn no_focus() -> bool {
+    env_bool("PROBE_NO_FOCUS").unwrap_or(false)
+}
+
+/// True when running an automated probe in non-focusing background mode:
+/// windows spawn off-screen, hidden from the taskbar, and non-activating so
+/// they never flash over or steal input from the user's desktop.
+pub fn is_background_window() -> bool {
+    is_probe_mode() && no_focus()
 }
 
 pub fn no_inject() -> bool {
