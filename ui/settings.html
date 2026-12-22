@@ -34,13 +34,6 @@
     --shadow-popover: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
     --seg-bg: #eef0f6;
     --seg-thumb: #ffffff;
-    --banner-bg: linear-gradient(135deg, rgba(79, 70, 229, 0.065) 0%, rgba(244, 246, 251, 0.94) 52%, rgba(56, 189, 248, 0.07) 100%);
-    --banner-border: rgba(79, 70, 229, 0.16);
-    --banner-border-active: rgba(79, 70, 229, 0.34);
-    --banner-divider: rgba(79, 70, 229, 0.11);
-    --banner-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 2px 10px rgba(79, 70, 229, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
-    --banner-pill-bg: rgba(79, 70, 229, 0.09);
-    --banner-pill-text: #4338ca;
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
     color-scheme: light dark;
@@ -75,13 +68,6 @@
       --shadow-popover: 0 16px 38px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.28);
       --seg-bg: #15171e;
       --seg-thumb: #2b2e39;
-      --banner-bg: linear-gradient(135deg, rgba(99, 102, 241, 0.15) 0%, rgba(37, 39, 48, 0.94) 54%, rgba(34, 211, 238, 0.08) 100%);
-      --banner-border: rgba(129, 140, 248, 0.24);
-      --banner-border-active: rgba(129, 140, 248, 0.45);
-      --banner-divider: rgba(255, 255, 255, 0.085);
-      --banner-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 4px 14px rgba(0, 0, 0, 0.28);
-      --banner-pill-bg: rgba(99, 102, 241, 0.2);
-      --banner-pill-text: #c7d2fe;
     }
   }
 
@@ -277,41 +263,14 @@
     background-clip: content-box;
   }
 
-  /* Brand & Update Banner Card */
+  /* Brand & Update Header */
   .brand-header {
-    position: relative;
-    overflow: hidden;
     display: flex;
     flex-direction: column;
-    gap: 13px;
-    padding: 16px 18px 14px;
+    gap: 14px;
+    padding: 2px 0 18px;
     margin-bottom: 18px;
-    border-radius: 12px;
-    background: var(--banner-bg);
-    border: 1px solid var(--banner-border);
-    box-shadow: var(--banner-shadow);
-    transition: border-color 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
-  }
-  .brand-header::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 2px;
-    background: linear-gradient(90deg, #38bdf8, #4f46e5, #c4b5fd);
-    opacity: 0.48;
-    transition: opacity 180ms var(--ease-out);
-    pointer-events: none;
-  }
-  .brand-header[data-update-state="available"],
-  .brand-header[data-update-state="ready"] {
-    border-color: var(--banner-border-active);
-  }
-  .brand-header[data-update-state="available"]::before,
-  .brand-header[data-update-state="downloading"]::before,
-  .brand-header[data-update-state="ready"]::before {
-    opacity: 0.95;
+    border-bottom: 1px solid var(--separator);
   }
   .brand-left {
     display: flex;
@@ -324,52 +283,52 @@
     min-width: 0;
   }
   .brand-mark {
-    width: 40px;
-    height: 40px;
+    width: 38px;
+    height: 38px;
     flex: none;
     display: block;
   }
   .brand-title-row {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: 8px;
     flex-wrap: wrap;
   }
   .brand-name {
     font-size: 18px;
-    font-weight: 650;
-    letter-spacing: -0.02em;
+    font-weight: 600;
+    letter-spacing: -0.025em;
     color: var(--text);
     line-height: 1.2;
   }
   .brand-version {
-    display: inline-flex;
-    align-items: center;
-    padding: 1px 7px;
-    border-radius: 99px;
-    background: var(--banner-pill-bg);
-    color: var(--banner-pill-text);
-    font-size: 11.5px;
-    font-weight: 600;
+    font-size: 12.5px;
+    font-weight: 450;
     font-variant-numeric: tabular-nums;
-    line-height: 1.45;
+    color: var(--muted);
+    line-height: 1.2;
   }
   .brand-version:empty { display: none; }
   .brand-tagline {
     margin: 3px 0 0;
     font-size: 12.5px;
-    color: var(--text-secondary);
-    line-height: 1.4;
+    color: var(--muted);
+    line-height: 1.45;
     overflow-wrap: break-word;
   }
   .brand-update-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px 14px;
+    gap: 10px 16px;
     flex-wrap: wrap;
-    padding-top: 12px;
-    border-top: 1px solid var(--banner-divider);
+    border-radius: 8px;
+    transition: background-color 160ms var(--ease-out);
+  }
+  .brand-header[data-update-state="available"] .brand-update-bar,
+  .brand-header[data-update-state="ready"] .brand-update-bar {
+    background: var(--accent-soft);
+    padding: 8px 12px;
   }
   .update-meta {
     flex: 1 1 180px;
@@ -378,65 +337,29 @@
     flex-direction: column;
     gap: 6px;
   }
-  .update-status-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-  .update-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex: none;
-    background: var(--muted);
-    opacity: 0.72;
-    transition: background-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
-  }
-  .brand-header[data-update-state="checking"] .update-dot,
-  .brand-header[data-update-state="downloading"] .update-dot {
-    background: var(--accent);
-    opacity: 1;
-    animation: update-dot-pulse 1.15s ease-in-out infinite;
-  }
-  .brand-header[data-update-state="up-to-date"] .update-dot,
-  .brand-header[data-update-state="ready"] .update-dot {
-    background: var(--ok);
-    opacity: 1;
-  }
-  .brand-header[data-update-state="available"] .update-dot {
-    background: var(--accent);
-    opacity: 1;
-    box-shadow: 0 0 0 3px var(--accent-soft);
-  }
-  .brand-header[data-update-state="error"] .update-dot {
-    background: var(--error);
-    opacity: 1;
-  }
-  @keyframes update-dot-pulse {
-    0%, 100% { opacity: 0.4; transform: scale(0.92); }
-    50% { opacity: 1; transform: scale(1.12); }
-  }
   .update-status {
     font-size: 12.5px;
-    font-weight: 500;
-    color: var(--text-secondary);
+    font-weight: 450;
+    color: var(--muted);
     line-height: 1.35;
     text-align: left;
     overflow-wrap: break-word;
     min-width: 0;
   }
   .brand-header[data-update-state="up-to-date"] .update-status,
-  .brand-header[data-update-state="ready"] .update-status { color: var(--ok); }
+  .brand-header[data-update-state="ready"] .update-status {
+    color: var(--ok);
+    font-weight: 500;
+  }
   .brand-header[data-update-state="available"] .update-status {
     color: var(--accent-text);
-    font-weight: 600;
+    font-weight: 550;
   }
   .brand-header[data-update-state="error"] .update-status { color: var(--error); }
   .update-progress {
     width: 100%;
-    max-width: 260px;
-    height: 4px;
+    max-width: 240px;
+    height: 3px;
     border-radius: 99px;
     background: var(--separator-strong);
     overflow: hidden;
@@ -445,7 +368,7 @@
     height: 100%;
     width: 0%;
     border-radius: 99px;
-    background: linear-gradient(90deg, #38bdf8, #4f46e5, #c4b5fd);
+    background: var(--accent);
     transition: width 220ms var(--ease-out);
   }
   .brand-actions {
@@ -1157,10 +1080,7 @@
         </div>
         <div class="brand-update-bar">
           <div class="update-meta">
-            <div class="update-status-row">
-              <span class="update-dot" aria-hidden="true"></span>
-              <span class="update-status" id="update-status" aria-live="polite">Automatic updates enabled</span>
-            </div>
+            <span class="update-status" id="update-status" aria-live="polite">Automatic updates enabled</span>
             <div class="update-progress" id="update-progress" hidden>
               <div class="update-progress-fill" id="update-progress-fill"></div>
             </div>
