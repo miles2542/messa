@@ -374,6 +374,7 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
     html[${ATTR_REDACT}] [role="main"] [data-fmess-ui="details"] > div:first-child [dir="auto"]:not([role="button"] *):not([role="tab"] *):not([role="listitem"] *):not([${ATTR_UNREDACT}]),
     html[${ATTR_REDACT}] [${ATTR_REDACT_ITEM}] [dir="auto"]:not(:has([dir="auto"])),
     html[${ATTR_REDACT}] [role="dialog"] :is([role="article"], [role="listitem"], [dir="auto"], time):not([role="dialog"] h2 *):not([role="dialog"] [role="heading"] *):not([role="button"] *),
+    html[${ATTR_REDACT}] #fmess-account-menu .mm-zone-head-name,
     html[${ATTR_REDACT}] [role="tooltip"] {
       background: var(--fmess-redact-pill) !important;
       color: transparent !important;
@@ -440,8 +441,13 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
     }
     /* Redact avatars: flat gray circle without entropy (higher specificity overrides general media rule) */
     html[${ATTR_REDACT}] #fmess-account,
+    html[${ATTR_REDACT}] #fmess-account-menu .mm-zone-avatar,
     html[${ATTR_REDACT}] :is([role="navigation"] [role="row"], [role="listbox"] [role="option"], [data-fmess-ui="chat-header"], [role="log"], [data-fmess-ui="details"] > div:first-child, [${ATTR_REDACT_ITEM}], [role="dialog"], [role="complementary"]) :is(img:not([src*="emoji.php"]), svg image, [role="img"]:not([aria-label*="emoji"])) {
       filter: grayscale(1) contrast(0) var(--fmess-redact-avatar) !important;
+    }
+    html[${ATTR_REDACT}] #fmess-account-menu .mm-zone-avatar {
+      background: var(--fmess-avatar) !important;
+      color: transparent !important;
     }
   `;
 

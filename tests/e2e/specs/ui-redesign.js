@@ -34,6 +34,14 @@ const menu = await t.waitFor(
 
 const togglesBefore = [...menu.querySelectorAll('[role="menuitemcheckbox"]')];
 assert(togglesBefore.length === 3, `expected 3 default quick toggles, got ${togglesBefore.length}`);
+assert(
+  togglesBefore.every((row) => Boolean(row.querySelector('svg.mm-ico'))),
+  'quick toggle rows must render flush monochrome icons',
+);
+assert(
+  Boolean(menu.querySelector('svg[viewBox="0 0 1024 1024"]')),
+  'account popup must render the real 1024x1024 Messa crystal SVG',
+);
 const redactRow = togglesBefore[0];
 const redactBefore = redactRow.getAttribute('aria-checked');
 redactRow.click();
@@ -43,6 +51,12 @@ assert(
     document.documentElement.hasAttribute('data-fmess-redact') === (redactBefore !== 'true'),
   'clicking Redact Mode quick toggle did not toggle live redact state',
 );
+const headName = menu.querySelector('.mm-zone-head-name');
+assert(headName, 'account popup header name missing');
+if (document.documentElement.hasAttribute('data-fmess-redact')) {
+  const c = getComputedStyle(headName).color;
+  assert(c === 'rgba(0, 0, 0, 0)' || c === 'transparent', `account header name was not redacted (color=${c})`);
+}
 // Restore Redact Mode back to off.
 redactRow.click();
 await t.sleep(80);
@@ -85,6 +99,10 @@ const injected = await t.waitFor(
 assert(
   injected.previousElementSibling?.textContent === 'Preferences',
   'Messa settings entry was not injected directly below Preferences',
+);
+assert(
+  Boolean(injected.querySelector('svg[viewBox="0 0 1024 1024"]')),
+  'three-dot Messa settings entry must render the real 1024x1024 Messa crystal SVG',
 );
 
 // Simulate React reusing the same [role="menu"] node for a right-side context menu.

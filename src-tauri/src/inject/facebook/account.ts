@@ -49,17 +49,47 @@ const ALL_TOGGLES: ToggleDef[] = [
 const ID_ACCOUNT_MENU = 'fmess-account-menu';
 const ATTR_MESSA_ENTRY = 'data-fmess-messa-entry';
 
-const MESSA_MARK_SVG =
-  '<svg width="18" height="18" viewBox="0 0 64 64" aria-hidden="true" style="flex:none;display:block">' +
-  '<defs><linearGradient id="mm-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">' +
-  '<stop offset="0%" stop-color="#38BDF8"/><stop offset="48%" stop-color="#4F46E5"/><stop offset="100%" stop-color="#4C1D95"/>' +
-  '</linearGradient></defs>' +
-  '<path d="M32 6C16.5 6 4 17 4 30.5c0 7.7 4 14.5 10.3 19V58l9.4-5.2c2.6.7 5.4 1.1 8.3 1.1 15.5 0 28-11 28-24.4S47.5 6 32 6Z" fill="url(#mm-bg)"/>' +
-  '<path d="M18 35.5c5.8-6.6 10.8-9.8 14.5-6.2 2.4 2.3 5.2 3.1 13.5-2.8-5.5 7.4-10.8 10.8-14.8 7-2.6-2.5-5.3-3.1-13.2 2Z" fill="#ECFEFF" fill-opacity="0.95"/>' +
-  '</svg>';
+// Real 3-layer crystal Messa app icon (1.24x optical scale, matching branding/icon.py).
+// Unique gradient ID prefix prevents SVG <defs> collisions when both popovers exist in DOM.
+function makeMessaMarkSvg(prefix: string, size = 18): string {
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 1024 1024" aria-hidden="true" style="flex:none;display:block">` +
+    `<defs>` +
+    `<linearGradient id="${prefix}_b" x1="4%" y1="0%" x2="96%" y2="100%"><stop offset="0%" stop-color="#38BDF8"/><stop offset="46%" stop-color="#4F46E5"/><stop offset="100%" stop-color="#4C1D95"/></linearGradient>` +
+    `<linearGradient id="${prefix}_m" x1="0%" y1="100%" x2="100%" y2="0%"><stop offset="0%" stop-color="#3730A3"/><stop offset="48%" stop-color="#6366F1"/><stop offset="100%" stop-color="#22D3EE"/></linearGradient>` +
+    `<linearGradient id="${prefix}_f" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.97"/><stop offset="34%" stop-color="#ECFEFF" stop-opacity="0.91"/><stop offset="70%" stop-color="#E0E7FF" stop-opacity="0.88"/><stop offset="100%" stop-color="#C4B5FD" stop-opacity="0.91"/></linearGradient>` +
+    `<linearGradient id="${prefix}_c" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#67E8F9" stop-opacity="0.95"/><stop offset="38%" stop-color="#38BDF8" stop-opacity="0.88"/><stop offset="72%" stop-color="#818CF8" stop-opacity="0.88"/><stop offset="100%" stop-color="#A855F7" stop-opacity="0.90"/></linearGradient>` +
+    `<linearGradient id="${prefix}_s" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/><stop offset="44%" stop-color="#FFFFFF" stop-opacity="0.96"/><stop offset="76%" stop-color="#E0F2FE" stop-opacity="0.54"/><stop offset="100%" stop-color="#F5D0FE" stop-opacity="0.30"/></linearGradient>` +
+    `<clipPath id="${prefix}_fc"><path d="M174 612 C148 524 206 434 322 398 C442 360 546 396 632 320 C698 262 742 208 796 234 C858 264 892 372 854 486 C818 594 716 670 584 666 C458 662 376 648 268 712 C218 742 188 698 174 612 Z"/></clipPath>` +
+    `</defs>` +
+    `<g transform="translate(-121.6,-134.0) scale(1.24)">` +
+    `<path d="M174 612 C122 480 168 318 292 238 C418 156 598 172 710 278 C758 326 788 384 800 442 C728 374 608 354 502 404 C396 454 322 560 256 666 C226 714 190 658 174 612 Z" fill="url(#${prefix}_b)"/>` +
+    `<path d="M710 278 C836 398 872 586 774 716 C680 842 496 876 352 814 L228 858 C206 866 186 846 196 824 L236 694 C346 676 482 640 578 560 C658 494 686 394 710 278 Z" fill="url(#${prefix}_m)"/>` +
+    `<path d="M174 612 C148 524 206 434 322 398 C442 360 546 396 632 320 C698 262 742 208 796 234 C858 264 892 372 854 486 C818 594 716 670 584 666 C458 662 376 648 268 712 C218 742 188 698 174 612 Z" fill="url(#${prefix}_f)"/>` +
+    `<g clip-path="url(#${prefix}_fc)">` +
+    `<path d="M144 628 C174 476 318 366 504 366 C644 366 762 316 854 220 L904 464 C744 572 584 602 430 652 C320 688 232 744 170 750 Z" fill="url(#${prefix}_c)"/>` +
+    `<path d="M230 526 C312 442 424 434 532 406 C634 380 720 314 786 280" fill="none" stroke="url(#${prefix}_s)" stroke-width="24" stroke-linecap="round"/>` +
+    `</g></g></svg>`
+  );
+}
+
+const TOGGLE_ICONS: Record<ToggleId, string> = {
+  redactMode:
+    '<svg class="mm-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M3 3l18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.1A10.4 10.4 0 0 1 12 5c6 0 9.5 7 9.5 7a16.8 16.8 0 0 1-3.2 4.3"/><path d="M6.6 6.6C4 8.4 2.5 12 2.5 12S6 19 12 19a9.6 9.6 0 0 0 4.4-1"/></svg>',
+  soundsOn:
+    '<svg class="mm-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
+  blockTyping:
+    '<svg class="mm-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<rect x="3" y="6" width="18" height="12" rx="6"/><circle cx="8.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="12" r="1" fill="currentColor" stroke="none"/></svg>',
+  hideAvatars:
+    '<svg class="mm-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/><path d="M3 3l18 18"/></svg>',
+};
 
 const LOGOUT_ICON_SVG =
-  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none">' +
+  '<svg class="mm-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
   '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>' +
   '</svg>';
 
@@ -157,6 +187,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       --mm-off: #4e4f50;
       --mm-shadow: 0 14px 36px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
     }
+    #${ID_ACCOUNT_MENU}:focus { outline: none; }
     #${ID_ACCOUNT_MENU}[data-open="1"] {
       opacity: 1;
       transform: translateY(0) scale(1);
@@ -164,17 +195,38 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       pointer-events: auto;
     }
     .mm-zone-head {
-      padding: 8px 10px 7px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 10px;
       font-size: 13.5px;
-      font-weight: 650;
+      font-weight: 600;
       color: var(--mm-text);
+    }
+    .mm-zone-avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      flex: none;
+      background: linear-gradient(135deg, #38bdf8, #4f46e5) center / cover no-repeat;
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .mm-zone-head-name {
+      flex: 1;
+      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
     .mm-sep {
       height: 1px;
-      margin: 5px 6px;
+      margin: 5px 8px;
       background: var(--mm-sep);
     }
     .mm-micro-row {
@@ -185,44 +237,53 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     }
     .mm-micro {
       font-size: 10.5px;
-      font-weight: 650;
-      letter-spacing: 0.05em;
+      font-weight: 700;
+      letter-spacing: 0.04em;
       text-transform: uppercase;
       color: var(--mm-muted);
     }
     .mm-cust-btn {
-      padding: 2px 6px;
+      padding: 2px 4px;
       border: none;
-      border-radius: 5px;
+      border-radius: 4px;
       background: transparent;
-      color: var(--mm-muted);
+      color: var(--mm-accent);
       font: inherit;
-      font-size: 11px;
-      font-weight: 500;
+      font-size: 11.5px;
+      font-weight: 600;
       cursor: pointer;
     }
-    .mm-cust-btn:hover, .mm-cust-btn:focus-visible {
-      background: var(--mm-hover);
-      color: var(--mm-text);
-      outline: none;
+    .mm-cust-btn:hover {
+      text-decoration: underline;
+    }
+    .mm-cust-btn:focus-visible {
+      outline: 2px solid var(--mm-accent);
+      outline-offset: 1px;
+    }
+    .mm-ico {
+      width: 18px;
+      height: 18px;
+      flex: none;
+      display: block;
+      opacity: 0.86;
     }
     .mm-item {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 11px;
       width: 100%;
-      min-height: 36px;
+      min-height: 35px;
       padding: 6px 10px;
       border: none;
       border-radius: 8px;
       background: transparent;
       color: var(--mm-text);
       font: inherit;
-      font-size: 13.5px;
+      font-size: 13px;
       font-weight: 500;
       text-align: left;
       cursor: pointer;
-      transition: background-color 90ms ease-out;
+      transition: background-color 110ms ease-out, transform 120ms var(--mm-ease);
     }
     .mm-item:hover, .mm-item:focus-visible {
       background: var(--mm-hover);
@@ -236,7 +297,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       flex-direction: column;
     }
     .mm-item-sub {
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 400;
       color: var(--mm-muted);
       line-height: 1.25;
@@ -244,31 +305,32 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     }
     .mm-kbd {
       font-size: 11.5px;
-      font-weight: 450;
+      font-weight: 500;
       color: var(--mm-muted);
+      opacity: 0.78;
       flex: none;
       font-variant-numeric: tabular-nums;
     }
     .mm-switch {
       position: relative;
-      width: 34px;
-      height: 20px;
+      width: 32px;
+      height: 18px;
       border-radius: 99px;
       background: var(--mm-off);
       flex: none;
-      transition: background-color 140ms var(--mm-ease);
+      transition: background-color 160ms var(--mm-ease);
     }
     .mm-switch::after {
       content: "";
       position: absolute;
-      top: 2px;
-      left: 2px;
-      width: 16px;
-      height: 16px;
+      top: 2.5px;
+      left: 2.5px;
+      width: 13px;
+      height: 13px;
       border-radius: 50%;
       background: #ffffff;
       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-      transition: transform 150ms var(--mm-ease);
+      transition: transform 170ms var(--mm-ease);
     }
     .mm-item[aria-checked="true"] .mm-switch { background: var(--mm-accent); }
     .mm-item[aria-checked="true"] .mm-switch::after { transform: translateX(14px); }
@@ -394,7 +456,12 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
   };
 
   const getFocusable = (): HTMLElement[] =>
-    menuEl ? [...menuEl.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"], .mm-cust-btn')] : [];
+    menuEl
+      ? [
+          ...menuEl.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"], [role="menuitem"]'),
+          ...menuEl.querySelectorAll<HTMLElement>('.mm-cust-btn'),
+        ]
+      : [];
 
   const closeMenu = (returnFocus = false): void => {
     if (!menuOpen) return;
@@ -414,10 +481,22 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     menuEl.dataset.dark = isDarkMode(doc, win) ? '1' : '0';
     menuEl.replaceChildren();
 
-    const name = account?.name || currentAccount()?.name || 'Messa';
+    const info = account || currentAccount();
+    const name = info?.name || 'Messa';
     const header = doc.createElement('div');
     header.className = 'mm-zone-head';
-    header.textContent = name;
+    const av = doc.createElement('span');
+    av.className = 'mm-zone-avatar';
+    av.setAttribute('aria-hidden', 'true');
+    if (info?.picture) {
+      av.style.backgroundImage = `url("${info.picture}")`;
+    } else {
+      av.textContent = info?.initial || [...name][0] || 'M';
+    }
+    const nameSpan = doc.createElement('span');
+    nameSpan.className = 'mm-zone-head-name';
+    nameSpan.textContent = name;
+    header.append(av, nameSpan);
     menuEl.append(header);
 
     const sep1 = doc.createElement('div');
@@ -482,6 +561,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
           item.className = 'mm-item';
           item.setAttribute('role', 'menuitemcheckbox');
           item.setAttribute('aria-checked', String(on));
+          item.insertAdjacentHTML('beforeend', TOGGLE_ICONS[id]);
           const label = doc.createElement('span');
           label.className = 'mm-item-body';
           label.textContent = rt.say(def.en, def.vi);
@@ -509,7 +589,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     settingsBtn.type = 'button';
     settingsBtn.className = 'mm-item';
     settingsBtn.setAttribute('role', 'menuitem');
-    settingsBtn.insertAdjacentHTML('beforeend', MESSA_MARK_SVG);
+    settingsBtn.insertAdjacentHTML('beforeend', makeMessaMarkSvg('mm_acct', 18));
     const settingsBody = doc.createElement('span');
     settingsBody.className = 'mm-item-body';
     const settingsTitle = doc.createElement('span');
@@ -551,6 +631,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     const el = doc.createElement('div');
     el.id = ID_ACCOUNT_MENU;
     el.setAttribute('role', 'menu');
+    el.tabIndex = -1;
     el.setAttribute('aria-hidden', 'true');
     el.dataset.open = '0';
     el.addEventListener('keydown', (e) => {
@@ -580,7 +661,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     return el;
   };
 
-  const openMenuAt = (x: number, y: number, anchor: HTMLElement | null = null): void => {
+  const openMenuAt = (x: number, y: number, anchor: HTMLElement | null = null, fromKeyboard = false): void => {
     if (menuOpen && anchor && anchor === lastAnchor) {
       closeMenu(true);
       return;
@@ -600,7 +681,8 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     // Trigger layout before setting data-open so enter transition runs cleanly.
     void el.offsetWidth;
     el.dataset.open = '1';
-    getFocusable()[0]?.focus();
+    if (fromKeyboard) getFocusable()[0]?.focus();
+    else el.focus?.();
   };
 
   doc.addEventListener(
@@ -616,11 +698,11 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
   win.addEventListener('resize', () => closeMenu(false), { passive: true });
   win.addEventListener('blur', () => closeMenu(false));
 
-  const openAccountMenu = (): void => {
+  const openAccountMenu = (fromKeyboard = false): void => {
     const el = cachedButton?.isConnected ? cachedButton : doc.getElementById(ID_ACCOUNT);
     if (!el || !account) return;
     const box = el.getBoundingClientRect();
-    openMenuAt(box.left, box.bottom + 6, el);
+    openMenuAt(box.left, box.bottom + 6, el, fromKeyboard);
   };
 
   const syncButton = (force = false): void => {
@@ -642,11 +724,11 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       button.id = ID_ACCOUNT;
       button.setAttribute('role', 'button');
       button.tabIndex = 0;
-      button.addEventListener('click', openAccountMenu);
+      button.addEventListener('click', () => openAccountMenu(false));
       button.addEventListener('keydown', (event) => {
         if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault();
-        openAccountMenu();
+        openAccountMenu(true);
       });
     }
     cachedButton = button;
@@ -730,7 +812,22 @@ function installThreeDotMenuEntry(rt: Runtime): void {
         entry.type = 'button';
         entry.setAttribute('role', 'menuitem');
         entry.setAttribute(ATTR_MESSA_ENTRY, '1');
-        entry.insertAdjacentHTML('beforeend', MESSA_MARK_SVG);
+        // Align horizontally with Messenger's native Preferences row so the icon column stays flush.
+        const firstStyle = rt.win.getComputedStyle?.(first);
+        if (firstStyle) {
+          const padL = parseFloat(firstStyle.paddingLeft) || 0;
+          const padR = parseFloat(firstStyle.paddingRight) || 0;
+          const marL = parseFloat(firstStyle.marginLeft) || 0;
+          const marR = parseFloat(firstStyle.marginRight) || 0;
+          if (marL || marR) {
+            entry.style.marginLeft = `${marL}px`;
+            entry.style.marginRight = `${marR}px`;
+            entry.style.width = `calc(100% - ${marL + marR}px)`;
+          }
+          if (padL >= 8) entry.style.paddingLeft = `${padL}px`;
+          if (padR >= 8) entry.style.paddingRight = `${padR}px`;
+        }
+        entry.insertAdjacentHTML('beforeend', makeMessaMarkSvg('mm_3dot', 18));
         const label = doc.createElement('span');
         label.className = 'mm-entry-label';
         label.textContent = rt.say('Messa settings', 'Cài đặt Messa');

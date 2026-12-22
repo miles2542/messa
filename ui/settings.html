@@ -85,7 +85,7 @@
 
   .app-shell {
     display: grid;
-    grid-template-columns: 224px minmax(0, 1fr);
+    grid-template-columns: 208px minmax(0, 1fr);
     gap: 10px;
     height: 100vh;
     padding: 10px;
@@ -239,13 +239,14 @@
   .sheet {
     background: var(--sheet);
     border-radius: 12px;
+    border: 1px solid var(--separator);
     box-shadow: var(--shadow-sheet);
     min-width: 0;
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
     scroll-behavior: smooth;
-    padding: 22px 26px 32px;
+    padding: 20px 26px 32px;
     position: relative;
   }
   .sheet::-webkit-scrollbar { width: 8px; }
@@ -343,10 +344,11 @@
   }
   .section h2 {
     margin: 0;
-    font-size: 14px;
-    font-weight: 650;
-    letter-spacing: -0.01em;
-    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.045em;
+    text-transform: uppercase;
+    color: var(--muted);
   }
   .subhead {
     margin: 14px 0 4px;
@@ -365,9 +367,10 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    padding: 11px 4px;
+    padding: 11px 8px;
+    margin: 0 -8px;
     min-height: 46px;
-    border-radius: 6px;
+    border-radius: 8px;
     transition: background-color 110ms var(--ease-out);
   }
   .row + .row, .themes + .row, .row + .themes {
@@ -932,7 +935,7 @@
 
       <nav class="nav" id="nav" aria-label="Categories">
         <button type="button" class="nav-item active" data-target="sec-general">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="11" cy="18" r="2" fill="currentColor"/></svg>
           <span class="nav-text" data-i18n="general">General</span>
           <span class="shortcut-hint" aria-hidden="true">1</span>
         </button>
@@ -971,21 +974,49 @@
     <main class="sheet" id="sheet">
       <header class="brand-header" id="brand-header">
         <div class="brand-left">
-          <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+          <svg class="brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" aria-hidden="true">
             <defs>
-              <linearGradient id="messa-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+              <linearGradient id="messa_s_b" x1="4%" y1="0%" x2="96%" y2="100%">
                 <stop offset="0%" stop-color="#38BDF8"/>
-                <stop offset="48%" stop-color="#4F46E5"/>
+                <stop offset="46%" stop-color="#4F46E5"/>
                 <stop offset="100%" stop-color="#4C1D95"/>
               </linearGradient>
-              <linearGradient id="messa-rim" x1="12" y1="10" x2="52" y2="54" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#E0E7FF" stop-opacity="0.85"/>
-                <stop offset="100%" stop-color="#C4B5FD" stop-opacity="0.25"/>
+              <linearGradient id="messa_s_m" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#3730A3"/>
+                <stop offset="48%" stop-color="#6366F1"/>
+                <stop offset="100%" stop-color="#22D3EE"/>
               </linearGradient>
+              <linearGradient id="messa_s_f" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.97"/>
+                <stop offset="34%" stop-color="#ECFEFF" stop-opacity="0.91"/>
+                <stop offset="70%" stop-color="#E0E7FF" stop-opacity="0.88"/>
+                <stop offset="100%" stop-color="#C4B5FD" stop-opacity="0.91"/>
+              </linearGradient>
+              <linearGradient id="messa_s_c" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.95"/>
+                <stop offset="38%" stop-color="#38BDF8" stop-opacity="0.88"/>
+                <stop offset="72%" stop-color="#818CF8" stop-opacity="0.88"/>
+                <stop offset="100%" stop-color="#A855F7" stop-opacity="0.90"/>
+              </linearGradient>
+              <linearGradient id="messa_s_s" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+                <stop offset="44%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+                <stop offset="76%" stop-color="#E0F2FE" stop-opacity="0.54"/>
+                <stop offset="100%" stop-color="#F5D0FE" stop-opacity="0.30"/>
+              </linearGradient>
+              <clipPath id="messa_s_fc">
+                <path d="M174 612 C148 524 206 434 322 398 C442 360 546 396 632 320 C698 262 742 208 796 234 C858 264 892 372 854 486 C818 594 716 670 584 666 C458 662 376 648 268 712 C218 742 188 698 174 612 Z"/>
+              </clipPath>
             </defs>
-            <path d="M32 6C16.5 6 4 17 4 30.5c0 7.7 4 14.5 10.3 19V58l9.4-5.2c2.6.7 5.4 1.1 8.3 1.1 15.5 0 28-11 28-24.4S47.5 6 32 6Z" fill="url(#messa-bg)"/>
-            <path d="M32 8.2C17.8 8.2 6.2 18.2 6.2 30.5c0 7 3.7 13.3 9.7 17.5l.6.4v6.2l6.9-3.8.6.2c2.5.7 5.2 1.1 8 1.1 14.2 0 25.8-10 25.8-21.6S46.2 8.2 32 8.2Z" fill="none" stroke="url(#messa-rim)" stroke-width="1.4"/>
-            <path d="M18 35.5c5.8-6.6 10.8-9.8 14.5-6.2 2.4 2.3 5.2 3.1 13.5-2.8-5.5 7.4-10.8 10.8-14.8 7-2.6-2.5-5.3-3.1-13.2 2Z" fill="#ECFEFF" fill-opacity="0.95"/>
+            <g transform="translate(-121.6,-134.0) scale(1.24)">
+              <path d="M174 612 C122 480 168 318 292 238 C418 156 598 172 710 278 C758 326 788 384 800 442 C728 374 608 354 502 404 C396 454 322 560 256 666 C226 714 190 658 174 612 Z" fill="url(#messa_s_b)"/>
+              <path d="M710 278 C836 398 872 586 774 716 C680 842 496 876 352 814 L228 858 C206 866 186 846 196 824 L236 694 C346 676 482 640 578 560 C658 494 686 394 710 278 Z" fill="url(#messa_s_m)"/>
+              <path d="M174 612 C148 524 206 434 322 398 C442 360 546 396 632 320 C698 262 742 208 796 234 C858 264 892 372 854 486 C818 594 716 670 584 666 C458 662 376 648 268 712 C218 742 188 698 174 612 Z" fill="url(#messa_s_f)"/>
+              <g clip-path="url(#messa_s_fc)">
+                <path d="M144 628 C174 476 318 366 504 366 C644 366 762 316 854 220 L904 464 C744 572 584 602 430 652 C320 688 232 744 170 750 Z" fill="url(#messa_s_c)"/>
+                <path d="M230 526 C312 442 424 434 532 406 C634 380 720 314 786 280" fill="none" stroke="url(#messa_s_s)" stroke-width="24" stroke-linecap="round"/>
+              </g>
+            </g>
           </svg>
           <div>
             <div class="brand-title-row">
