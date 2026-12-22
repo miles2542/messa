@@ -377,6 +377,12 @@ fn cdp_key_spec(name: &str) -> (String, String, i32, Option<String>) {
     match name {
         "Enter" => ("Enter".into(), "Enter".into(), 13, Some("\r".into())),
         "Tab" => ("Tab".into(), "Tab".into(), 9, None),
+        "Control" | "ControlLeft" => ("Control".into(), "ControlLeft".into(), 17, None),
+        "ControlRight" => ("Control".into(), "ControlRight".into(), 17, None),
+        "Shift" | "ShiftLeft" => ("Shift".into(), "ShiftLeft".into(), 16, None),
+        "ShiftRight" => ("Shift".into(), "ShiftRight".into(), 16, None),
+        "BracketLeft" | "[" => ("[".into(), "BracketLeft".into(), 219, Some("[".into())),
+        "BracketRight" | "]" => ("]".into(), "BracketRight".into(), 221, Some("]".into())),
         "Backspace" => ("Backspace".into(), "Backspace".into(), 8, None),
         "Escape" => ("Escape".into(), "Escape".into(), 27, None),
         "Delete" => ("Delete".into(), "Delete".into(), 46, None),
@@ -564,6 +570,35 @@ pub(super) fn cdp_commands_for_steps(
                     ));
                 }
             }
+        } else if let Some(name) = step["keyDown"].as_str() {
+            let (key, code, vk, text) = cdp_key_spec(name);
+            let mut down = json!({
+                "type": if text.is_some() && (modifiers & 7) == 0 { "keyDown" } else { "rawKeyDown" },
+                "key": key,
+                "code": code,
+                "windowsVirtualKeyCode": vk,
+                "nativeVirtualKeyCode": vk,
+                "modifiers": modifiers,
+            });
+            if let Some(t) = text.as_deref().filter(|_| (modifiers & 7) == 0) {
+                down["text"] = json!(t);
+                down["unmodifiedText"] = json!(t);
+            }
+            out.push_back(("Input.dispatchKeyEvent", down.to_string()));
+        } else if let Some(name) = step["keyUp"].as_str() {
+            let (key, code, vk, _text) = cdp_key_spec(name);
+            out.push_back((
+                "Input.dispatchKeyEvent",
+                json!({
+                    "type": "keyUp",
+                    "key": key,
+                    "code": code,
+                    "windowsVirtualKeyCode": vk,
+                    "nativeVirtualKeyCode": vk,
+                    "modifiers": modifiers,
+                })
+                .to_string(),
+            ));
         } else if let Some(name) = step["key"].as_str() {
             let (key, code, vk, text) = cdp_key_spec(name);
             push_key(&mut out, &key, &code, vk, text.as_deref(), modifiers);
