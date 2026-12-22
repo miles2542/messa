@@ -34,7 +34,7 @@ tests while `scripts/build-inject.mjs` bundles `index.ts` via `esbuild` into
 | `theme/marks.ts` | Theme-only `data-fmess-ui` markers (composer icons, reply block, edit panel, header call/info buttons, list menu, reaction picker `more-emojis`) |
 | `theme/hooks.ts` | Theme-requested sidebar/window buttons, search box, and quick reactions |
 | `theme/apply.ts` | Theme and font stylesheet install/teardown |
-| `features/*.ts` | Self-contained feature installers (`splash`, `privacy`, `routes`, `layout`, `panes`, `contextmenu`, `selection`, `scrollbars`, `viewer`, `shortcuts`, `notifications`, `unread-badge`, `read-ahead`, `notification-reply`, `downloads`, `passkeys`, `recover`) |
+| `features/*.ts` | Self-contained feature installers (`splash`, `privacy`, `routes`, `layout`, `panes`, `contextmenu`, `selection`, `scrollbars`, `viewer`, `mru-switcher`, `shortcuts`, `notifications`, `unread-badge`, `read-ahead`, `notification-reply`, `downloads`, `passkeys`, `recover`) |
 | `features/pinned/` | Pinned chats feature (`session.ts`, `react-ui.ts`, `menu.ts`, `index.ts`) |
 
 To typecheck or build the bundle manually:

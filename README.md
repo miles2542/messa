@@ -28,7 +28,8 @@ Messa wraps `https://www.facebook.com/messages/` in a dedicated Windows WebView2
 | `Ctrl+K` | Search chats |
 | `Ctrl+N` | New message |
 | `Ctrl+1` … `Ctrl+9` | Open the 1st … 9th chat |
-| `Ctrl+Shift+]` / `Ctrl+Shift+[`, `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous chat |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch recent chats (most recently used) |
+| `Ctrl+Shift+]` / `Ctrl+Shift+[` | Next / previous chat in list |
 | `Ctrl+Shift+H` | Back to the chat list |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / actual size |
 | `Ctrl+,` | Settings |

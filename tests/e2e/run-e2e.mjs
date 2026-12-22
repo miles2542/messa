@@ -261,6 +261,29 @@ function buildSpecs(tempRoot) {
         return `sent+deleted=${r.sentId}, notifyCaptured=yes, nodes=${report.perfMetrics.Nodes}, cspViolations=${r.cspViolationCount}`;
       },
     },
+    {
+      name: 'ctrl-tab-mru',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'ctrl-tab-mru.js'),
+        '--ready', 'chats',
+        '--delay', '0.5',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (
+          !r?.quickTapNoFlicker ||
+          !r?.escapeCancelled ||
+          !r?.redactChecked ||
+          !r?.hideAvatarsChecked ||
+          !r?.linearPreserved
+        ) {
+          throw new Error(`ctrl-tab-mru failed: ${JSON.stringify(r)}`);
+        }
+        return `quickTap=noFlicker, hudItems=${r.hudItemCount}, esc=ok, privacy=ok, linear=ok`;
+      },
+    },
   ];
 }
 

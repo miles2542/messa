@@ -28,7 +28,8 @@ Messa mở `https://www.facebook.com/messages/` trong một cửa sổ Windows W
 | `Ctrl+K` | Tìm kiếm đoạn chat |
 | `Ctrl+N` | Tin nhắn mới |
 | `Ctrl+1` … `Ctrl+9` | Mở đoạn chat thứ 1 … 9 |
-| `Ctrl+Shift+]` / `Ctrl+Shift+[`, `Ctrl+Tab` / `Ctrl+Shift+Tab` | Đoạn chat kế tiếp / trước đó |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Chuyển nhanh đoạn chat gần đây (MRU) |
+| `Ctrl+Shift+]` / `Ctrl+Shift+[` | Đoạn chat kế tiếp / trước đó trong danh sách |
 | `Ctrl+Shift+H` | Về danh sách chat |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Phóng to / thu nhỏ / cỡ mặc định |
 | `Ctrl+,` | Cài đặt |

@@ -1738,6 +1738,15 @@
     fixtureState.activeThreadId = urlMatch[1];
   }
 
+  window.addEventListener('popstate', () => {
+    const match = location.pathname.match(/\/messages\/(?:e2ee\/)?t\/(\d+)/);
+    if (match && threadRows.some((t) => I64.to_string(t.threadKey) === match[1])) {
+      fixtureState.activeThreadId = match[1];
+      renderChatPane();
+      scheduleRender();
+    }
+  });
+
   renderChatPane();
   renderDetailsSearch();
   rootRenderer();

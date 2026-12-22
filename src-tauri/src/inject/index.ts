@@ -8,6 +8,7 @@ import { installFacebookModules, type MessageNotificationMeta } from './facebook
 import { createSoundController, installMessengerPrefs } from './facebook/prefs.ts';
 import { installContextMenu } from './features/contextmenu.ts';
 import { installDownloads } from './features/downloads.ts';
+import { createMruSwitcher } from './features/mru-switcher.ts';
 import { installNotificationReply } from './features/notification-reply.ts';
 import { installNotifications } from './features/notifications.ts';
 import { installPanes } from './features/panes.ts';
@@ -76,6 +77,7 @@ function boot(): void {
   let clearOpenChatNotifications: () => void = () => {};
   let onListReady: () => void = () => {};
   let onRouteChange: () => void = () => {};
+  let onMruRouteChange: (pathname: string) => void = () => {};
   let onSearchInputChange: (placeholder: string) => void = () => {};
   let syncAccountButton: (force?: boolean) => void = () => {};
   let viewerIsOpen: () => boolean = () => false;
@@ -154,6 +156,7 @@ function boot(): void {
     activity.markSwitch();
     surfaces.invalidateRow();
     surfaces.scheduleSync();
+    onMruRouteChange(rt.loc.pathname);
   };
 
   // 8. Context menus & selection/spellcheck/double-click reply
@@ -178,10 +181,19 @@ function boot(): void {
   // Sync once root exists in case the page opened directly on /messenger_media.
   rt.withRoot(routes.syncRoute);
 
-  // 11. Keyboard shortcuts
+  // 11. MRU chat switcher (registered before shortcuts so Escape cancels HUD first) & keyboard shortcuts
+  const mruSwitcher = createMruSwitcher(rt, {
+    onChatsPage: routes.onChatsPage,
+    isViewerOpen: viewer.isViewerOpen,
+    getPrivacyState: () => privacy.state,
+  });
+  onMruRouteChange = mruSwitcher.recordRoute;
+  mruSwitcher.recordRoute(rt.loc.pathname);
+
   const shortcuts = installShortcuts(rt, {
     onChatsPage: routes.onChatsPage,
     isViewerOpen: viewer.isViewerOpen,
+    onMruTab: mruSwitcher.handleTabKeyDown,
   });
 
   // 12. Notifications & fallback notifier
@@ -269,8 +281,14 @@ function boot(): void {
     }
     if ('blockTyping' in next) privacy.setBlockTyping(Boolean(next.blockTyping));
     if ('lang' in next) rt.setLocale(next.lang);
-    if ('hideAvatars' in next) privacy.setHideAvatars(Boolean(next.hideAvatars));
-    if ('redactMode' in next) privacy.setRedactMode(Boolean(next.redactMode));
+    if ('hideAvatars' in next) {
+      privacy.setHideAvatars(Boolean(next.hideAvatars));
+      mruSwitcher.syncPrivacy();
+    }
+    if ('redactMode' in next) {
+      privacy.setRedactMode(Boolean(next.redactMode));
+      mruSwitcher.syncPrivacy();
+    }
     if ('spellCheck' in next) selection.setSpellCheck(next.spellCheck !== false);
     if ('paneWidths' in next) panes.setWidths(next.paneWidths);
     if ('theme' in next) {

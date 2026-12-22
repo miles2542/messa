@@ -5,6 +5,7 @@ import { ATTR_UI } from '../theme/contract.ts';
 export interface ShortcutsDeps {
   onChatsPage: () => boolean;
   isViewerOpen: () => boolean;
+  onMruTab?: (event: KeyboardEvent) => boolean;
 }
 
 export interface ShortcutsHandle {
@@ -222,7 +223,14 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
         action = ['openChat', Number(event.code.slice(5)) - 1];
       } else if (primary && event.shiftKey && event.code === 'BracketRight') action = ['moveChat', 1];
       else if (primary && event.shiftKey && event.code === 'BracketLeft') action = ['moveChat', -1];
-      else if (event.ctrlKey && event.code === 'Tab') action = ['moveChat', event.shiftKey ? -1 : 1];
+      else if (event.ctrlKey && !event.altKey && !event.metaKey && event.code === 'Tab') {
+        if (deps.onMruTab?.(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
       if (!action && event.ctrlKey && !event.altKey && !event.metaKey) {
         const menu = event.shiftKey ? MENU_SHIFT_KEYS[event.code] : MENU_KEYS[event.code];
         if (menu) {
