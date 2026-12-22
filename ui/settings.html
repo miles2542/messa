@@ -6,396 +6,1401 @@
 <title>Messa Settings</title>
 <style>
   :root {
-    --bg: #f2f2f7;
-    --group: #ffffff;
-    --text: #1c1c1e;
-    --muted: #6e6e73;
-    --separator: rgba(60, 60, 67, 0.15);
+    --shell: #eaedf4;
+    --sheet: #ffffff;
+    --surface-subtle: #f4f6fb;
+    --surface-hover: rgba(20, 22, 31, 0.045);
+    --surface-active: rgba(20, 22, 31, 0.075);
+    --nav-active: #ffffff;
+    --text: #14161f;
+    --text-secondary: #4a5060;
+    --muted: #666d7e;
+    --separator: rgba(20, 22, 31, 0.08);
+    --separator-strong: rgba(20, 22, 31, 0.14);
     --accent: #4f46e5;
-    --switch-off: #d1d1d6;
-    --error: #d70015;
+    --accent-hover: #4338ca;
+    --accent-soft: rgba(79, 70, 229, 0.1);
+    --accent-text: #4338ca;
+    --switch-off: #cfd4e0;
+    --switch-thumb: #ffffff;
+    --error: #c81e1e;
+    --error-soft: rgba(200, 30, 30, 0.08);
+    --ok: #0f766e;
     --control: #ffffff;
-    --control-border: rgba(0, 0, 0, 0.14);
-    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 12'%3E%3Cpath d='M1 4.5 4 1.5l3 3M1 7.5l3 3 3-3' fill='none' stroke='%236e6e73' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --control-border: rgba(20, 22, 31, 0.13);
+    --popover: rgba(255, 255, 255, 0.98);
+    --shadow-sheet: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.04);
+    --shadow-nav-active: 0 1px 2px rgba(15, 23, 42, 0.06);
+    --shadow-popover: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+    --seg-bg: #eef0f6;
+    --seg-thumb: #ffffff;
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
     color-scheme: light dark;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #1c1c1e;
-      --group: #2c2c2e;
-      --text: #f2f2f7;
-      --muted: #98989f;
-      --separator: rgba(235, 235, 245, 0.15);
+      --shell: #13151c;
+      --sheet: #1d1e24;
+      --surface-subtle: #252730;
+      --surface-hover: rgba(255, 255, 255, 0.055);
+      --surface-active: rgba(255, 255, 255, 0.09);
+      --nav-active: #252730;
+      --text: #f1f3f9;
+      --text-secondary: #c5cbd9;
+      --muted: #8f96a8;
+      --separator: rgba(255, 255, 255, 0.075);
+      --separator-strong: rgba(255, 255, 255, 0.14);
       --accent: #6366f1;
-      --switch-off: #48484a;
-      --error: #ff6961;
-      --control: #3a3a3c;
-      --control-border: rgba(255, 255, 255, 0.1);
-      --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 12'%3E%3Cpath d='M1 4.5 4 1.5l3 3M1 7.5l3 3 3-3' fill='none' stroke='%23c7c7cc' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      --accent-hover: #7577f5;
+      --accent-soft: rgba(99, 102, 241, 0.16);
+      --accent-text: #a5b4fc;
+      --switch-off: #3a3e4b;
+      --switch-thumb: #f8fafc;
+      --error: #f87171;
+      --error-soft: rgba(248, 113, 113, 0.12);
+      --ok: #2dd4bf;
+      --control: #252730;
+      --control-border: rgba(255, 255, 255, 0.12);
+      --popover: rgba(34, 36, 44, 0.98);
+      --shadow-sheet: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.25);
+      --shadow-nav-active: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-popover: 0 16px 38px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.28);
+      --seg-bg: #15171e;
+      --seg-thumb: #2b2e39;
     }
   }
+
   * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
   body {
-    margin: 0;
-    padding: 20px 20px 28px;
-    background: var(--bg);
+    background: var(--shell);
     color: var(--text);
-    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    font: 13.5px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
     -webkit-user-select: none;
     user-select: none;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
   }
-  h2 {
-    margin: 20px 4px 6px;
-    font-size: 12px;
-    font-weight: 600;
+
+  .app-shell {
+    display: grid;
+    grid-template-columns: 208px minmax(0, 1fr);
+    gap: 10px;
+    height: 100vh;
+    padding: 10px;
+  }
+
+  /* Left mineral rail */
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    padding: 4px 2px 6px;
+    gap: 10px;
+  }
+
+  .search-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .search-icon {
+    position: absolute;
+    left: 10px;
+    width: 14px;
+    height: 14px;
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
+    pointer-events: none;
   }
-  body > h2:first-child { margin-top: 0; }
-  .group { background: var(--group); border-radius: 10px; overflow: hidden; }
+  #search {
+    width: 100%;
+    height: 32px;
+    padding: 0 28px 0 30px;
+    border-radius: 8px;
+    border: 1px solid var(--separator-strong);
+    background: var(--sheet);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    outline: none;
+    transition: border-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+  }
+  #search::placeholder { color: var(--muted); }
+  #search:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+  .search-clear {
+    position: absolute;
+    right: 6px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: none;
+    min-height: 0;
+  }
+  .search-clear:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+  .search-clear[hidden] { display: none !important; }
+
+  .shortcut-hint {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    opacity: 0;
+    transform: translateY(1px);
+    transition: opacity 110ms var(--ease-out), transform 110ms var(--ease-out);
+    pointer-events: none;
+  }
+  body.ctrl-held .shortcut-hint {
+    opacity: 0.85;
+    transform: translateY(0);
+  }
+  .search-hint {
+    position: absolute;
+    right: 9px;
+  }
+  #search:not(:placeholder-shown) ~ .search-hint { opacity: 0; }
+
+  .nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    overflow-y: auto;
+    min-height: 0;
+    padding-right: 2px;
+  }
+  .nav-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    min-height: 34px;
+    padding: 6px 10px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    box-shadow: none;
+    transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), transform 100ms var(--ease-out);
+  }
+  .nav-item svg {
+    width: 15px;
+    height: 15px;
+    flex: none;
+    color: var(--muted);
+    transition: color 120ms var(--ease-out);
+  }
+  .nav-item .nav-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nav-item.active {
+    background: var(--nav-active);
+    color: var(--text);
+    box-shadow: var(--shadow-nav-active);
+  }
+  .nav-item.active svg { color: var(--accent); }
+  .nav-item:active { transform: scale(0.985); }
+  .nav-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+  .sidebar-footer {
+    margin-top: auto;
+    padding: 8px 10px 2px;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.4;
+    border-top: 1px solid var(--separator);
+  }
+  .sidebar-footer .ctrl-tip {
+    opacity: 0.72;
+  }
+
+  /* Right elevated workspace sheet */
+  .sheet {
+    background: var(--sheet);
+    border-radius: 12px;
+    border: 1px solid var(--separator);
+    box-shadow: var(--shadow-sheet);
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scroll-behavior: smooth;
+    padding: 20px 26px 32px;
+    position: relative;
+  }
+  .sheet::-webkit-scrollbar { width: 8px; }
+  .sheet::-webkit-scrollbar-track { background: transparent; }
+  .sheet::-webkit-scrollbar-thumb {
+    background: rgba(128, 134, 152, 0.28);
+    border-radius: 99px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  .sheet::-webkit-scrollbar-thumb:hover {
+    background: rgba(128, 134, 152, 0.45);
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  /* Brand & Update Header */
+  .brand-header {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 2px 0 18px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--separator);
+  }
+  .brand-left {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    min-width: 0;
+  }
+  .brand-copy {
+    flex: 1;
+    min-width: 0;
+  }
+  .brand-mark {
+    width: 38px;
+    height: 38px;
+    flex: none;
+    display: block;
+  }
+  .brand-title-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .brand-name {
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    color: var(--text);
+    line-height: 1.2;
+  }
+  .brand-version {
+    font-size: 12.5px;
+    font-weight: 450;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+    line-height: 1.2;
+  }
+  .brand-version:empty { display: none; }
+  .brand-tagline {
+    margin: 3px 0 0;
+    font-size: 12.5px;
+    color: var(--muted);
+    line-height: 1.45;
+    overflow-wrap: break-word;
+  }
+  .brand-update-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    flex-wrap: wrap;
+    border-radius: 8px;
+    transition: background-color 160ms var(--ease-out);
+  }
+  .brand-header[data-update-state="available"] .brand-update-bar,
+  .brand-header[data-update-state="ready"] .brand-update-bar {
+    background: var(--accent-soft);
+    padding: 8px 12px;
+  }
+  .update-meta {
+    flex: 1 1 180px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .update-status {
+    font-size: 12.5px;
+    font-weight: 450;
+    color: var(--muted);
+    line-height: 1.35;
+    text-align: left;
+    overflow-wrap: break-word;
+    min-width: 0;
+  }
+  .brand-header[data-update-state="up-to-date"] .update-status,
+  .brand-header[data-update-state="ready"] .update-status {
+    color: var(--ok);
+    font-weight: 500;
+  }
+  .brand-header[data-update-state="available"] .update-status {
+    color: var(--accent-text);
+    font-weight: 550;
+  }
+  .brand-header[data-update-state="error"] .update-status { color: var(--error); }
+  .update-progress {
+    width: 100%;
+    max-width: 240px;
+    height: 3px;
+    border-radius: 99px;
+    background: var(--separator-strong);
+    overflow: hidden;
+  }
+  .update-progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 99px;
+    background: var(--accent);
+    transition: width 220ms var(--ease-out);
+  }
+  .brand-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+
+  /* Sections & rows */
+  .section {
+    padding: 4px 0 20px;
+    scroll-margin-top: 14px;
+  }
+  .section + .section {
+    border-top: 1px solid var(--separator);
+    padding-top: 20px;
+  }
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .section h2 {
+    margin: 0;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.045em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .subhead {
+    margin: 14px 0 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .group {
+    display: flex;
+    flex-direction: column;
+  }
   .row {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 10px 14px;
-    min-height: 44px;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 11px 8px;
+    margin: 0 -8px;
+    min-height: 46px;
+    border-radius: 8px;
+    transition: background-color 110ms var(--ease-out);
   }
-  .row + .row, .themes + .row { border-top: 1px solid var(--separator); }
+  .row + .row, .themes + .row, .row + .themes {
+    border-top: 1px solid var(--separator);
+  }
   .row.disabled { opacity: 0.45; }
-  .label { flex: 1; }
-  .hint { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted); }
+  .row.disabled .control-wrap, .row.disabled .switch { pointer-events: none; }
+  .row-stack {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .label {
+    flex: 1;
+    min-width: 0;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--text);
+    overflow-wrap: break-word;
+  }
+  .hint {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.4;
+    color: var(--muted);
+    overflow-wrap: break-word;
+  }
   .hint.warning { color: var(--error); }
   kbd { font: inherit; }
 
-  .switch { position: relative; width: 38px; height: 22px; flex: none; }
-  .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    flex: none;
+  }
+
+  /* Bespoke tactile switch */
+  .switch {
+    position: relative;
+    width: 38px;
+    height: 22px;
+    flex: none;
+  }
+  .switch input {
+    position: absolute;
+    inset: -6px;
+    opacity: 0;
+    margin: 0;
+    cursor: pointer;
+    z-index: 2;
+  }
   .switch span {
-    position: absolute; inset: 0; border-radius: 11px;
-    background: var(--switch-off); transition: background 0.15s; pointer-events: none;
+    position: absolute;
+    inset: 0;
+    border-radius: 99px;
+    background: var(--switch-off);
+    transition: background-color 150ms var(--ease-out);
+    pointer-events: none;
   }
   .switch span::after {
-    content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px;
-    border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-    transition: transform 0.15s;
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--switch-thumb);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+    transform-origin: left center;
+    transition: transform 170ms var(--ease-out), width 120ms var(--ease-out);
   }
+  .switch input:active + span::after { width: 22px; }
   .switch input:checked + span { background: var(--accent); }
   .switch input:checked + span::after { transform: translateX(16px); }
-  .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .switch input:checked:active + span::after { transform: translateX(12px); width: 22px; }
+  .switch input:focus-visible + span {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
 
-  /* Flat controls with consistent styling across light and dark mode. */
-  select, button, input[type="text"] {
+  /* Buttons & text inputs */
+  button, input[type="text"] {
     font: inherit;
+    font-size: 13px;
     color: var(--text);
-    background-color: var(--control);
+    background: var(--control);
     border: 1px solid var(--control-border);
+    border-radius: 7px;
+    padding: 5px 12px;
+    min-height: 30px;
+    transition: background-color 120ms var(--ease-out), border-color 120ms var(--ease-out), transform 100ms var(--ease-out), opacity 120ms var(--ease-out);
+  }
+  button {
+    cursor: pointer;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  button:active:not(:disabled) { transform: scale(0.97); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button:focus-visible, input[type="text"]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  button.btn-primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: #ffffff;
+  }
+  button.btn-subtle {
+    background: var(--surface-subtle);
+    border-color: var(--separator-strong);
+  }
+  input[type="text"] {
+    width: 176px;
+    max-width: 100%;
+    outline: none;
+  }
+  input[type="text"]:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+
+  /* Hidden native select backing custom dropdown / segmented control */
+  .native-select-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+    pointer-events: none;
+  }
+
+  /* Custom animated dropdown */
+  .dd {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    min-width: 132px;
+    max-width: 210px;
+  }
+  .dd.dd-font { min-width: 162px; max-width: 220px; }
+  .dd-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    min-height: 30px;
+    padding: 5px 10px 5px 11px;
+    background: var(--control);
+    border: 1px solid var(--control-border);
+    border-radius: 7px;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+  .dd-trigger-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dd-chevron {
+    width: 12px;
+    height: 12px;
+    flex: none;
+    color: var(--muted);
+    transition: transform 150ms var(--ease-out);
+  }
+  .dd.open .dd-chevron { transform: rotate(180deg); }
+  .dd.open .dd-trigger {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+  .dd-menu {
+    position: fixed;
+    z-index: 900;
+    min-width: 168px;
+    max-width: 280px;
+    max-height: 260px;
+    overflow-y: auto;
+    padding: 4px;
+    border-radius: 10px;
+    background: var(--popover);
+    border: 1px solid var(--separator-strong);
+    box-shadow: var(--shadow-popover);
+    opacity: 0;
+    transform: translateY(-4px) scale(0.95);
+    transform-origin: top right;
+    transition: opacity 125ms var(--ease-out), transform 125ms var(--ease-out);
+    pointer-events: none;
+    backdrop-filter: blur(18px);
+  }
+  .dd-menu.flip-up {
+    transform: translateY(4px) scale(0.95);
+    transform-origin: bottom right;
+  }
+  .dd-menu.open {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    transition: opacity 170ms var(--ease-out), transform 170ms var(--ease-out);
+    pointer-events: auto;
+  }
+  .dd-group-label {
+    padding: 6px 9px 3px;
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .dd-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-height: 30px;
+    padding: 5px 9px;
+    border: none;
     border-radius: 6px;
-    padding: 4px 10px;
-    min-height: 26px;
-    box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.08);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 450;
+    text-align: left;
+    cursor: pointer;
+    box-shadow: none;
+    transition: background-color 90ms var(--ease-out);
   }
-  input[type="text"] { width: 160px; box-shadow: none; }
-  select {
-    -webkit-appearance: none;
-    appearance: none;
-    padding-right: 26px;
-    background-image: var(--chevron);
-    background-repeat: no-repeat;
-    background-position: right 9px center;
-    background-size: 8px 12px;
+  .dd-opt:active { transform: none; }
+  .dd-opt.focused { background: var(--surface-hover); }
+  .dd-opt[aria-selected="true"] {
+    color: var(--accent-text);
+    font-weight: 600;
   }
-  select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  button { cursor: pointer; }
-  .controls { display: flex; gap: 6px; }
-  #font { max-width: 190px; }
+  .dd-opt-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dd-check {
+    width: 13px;
+    height: 13px;
+    flex: none;
+    color: var(--accent);
+    opacity: 0;
+  }
+  .dd-opt[aria-selected="true"] .dd-check { opacity: 1; }
+
+  /* Sliding segmented control */
+  .seg {
+    position: relative;
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    align-items: center;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--seg-bg);
+    border: 1px solid var(--separator);
+    flex: none;
+  }
+  .seg-thumb {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 3px;
+    border-radius: 6px;
+    background: var(--seg-thumb);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+    transition: transform 200ms var(--ease-out), width 200ms var(--ease-out);
+    pointer-events: none;
+  }
+  .seg-btn {
+    position: relative;
+    z-index: 1;
+    min-height: 24px;
+    padding: 3px 11px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 500;
+    box-shadow: none;
+    transition: color 150ms var(--ease-out);
+  }
+  .seg-btn[aria-checked="true"] {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .seg-btn:active { transform: none; }
+  .seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+  /* Theme cards */
   .themes {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
     gap: 10px;
-    padding: 4px 14px 14px;
+    padding: 4px 0 14px;
   }
   .theme-card {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 6px;
     width: 100%;
     min-width: 0;
-    padding: 6px;
+    padding: 5px;
     box-shadow: none;
-    border: 2px solid transparent;
-    border-radius: 12px;
-    background: none;
+    border: 1.5px solid var(--separator);
+    border-radius: 10px;
+    background: var(--surface-subtle);
     color: var(--text);
     font: inherit;
     text-align: left;
+    transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), transform 110ms var(--ease-out);
   }
-  .theme-card:hover { border-color: var(--separator); }
-  .theme-card[aria-checked="true"] { border-color: var(--accent); }
+  .theme-card[aria-checked="true"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .theme-card:active { transform: scale(0.97); }
+  .theme-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .mini {
+    position: relative;
     display: flex;
-    box-sizing: border-box;
     width: 100%;
-    height: 96px;
+    height: 76px;
     overflow: hidden;
     border: 1px solid var(--separator);
-    border-radius: 8px;
+    border-radius: 6px;
   }
-  .mini-rail { width: 14px; background: var(--rail); }
+  .mini-rail { width: 12px; background: var(--rail); }
   .mini-list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    box-sizing: border-box;
+    gap: 5px;
     width: 34%;
-    padding: 8px 5px;
+    padding: 7px 4px;
     background: var(--list);
   }
-  .mini-list i { height: 7px; border-radius: 4px; background: rgba(128, 128, 128, 0.35); }
+  .mini-list i { height: 6px; border-radius: 3px; background: rgba(128, 128, 128, 0.34); }
   .mini-chat {
     display: flex;
     flex: 1;
     min-width: 0;
     flex-direction: column;
     justify-content: flex-end;
-    gap: 5px;
-    padding: 8px;
+    gap: 4px;
+    padding: 7px;
     background: var(--chat);
   }
-  .mini-chat b { width: 62%; height: 11px; border-radius: 5px; background: var(--in); box-shadow: 0 0 0 0.5px rgba(128, 128, 128, 0.3); }
-  .mini-chat b.out { align-self: flex-end; width: 48%; background: var(--out); }
-  .mini-chat b.short { width: 36%; }
-  .theme-name { padding: 0 2px; text-align: center; }
-  button:active { opacity: 0.7; }
+  .mini-chat b { width: 64%; height: 9px; border-radius: 4px; background: var(--in); box-shadow: 0 0 0 0.5px rgba(128, 128, 128, 0.28); }
+  .mini-chat b.out { align-self: flex-end; width: 50%; background: var(--out); }
+  .mini-chat b.short { width: 38%; }
+  .theme-name-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 2px 1px;
+    font-size: 12px;
+    font-weight: 550;
+  }
+  .theme-check {
+    width: 12px;
+    height: 12px;
+    color: var(--accent);
+    display: none;
+    flex: none;
+  }
+  .theme-card[aria-checked="true"] .theme-check { display: inline-block; }
 
-  .note { margin: 18px 4px 0; font-size: 11.5px; color: var(--muted); }
-  #error { margin: 12px 4px 0; color: var(--error); font-size: 12px; min-height: 1em; }
+  /* Inline notice */
+  .note {
+    margin: 6px 0 12px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--separator);
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+
+  /* About & Changelog */
+  .about-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 4px 4px 8px;
+  }
+  .about-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 13px;
+  }
+  .about-credit {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+  .about-credit a {
+    color: var(--accent-text);
+    text-decoration: none;
+    font-weight: 500;
+  }
+  .about-credit a:hover { text-decoration: underline; }
+  .changelog-list {
+    margin: 4px 0 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .changelog-list li {
+    position: relative;
+    padding-left: 14px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    line-height: 1.45;
+  }
+  .changelog-list li::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 8px;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+
+  /* Search empty state */
+  .empty-search {
+    padding: 48px 20px;
+    text-align: center;
+    color: var(--muted);
+  }
+  .empty-search p {
+    margin: 0 0 12px;
+    font-size: 13.5px;
+    color: var(--text-secondary);
+  }
+
+  #error {
+    margin: 14px 4px 0;
+    color: var(--error);
+    font-size: 12.5px;
+    min-height: 1em;
+    padding: 0;
+  }
+  #error:not(:empty) {
+    padding: 8px 11px;
+    border-radius: 8px;
+    background: var(--error-soft);
+  }
+
   [hidden] { display: none !important; }
+
+  @media (hover: hover) and (pointer: fine) {
+    .nav-item:not(.active):hover {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+    .row:not(.disabled):hover {
+      background: var(--surface-hover);
+    }
+    button:not(:disabled):hover {
+      border-color: var(--separator-strong);
+      background: var(--surface-subtle);
+    }
+    button.btn-primary:not(:disabled):hover {
+      background: var(--accent-hover);
+      border-color: transparent;
+    }
+    .dd-trigger:hover {
+      border-color: var(--separator-strong);
+      background: var(--surface-subtle);
+    }
+    .dd-opt:hover { background: var(--surface-hover); }
+    .theme-card:not([aria-checked="true"]):hover {
+      border-color: var(--separator-strong);
+    }
+    .search-clear:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+  }
+
+  @media (max-width: 660px) {
+    .app-shell {
+      grid-template-columns: 184px minmax(0, 1fr);
+    }
+    .sheet { padding: 16px 16px 26px; }
+    .brand-header { padding: 14px 14px 12px; gap: 11px; }
+  }
+
+  :root[data-fmess-motion="off"] *,
+  :root[data-fmess-motion="off"] *::before,
+  :root[data-fmess-motion="off"] *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root:not([data-fmess-motion="on"]) *,
+    :root:not([data-fmess-motion="on"]) *::before,
+    :root:not([data-fmess-motion="on"]) *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 </style>
 </head>
 <body>
-  <h2 data-i18n="general">General</h2>
-  <div class="group">
-    <label class="row">
-      <span class="label"><span data-i18n="language">Language</span>
-        <span class="hint" data-i18n="languageHint">Messa's own menus and windows. Messenger follows your Facebook account.</span>
-      </span>
-      <select data-key="language">
-        <option value="" data-i18n="automatic">Automatic</option>
-        <option value="en">English</option>
-        <option value="vi">Tiếng Việt</option>
-      </select>
-    </label>
-    <label class="row">
-      <span class="label"><span data-i18n="spellCheck">Check spelling</span>
-        <span class="hint" data-i18n="spellCheckHint">Underlines misspelled words as you type. If words in your language get underlined even when they're right, just turn this off.</span>
-      </span>
-      <span class="switch"><input type="checkbox" data-key="spellCheck"><span></span></span>
-    </label>
-    <label class="row">
-      <span class="label" data-i18n="launchAtLogin">Open Messa at login</span>
-      <span class="switch"><input type="checkbox" data-key="launchAtLogin"><span></span></span>
-    </label>
-    <label class="row" data-needs="launchAtLogin">
-      <span class="label"><span data-i18n="startHidden">Start in the background</span>
-        <span class="hint" data-i18n="startHiddenHint">When opened at login, stay in the <span data-tray></span> instead of showing the window.</span>
-      </span>
-      <span class="switch"><input type="checkbox" data-key="startHidden"><span></span></span>
-    </label>
-    <label class="row">
-      <span class="label"><span data-i18n="closeToTray">Keep running when the window is closed</span>
-        <span class="hint" data-i18n="closeToTrayHint">Messa stays in the <span data-tray></span> so messages still arrive.</span>
-      </span>
-      <span class="switch"><input type="checkbox" data-key="closeToTray"><span></span></span>
-    </label>
-    <div class="row">
-      <span class="label"><span data-i18n="updates">Updates</span>
-        <span class="hint" id="version"></span>
-      </span>
-      <button type="button" id="check-updates" data-i18n="checkNow">Check Now</button>
-    </div>
-  </div>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Settings navigation">
+      <div class="search-wrap">
+        <svg class="search-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.5"/>
+          <path d="m10.5 10.5 3 3"/>
+        </svg>
+        <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="Search settings" data-i18n-placeholder="searchPlaceholder" aria-label="Search settings" data-i18n-label="searchPlaceholder">
+        <span class="shortcut-hint search-hint" aria-hidden="true">Ctrl+K</span>
+        <button type="button" class="search-clear" id="search-clear" hidden aria-label="Clear search" data-i18n-label="clearSearch">
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg>
+        </button>
+      </div>
 
-  <h2>Messenger</h2>
-  <div class="group" id="messenger">
-    <div class="row" data-messenger-row>
-      <span class="label"><span data-i18n="activeStatus">Active Status</span>
-        <span class="hint"><span data-i18n="activeStatusHint">Who sees you're active.</span> <span data-active-status></span></span>
-      </span>
-      <button type="button" data-open="activeStatus" data-i18n="change">Change…</button>
-    </div>
-    <label class="row" data-messenger-row>
-      <span class="label"><span data-i18n="sounds">Notification sounds</span>
-        <span class="hint" data-i18n="soundsHint">Sounds for incoming messages, calls, video chats and in-app sounds.</span>
-      </span>
-      <span class="switch"><input type="checkbox" data-pref="soundsOn"><span></span></span>
-    </label>
-    <label class="row" data-messenger-row>
-      <span class="label"><span data-i18n="doNotDisturb">Do Not Disturb</span>
-        <span class="hint" data-i18n="doNotDisturbHint">Mutes Messenger on all your devices.</span>
-      </span>
-      <select data-pref="muteFor">
-        <option value="0" data-i18n="off">Off</option>
-        <option value="900000" data-i18n="minutes15">15 minutes</option>
-        <option value="3600000" data-i18n="hour1">1 hour</option>
-        <option value="28800000" data-i18n="hours8">8 hours</option>
-        <option value="86400000" data-i18n="hours24">24 hours</option>
-        <option value="-1" data-i18n="untilOff">Until I turn it off</option>
-        <option value="on" hidden></option>
-      </select>
-    </label>
-    <div class="row" data-messenger-row>
-      <span class="label"><span data-i18n="morePrefs">More Messenger preferences</span>
-        <span class="hint" data-i18n="morePrefsHint">Payments, message delivery and blocking.</span>
-      </span>
-      <button type="button" data-open="" data-i18n="open">Open…</button>
-    </div>
-  </div>
-  <p class="note" data-messenger-missing data-i18n="messengerMissing" hidden>These belong to your Messenger account. Open Messa's window and sign in to change them here.</p>
+      <nav class="nav" id="nav" aria-label="Categories">
+        <button type="button" class="nav-item active" data-target="sec-general">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="11" cy="18" r="2" fill="currentColor"/></svg>
+          <span class="nav-text" data-i18n="general">General</span>
+          <span class="shortcut-hint" aria-hidden="true">1</span>
+        </button>
+        <button type="button" class="nav-item" data-target="sec-messenger">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7.6C2.5 4.7 5 2.5 8 2.5s5.5 2.2 5.5 5.1-2.5 5.1-5.5 5.1c-.7 0-1.4-.1-2-.3L3.1 13.7l.7-2.4c-.8-.9-1.3-2.2-1.3-3.7Z"/></svg>
+          <span class="nav-text" data-i18n="messengerAndChats">Messenger &amp; Chats</span>
+          <span class="shortcut-hint" aria-hidden="true">2</span>
+        </button>
+        <button type="button" class="nav-item" data-target="sec-notifications">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 6.8a3.8 3.8 0 0 1 7.6 0c0 3.4 1.3 4.6 1.3 4.6H2.9s1.3-1.2 1.3-4.6Z"/><path d="M6.6 13.3a1.6 1.6 0 0 0 2.8 0"/></svg>
+          <span class="nav-text" data-i18n="notifications">Notifications</span>
+          <span class="shortcut-hint" aria-hidden="true">3</span>
+        </button>
+        <button type="button" class="nav-item" data-target="sec-privacy">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2 3 4.1v3.7c0 3 2.1 5.3 5 6.2 2.9-.9 5-3.2 5-6.2V4.1L8 2Z"/></svg>
+          <span class="nav-text" data-i18n="privacy">Privacy</span>
+          <span class="shortcut-hint" aria-hidden="true">4</span>
+        </button>
+        <button type="button" class="nav-item" data-target="sec-appearance">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2a6 6 0 1 0 0 12c.9 0 1.5-.6 1.5-1.4 0-.4-.2-.8-.4-1.1-.3-.3-.4-.6-.4-1 0-.8.6-1.4 1.5-1.4H12a2 2 0 0 0 2-2C14 4.2 11.3 2 8 2Z"/><circle cx="5.2" cy="7.2" r=".7" fill="currentColor" stroke="none"/><circle cx="7.6" cy="5.2" r=".7" fill="currentColor" stroke="none"/><circle cx="10.4" cy="5.8" r=".7" fill="currentColor" stroke="none"/></svg>
+          <span class="nav-text" data-i18n="appearance">Appearance</span>
+          <span class="shortcut-hint" aria-hidden="true">5</span>
+        </button>
+        <button type="button" class="nav-item" data-target="sec-about">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 7.5v3.3"/><circle cx="8" cy="5.1" r=".7" fill="currentColor" stroke="none"/></svg>
+          <span class="nav-text" data-i18n="aboutAndChangelog">About &amp; Changelog</span>
+          <span class="shortcut-hint" aria-hidden="true">6</span>
+        </button>
+      </nav>
 
-  <h2 data-i18n="chats">Chats</h2>
-  <div class="group">
-    <label class="row">
-      <span class="label"><span data-i18n="showPinnedChats">Show pinned chats</span>
-        <span class="hint" data-i18n="showPinnedChatsHint">Pins your mobile-pinned and device-pinned chats to the top of the list. Reloads Messenger to apply.</span>
-      </span>
-      <span class="switch"><input type="checkbox" data-key="showPinnedChats"><span></span></span>
-    </label>
-  </div>
+      <div class="sidebar-footer">
+        <span class="ctrl-tip" data-i18n="holdCtrlTip">Hold Ctrl for shortcuts</span>
+      </div>
+    </aside>
 
-  <h2 data-i18n="notifications">Notifications</h2>
-  <div class="group">
-    <label class="row">
-      <span class="label" data-i18n="showNotifications">Show notifications</span>
-      <span class="switch"><input type="checkbox" data-key="notifications"><span></span></span>
-    </label>
-    <label class="row" data-needs="notifications">
-      <span class="label"><span data-i18n="preview">Show sender and message</span>
-        <span class="hint" data-i18n="previewHint">When off, notifications only say “New message”.</span>
-      </span>
-      <span class="switch"><input type="checkbox" data-key="notificationPreview"><span></span></span>
-    </label>
-    <label class="row">
-      <span class="label" data-i18n="badge">Unread count on the app icon</span>
-      <span class="switch"><input type="checkbox" data-key="badge"><span></span></span>
-    </label>
-    <div class="row">
-      <span class="label"><span data-i18n="test">Test notification</span>
-        <span class="hint" id="test-result" data-i18n="testHint">Check that notifications reach your desktop.</span>
-      </span>
-      <button type="button" id="test-notification" data-i18n="send">Send</button>
-    </div>
-  </div>
+    <main class="sheet" id="sheet">
+      <header class="brand-header" id="brand-header" data-update-state="idle">
+        <div class="brand-left">
+          <svg class="brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" aria-hidden="true">
+            <defs>
+              <linearGradient id="messa_s_b" x1="4%" y1="0%" x2="96%" y2="100%">
+                <stop offset="0%" stop-color="#38BDF8"/>
+                <stop offset="46%" stop-color="#4F46E5"/>
+                <stop offset="100%" stop-color="#4C1D95"/>
+              </linearGradient>
+              <linearGradient id="messa_s_m" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#3730A3"/>
+                <stop offset="48%" stop-color="#6366F1"/>
+                <stop offset="100%" stop-color="#22D3EE"/>
+              </linearGradient>
+              <linearGradient id="messa_s_f" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.97"/>
+                <stop offset="34%" stop-color="#ECFEFF" stop-opacity="0.91"/>
+                <stop offset="70%" stop-color="#E0E7FF" stop-opacity="0.88"/>
+                <stop offset="100%" stop-color="#C4B5FD" stop-opacity="0.91"/>
+              </linearGradient>
+              <linearGradient id="messa_s_c" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#67E8F9" stop-opacity="0.95"/>
+                <stop offset="38%" stop-color="#38BDF8" stop-opacity="0.88"/>
+                <stop offset="72%" stop-color="#818CF8" stop-opacity="0.88"/>
+                <stop offset="100%" stop-color="#A855F7" stop-opacity="0.90"/>
+              </linearGradient>
+              <linearGradient id="messa_s_s" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+                <stop offset="44%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+                <stop offset="76%" stop-color="#E0F2FE" stop-opacity="0.54"/>
+                <stop offset="100%" stop-color="#F5D0FE" stop-opacity="0.30"/>
+              </linearGradient>
+              <clipPath id="messa_s_fc">
+                <path d="M174 612 C148 524 206 434 322 398 C442 360 546 396 632 320 C698 262 742 208 796 234 C858 264 892 372 854 486 C818 594 716 670 584 666 C458 662 376 648 268 712 C218 742 188 698 174 612 Z"/>
+              </clipPath>
+            </defs>
+            <g transform="translate(-121.6,-134.0) scale(1.24)">
+              <path d="M174 612 C122 480 168 318 292 238 C418 156 598 172 710 278 C758 326 788 384 800 442 C728 374 608 354 502 404 C396 454 322 560 256 666 C226 714 190 658 174 612 Z" fill="url(#messa_s_b)"/>
+              <path d="M710 278 C836 398 872 586 774 716 C680 842 496 876 352 814 L228 858 C206 866 186 846 196 824 L236 694 C346 676 482 640 578 560 C658 494 686 394 710 278 Z" fill="url(#messa_s_m)"/>
+              <path d="M174 612 C148 524 206 434 322 398 C442 360 546 396 632 320 C698 262 742 208 796 234 C858 264 892 372 854 486 C818 594 716 670 584 666 C458 662 376 648 268 712 C218 742 188 698 174 612 Z" fill="url(#messa_s_f)"/>
+              <g clip-path="url(#messa_s_fc)">
+                <path d="M144 628 C174 476 318 366 504 366 C644 366 762 316 854 220 L904 464 C744 572 584 602 430 652 C320 688 232 744 170 750 Z" fill="url(#messa_s_c)"/>
+                <path d="M230 526 C312 442 424 434 532 406 C634 380 720 314 786 280" fill="none" stroke="url(#messa_s_s)" stroke-width="24" stroke-linecap="round"/>
+              </g>
+            </g>
+          </svg>
+          <div class="brand-copy">
+            <div class="brand-title-row">
+              <span class="brand-name">Messa</span>
+              <span class="brand-version" id="version"></span>
+            </div>
+            <p class="brand-tagline" data-i18n="tagline">A snappy, lightweight Windows app for Messenger with a few useful extras.</p>
+          </div>
+        </div>
+        <div class="brand-update-bar">
+          <div class="update-meta">
+            <span class="update-status" id="update-status" aria-live="polite">Automatic updates enabled</span>
+            <div class="update-progress" id="update-progress" hidden>
+              <div class="update-progress-fill" id="update-progress-fill"></div>
+            </div>
+          </div>
+          <div class="brand-actions">
+            <button type="button" class="btn-subtle" id="check-updates" data-i18n="checkNow">Check for updates</button>
+          </div>
+        </div>
+      </header>
 
-  <h2 data-i18n="privacy">Privacy</h2>
-  <div class="group">
-    <label class="row">
-      <span class="label"><span data-i18n="blockTyping">Block Typing in Chat</span>
-        <span class="hint" data-i18n="blockTypingHint">Hide your typing indicator in Facebook chat.</span>
-      </span>
-      <span class="switch"><input type="checkbox" data-key="blockTyping"><span></span></span>
-    </label>
-    <label class="row">
-      <span class="label"><span data-i18n="redactMode">Redact sensitive content</span>
-        <span class="hint" data-i18n="redactModeHint">Masks message text, contact names, and media for screenshots and screen sharing.</span>
-      </span>
-      <span class="switch"><input type="checkbox" data-key="redactMode"><span></span></span>
-    </label>
-  </div>
+      <section class="section" id="sec-general" data-section>
+        <div class="section-head">
+          <h2 data-i18n="general">General</h2>
+        </div>
+        <div class="group">
+          <div class="row" data-row>
+            <span class="label"><span data-i18n="language">Language</span>
+              <span class="hint" data-i18n="languageHint">Messa's own menus and windows. Messenger follows your Facebook account.</span>
+            </span>
+            <select data-key="language" class="native-select-hidden" aria-hidden="true" tabindex="-1">
+              <option value="" data-i18n="automatic">Automatic</option>
+              <option value="en">English</option>
+              <option value="vi">Tiếng Việt</option>
+            </select>
+            <div class="dd" data-for-select="language"></div>
+          </div>
+          <label class="row" data-row>
+            <span class="label"><span data-i18n="spellCheck">Check spelling</span>
+              <span class="hint" data-i18n="spellCheckHint">Underlines misspelled words as you type. If words in your language get underlined even when they're right, just turn this off.</span>
+            </span>
+            <span class="switch"><input type="checkbox" data-key="spellCheck"><span></span></span>
+          </label>
+          <label class="row" data-row>
+            <span class="label" data-i18n="launchAtLogin">Open Messa at login</span>
+            <span class="switch"><input type="checkbox" data-key="launchAtLogin"><span></span></span>
+          </label>
+          <label class="row" data-row data-needs="launchAtLogin">
+            <span class="label"><span data-i18n="startHidden">Start in the background</span>
+              <span class="hint" data-i18n="startHiddenHint">When opened at login, stay in the <span data-tray></span> instead of showing the window.</span>
+            </span>
+            <span class="switch"><input type="checkbox" data-key="startHidden"><span></span></span>
+          </label>
+          <label class="row" data-row>
+            <span class="label"><span data-i18n="closeToTray">Keep running when the window is closed</span>
+              <span class="hint" data-i18n="closeToTrayHint">Messa stays in the <span data-tray></span> so messages still arrive.</span>
+            </span>
+            <span class="switch"><input type="checkbox" data-key="closeToTray"><span></span></span>
+          </label>
+        </div>
+      </section>
 
-  <h2 data-i18n="appearance">Appearance</h2>
-  <div class="group">
-    <label class="row">
-      <span class="label"><span data-i18n="textSize">Text size</span>
-        <span class="hint"><kbd data-zoom-shortcuts></kbd></span>
-      </span>
-      <select data-key="zoom">
-        <option value="0.5">50%</option>
-        <option value="0.67">67%</option>
-        <option value="0.75">75%</option>
-        <option value="0.8">80%</option>
-        <option value="0.9">90%</option>
-        <option value="1">100%</option>
-        <option value="1.1">110%</option>
-        <option value="1.25">125%</option>
-        <option value="1.5">150%</option>
-        <option value="1.75">175%</option>
-        <option value="2">200%</option>
-      </select>
-    </label>
-    <div class="row">
-      <span class="label"><span data-i18n="font">Font</span>
-        <span class="hint" id="font-hint" data-i18n="fontHint">For Messenger's text and the message box, over the theme's. Pick one this computer has, or add a .ttf or .otf file.</span>
-      </span>
-      <span class="controls">
-        <select data-key="font" id="font" aria-label="Font" data-i18n-label="font"></select>
-        <button type="button" id="add-font" data-i18n="add">Add…</button>
-        <button type="button" id="remove-font" data-i18n="remove" hidden>Remove</button>
-      </span>
-    </div>
-    <div class="row">
-      <span class="label"><span data-i18n="theme">Theme</span>
-        <span class="hint" data-i18n="themeHint">How Messenger looks. Add a theme from a .css file.</span>
-      </span>
-      <span class="controls">
-        <button type="button" id="add-theme" data-i18n="add">Add…</button>
-        <button type="button" id="remove-theme" data-i18n="remove" hidden>Remove</button>
-      </span>
-    </div>
-    <div class="themes" id="themes" role="radiogroup" aria-label="Theme" data-i18n-label="theme"></div>
-    <label class="row">
-      <span class="label"><span data-i18n="themeIcon">App icon follows the theme</span>
-        <span class="hint" data-i18n="themeIconHint">With Zalo, WhatsApp or Teams, the icon shows that app's logo with a Messa badge.</span>
-      </span>
-      <span class="switch"><input type="checkbox" data-key="themeIcon"><span></span></span>
-    </label>
-    <div class="row">
-      <span class="label"><span data-i18n="appIcon">App icon</span>
-        <span class="hint" data-i18n="appIconHint">Use your own .png or .ico picture as Messa's icon on the taskbar and tray. The loading screen shows it from the next start.</span>
-      </span>
-      <span class="controls">
-        <button type="button" id="choose-icon" data-i18n="choose">Choose…</button>
-        <button type="button" id="reset-icon" data-i18n="reset" hidden>Reset</button>
-      </span>
-    </div>
-    <label class="row">
-      <span class="label"><span data-i18n="appName">App name</span>
-        <span class="hint" data-i18n="appNameHint">Shown on Messa's windows, tray icon, and at the top of its notifications. The Start menu keeps the name Messa.</span>
-      </span>
-      <input type="text" data-key="appName" placeholder="Messa" maxlength="40" spellcheck="false" autocomplete="off">
-    </label>
-    <label class="row">
-      <span class="label"><span data-i18n="hideAvatars">Hide profile pictures</span>
-        <span class="hint" data-i18n="hideAvatarsHint">Shows people's initials instead, for screens others can see.</span>
-      </span>
-      <span class="switch"><input type="checkbox" data-key="hideAvatars"><span></span></span>
-    </label>
-    <label class="row" data-messenger-row>
-      <span class="label"><span data-i18n="darkMode">Dark Mode</span>
-        <span class="hint" data-i18n="darkModeHint">Messenger's appearance. Automatic follows your system.</span>
-      </span>
-      <select data-pref="darkMode">
-        <option value="DISABLED" data-i18n="off">Off</option>
-        <option value="ENABLED" data-i18n="on">On</option>
-        <option value="USE_SYSTEM" data-i18n="automatic">Automatic</option>
-      </select>
-    </label>
-  </div>
+      <section class="section" id="sec-messenger" data-section>
+        <div class="section-head">
+          <h2 data-i18n="messengerAndChats">Messenger &amp; Chats</h2>
+        </div>
+        <div class="group" id="messenger">
+          <div class="row" data-row data-messenger-row>
+            <span class="label"><span data-i18n="activeStatus">Active Status</span>
+              <span class="hint"><span data-i18n="activeStatusHint">Who sees you're active.</span> <span data-active-status></span></span>
+            </span>
+            <button type="button" data-open="activeStatus" data-i18n="change">Change…</button>
+          </div>
+          <label class="row" data-row data-messenger-row>
+            <span class="label"><span data-i18n="sounds">Notification sounds</span>
+              <span class="hint" data-i18n="soundsHint">Sounds for incoming messages, calls, video chats and in-app sounds.</span>
+            </span>
+            <span class="switch"><input type="checkbox" data-pref="soundsOn"><span></span></span>
+          </label>
+          <div class="row" data-row data-messenger-row>
+            <span class="label"><span data-i18n="doNotDisturb">Do Not Disturb</span>
+              <span class="hint" data-i18n="doNotDisturbHint">Mutes Messenger on all your devices.</span>
+            </span>
+            <select data-pref="muteFor" class="native-select-hidden" aria-hidden="true" tabindex="-1">
+              <option value="0" data-i18n="off">Off</option>
+              <option value="900000" data-i18n="minutes15">15 minutes</option>
+              <option value="3600000" data-i18n="hour1">1 hour</option>
+              <option value="28800000" data-i18n="hours8">8 hours</option>
+              <option value="86400000" data-i18n="hours24">24 hours</option>
+              <option value="-1" data-i18n="untilOff">Until I turn it off</option>
+              <option value="on" hidden></option>
+            </select>
+            <div class="dd" data-for-pref="muteFor"></div>
+          </div>
+          <div class="row" data-row data-messenger-row>
+            <span class="label"><span data-i18n="morePrefs">More Messenger preferences</span>
+              <span class="hint" data-i18n="morePrefsHint">Payments, message delivery and blocking.</span>
+            </span>
+            <button type="button" data-open="" data-i18n="open">Open…</button>
+          </div>
+        </div>
+        <p class="note" data-messenger-missing data-i18n="messengerMissing" hidden>These belong to your Messenger account. Open Messa's window and sign in to change them here.</p>
 
-  <p id="error" role="alert"></p>
+        <div class="subhead" data-i18n="chats">Chats</div>
+        <div class="group">
+          <label class="row" data-row>
+            <span class="label"><span data-i18n="showPinnedChats">Show pinned chats</span>
+              <span class="hint" data-i18n="showPinnedChatsHint">Pins your mobile-pinned and device-pinned chats to the top of the list. Reloads Messenger to apply.</span>
+            </span>
+            <span class="switch"><input type="checkbox" data-key="showPinnedChats"><span></span></span>
+          </label>
+        </div>
+      </section>
+
+      <section class="section" id="sec-notifications" data-section>
+        <div class="section-head">
+          <h2 data-i18n="notifications">Notifications</h2>
+        </div>
+        <div class="group">
+          <label class="row" data-row>
+            <span class="label" data-i18n="showNotifications">Show notifications</span>
+            <span class="switch"><input type="checkbox" data-key="notifications"><span></span></span>
+          </label>
+          <label class="row" data-row data-needs="notifications">
+            <span class="label"><span data-i18n="preview">Show sender and message</span>
+              <span class="hint" data-i18n="previewHint">When off, notifications only say “New message”.</span>
+            </span>
+            <span class="switch"><input type="checkbox" data-key="notificationPreview"><span></span></span>
+          </label>
+          <label class="row" data-row>
+            <span class="label" data-i18n="badge">Unread count on the app icon</span>
+            <span class="switch"><input type="checkbox" data-key="badge"><span></span></span>
+          </label>
+          <div class="row" data-row>
+            <span class="label"><span data-i18n="test">Test notification</span>
+              <span class="hint" id="test-result" data-i18n="testHint">Check that notifications reach your desktop.</span>
+            </span>
+            <button type="button" id="test-notification" data-i18n="send">Send</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="sec-privacy" data-section>
+        <div class="section-head">
+          <h2 data-i18n="privacy">Privacy</h2>
+        </div>
+        <div class="group">
+          <label class="row" data-row>
+            <span class="label"><span data-i18n="blockTyping">Block Typing in Chat</span>
+              <span class="hint" data-i18n="blockTypingHint">Hide your typing indicator in Facebook chat.</span>
+            </span>
+            <span class="switch"><input type="checkbox" data-key="blockTyping"><span></span></span>
+          </label>
+          <label class="row" data-row>
+            <span class="label"><span data-i18n="redactMode">Redact sensitive content</span>
+              <span class="hint" data-i18n="redactModeHint">Masks message text, contact names, and media for screenshots and screen sharing.</span>
+            </span>
+            <span class="switch"><input type="checkbox" data-key="redactMode"><span></span></span>
+          </label>
+          <label class="row" data-row>
+            <span class="label"><span data-i18n="hideAvatars">Hide profile pictures</span>
+              <span class="hint" data-i18n="hideAvatarsHint">Shows people's initials instead, for screens others can see.</span>
+            </span>
+            <span class="switch"><input type="checkbox" data-key="hideAvatars"><span></span></span>
+          </label>
+        </div>
+      </section>
+
+      <section class="section" id="sec-appearance" data-section>
+        <div class="section-head">
+          <h2 data-i18n="appearance">Appearance</h2>
+        </div>
+        <div class="group">
+          <div class="row" data-row data-messenger-row>
+            <span class="label"><span data-i18n="darkMode">Dark Mode</span>
+              <span class="hint" data-i18n="darkModeHint">Messenger's appearance. Automatic follows your system.</span>
+            </span>
+            <select data-pref="darkMode" class="native-select-hidden" aria-hidden="true" tabindex="-1">
+              <option value="DISABLED" data-i18n="off">Off</option>
+              <option value="ENABLED" data-i18n="on">On</option>
+              <option value="USE_SYSTEM" data-i18n="automatic">Automatic</option>
+            </select>
+            <div class="seg" id="dark-mode-seg" role="radiogroup" aria-label="Dark Mode" data-i18n-label="darkMode">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="DISABLED" aria-checked="false" data-i18n="off">Off</button>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="ENABLED" aria-checked="false" data-i18n="on">On</button>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="USE_SYSTEM" aria-checked="false" data-i18n="automatic">Automatic</button>
+            </div>
+          </div>
+          <div class="row" data-row>
+            <span class="label"><span data-i18n="animations">Animations</span>
+              <span class="hint" data-i18n="animationsHint">Messa's transitions and loading motion. Choose On to keep animations even when Windows reduced motion is enabled.</span>
+            </span>
+            <select data-key="motion" class="native-select-hidden" aria-hidden="true" tabindex="-1">
+              <option value="off" data-i18n="off">Off</option>
+              <option value="on" data-i18n="on">On</option>
+              <option value="" data-i18n="automatic">Automatic</option>
+            </select>
+            <div class="seg" id="motion-seg" data-for-seg-key="motion" role="radiogroup" aria-label="Animations" data-i18n-label="animations">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="off" aria-checked="false" data-i18n="off">Off</button>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="on" aria-checked="false" data-i18n="on">On</button>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="" aria-checked="false" data-i18n="automatic">Automatic</button>
+            </div>
+          </div>
+          <div class="row" data-row>
+            <span class="label"><span data-i18n="textSize">Text size</span>
+              <span class="hint"><kbd data-zoom-shortcuts></kbd></span>
+            </span>
+            <select data-key="zoom" class="native-select-hidden" aria-hidden="true" tabindex="-1">
+              <option value="0.5">50%</option>
+              <option value="0.67">67%</option>
+              <option value="0.75">75%</option>
+              <option value="0.8">80%</option>
+              <option value="0.9">90%</option>
+              <option value="1">100%</option>
+              <option value="1.1">110%</option>
+              <option value="1.25">125%</option>
+              <option value="1.5">150%</option>
+              <option value="1.75">175%</option>
+              <option value="2">200%</option>
+            </select>
+            <div class="dd" data-for-select="zoom"></div>
+          </div>
+          <div class="row" data-row>
+            <span class="label"><span data-i18n="font">Font</span>
+              <span class="hint" id="font-hint" data-i18n="fontHint">For Messenger's text and the message box, over the theme's. Pick one this computer has, or add a .ttf or .otf file.</span>
+            </span>
+            <span class="controls">
+              <select data-key="font" id="font" class="native-select-hidden" aria-label="Font" data-i18n-label="font" tabindex="-1"></select>
+              <div class="dd dd-font" data-for-select="font"></div>
+              <button type="button" id="add-font" data-i18n="add">Add…</button>
+              <button type="button" id="remove-font" data-i18n="remove" hidden>Remove</button>
+            </span>
+          </div>
+          <div class="row row-stack" data-row>
+            <div class="row-top">
+              <span class="label"><span data-i18n="theme">Theme</span>
+                <span class="hint" data-i18n="themeHint">How Messenger looks. Add a theme from a .css file.</span>
+              </span>
+              <span class="controls">
+                <button type="button" id="add-theme" data-i18n="add">Add…</button>
+                <button type="button" id="remove-theme" data-i18n="remove" hidden>Remove</button>
+              </span>
+            </div>
+            <div class="themes" id="themes" role="radiogroup" aria-label="Theme" data-i18n-label="theme"></div>
+          </div>
+          <label class="row" data-row>
+            <span class="label"><span data-i18n="themeIcon">App icon follows the theme</span>
+              <span class="hint" data-i18n="themeIconHint">With Zalo, WhatsApp or Teams, the icon shows that app's logo with a Messa badge.</span>
+            </span>
+            <span class="switch"><input type="checkbox" data-key="themeIcon"><span></span></span>
+          </label>
+          <div class="row" data-row>
+            <span class="label"><span data-i18n="appIcon">App icon</span>
+              <span class="hint" data-i18n="appIconHint">Use your own .png or .ico picture as Messa's icon on the taskbar and tray. The loading screen shows it from the next start.</span>
+            </span>
+            <span class="controls">
+              <button type="button" id="choose-icon" data-i18n="choose">Choose…</button>
+              <button type="button" id="reset-icon" data-i18n="reset" hidden>Reset</button>
+            </span>
+          </div>
+          <label class="row" data-row>
+            <span class="label"><span data-i18n="appName">App name</span>
+              <span class="hint" data-i18n="appNameHint">Shown on Messa's windows, tray icon, and at the top of its notifications. The Start menu keeps the name Messa.</span>
+            </span>
+            <input type="text" data-key="appName" placeholder="Messa" maxlength="40" spellcheck="false" autocomplete="off">
+          </label>
+        </div>
+      </section>
+
+      <section class="section" id="sec-about" data-section>
+        <div class="section-head">
+          <h2 data-i18n="aboutAndChangelog">About &amp; Changelog</h2>
+        </div>
+        <div class="about-meta">
+          <div class="about-row">
+            <span class="about-credit">
+              <span data-i18n="basedOn">Based on fMess by Toan Ho (MIT).</span>
+              <a href="https://github.com/miles2542/messa" target="_blank" rel="noopener noreferrer">GitHub</a>
+            </span>
+          </div>
+          <div class="subhead" data-i18n="whatsNew">What's new</div>
+          <ul class="changelog-list">
+            <li data-i18n="cl1">Redesigned Settings window with live search, jump navigation, and custom controls.</li>
+            <li data-i18n="cl2">Inline update checking and built-in About &amp; Changelog section.</li>
+            <li data-i18n="cl3">In-app Account quick toggles and native-matching Messa settings entry in Messenger's menu.</li>
+            <li data-i18n="cl4">Optically scaled taskbar and system tray icons for crisp alignment on Windows 11.</li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="empty-search" id="empty-search" hidden>
+        <p id="empty-search-text"></p>
+        <button type="button" id="empty-search-clear" data-i18n="clearSearch">Clear search</button>
+      </div>
+
+      <p id="error" role="alert"></p>
+    </main>
+  </div>
 
 <script>
   const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
   const inputs = [...document.querySelectorAll('[data-key]')];
   const errorBox = document.getElementById('error');
   const themeCards = document.getElementById('themes');
+  const sheet = document.getElementById('sheet');
+  const searchInput = document.getElementById('search');
+  const searchClear = document.getElementById('search-clear');
+  const emptySearch = document.getElementById('empty-search');
+  const emptySearchText = document.getElementById('empty-search-text');
+  const emptySearchClear = document.getElementById('empty-search-clear');
+  const navItems = [...document.querySelectorAll('.nav-item')];
+  const sections = [...document.querySelectorAll('[data-section]')];
   let current = null;
   let themes = [];
 
-  // English is in the page. Vietnamese replaces the HTML of each element with
-  // a data-i18n key (data-i18n-label: its aria-label); a key missing here
-  // keeps the English. What the script writes itself comes from say().
   const VI = {
     general: 'Chung',
+    messengerAndChats: 'Messenger & Đoạn chat',
+    searchPlaceholder: 'Tìm cài đặt',
+    clearSearch: 'Xóa tìm kiếm',
+    holdCtrlTip: 'Giữ Ctrl để xem phím tắt',
+    tagline: 'Ứng dụng Messenger gọn nhẹ, mượt mà cho Windows kèm thêm vài tiện ích hay.',
+    aboutAndChangelog: 'Giới thiệu & Nhật ký',
+    basedOn: 'Dựa trên fMess của Toan Ho (MIT).',
+    whatsNew: 'Có gì mới',
+    cl1: 'Thiết kế lại cửa sổ Cài đặt với tìm kiếm trực tiếp, điều hướng nhanh và điều khiển tùy chỉnh.',
+    cl2: 'Kiểm tra cập nhật trực tiếp và tích hợp mục Giới thiệu & Nhật ký.',
+    cl3: 'Popup tài khoản trong ứng dụng với công tắc nhanh và mục Cài đặt Messa trong menu Messenger.',
+    cl4: 'Tối ưu tỷ lệ biểu tượng thanh tác vụ và khay hệ thống rõ nét hơn trên Windows 11.',
     language: 'Ngôn ngữ',
     languageHint: 'Menu và cửa sổ của Messa. Messenger theo ngôn ngữ tài khoản Facebook.',
     spellCheck: 'Kiểm tra chính tả',
@@ -407,7 +1412,7 @@
     closeToTray: 'Vẫn chạy khi đóng cửa sổ',
     closeToTrayHint: 'Messa nằm ở <span data-tray></span> nên vẫn nhận được tin nhắn.',
     updates: 'Cập nhật',
-    checkNow: 'Kiểm tra ngay',
+    checkNow: 'Kiểm tra cập nhật',
     activeStatus: 'Trạng thái hoạt động',
     activeStatusHint: 'Ai thấy được bạn đang hoạt động.',
     change: 'Đổi…',
@@ -462,13 +1467,90 @@
     hideAvatarsHint: 'Chỉ hiện chữ cái đầu của tên, tiện khi người khác nhìn thấy màn hình.',
     darkMode: 'Chế độ tối',
     darkModeHint: 'Giao diện của Messenger. Tự động là theo hệ thống.',
+    animations: 'Hiệu ứng chuyển động',
+    animationsHint: 'Hiệu ứng chuyển cảnh và màn hình chờ của Messa. Chọn Bật để giữ hiệu ứng ngay cả khi Windows đang bật giảm chuyển động.',
   };
-  // Messa passes its language before the page loads (webview.rs), so the
-  // window opens in it; the settings say it again (render).
+
   let lang = window.__fmessLang ?? 'en';
   const say = (en, vi) => (lang === 'vi' ? vi : en);
+  const brandHeader = document.getElementById('brand-header');
+  const updateBtn = document.getElementById('check-updates');
+  const updateStatus = document.getElementById('update-status');
+  const updateProgress = document.getElementById('update-progress');
+  const updateProgressFill = document.getElementById('update-progress-fill');
+  let updateBannerState = { state: 'idle', version: null, progress: null, message: null };
+
+  function renderUpdateBanner() {
+    const { state, version, progress, message } = updateBannerState;
+    brandHeader.dataset.updateState = state;
+    const ver = version ? `v${String(version).replace(/^v/i, '')}` : '';
+    const pct = typeof progress === 'number' && Number.isFinite(progress)
+      ? Math.max(0, Math.min(100, Math.round(progress)))
+      : null;
+
+    let statusText = message;
+    let btnLabel = say('Check for updates', 'Kiểm tra cập nhật');
+    let btnClass = 'btn-subtle';
+    let btnDisabled = false;
+    let showProgress = false;
+
+    if (state === 'idle') {
+      statusText ??= say('Automatic updates enabled', 'Tự động cập nhật đang bật');
+    } else if (state === 'checking') {
+      statusText ??= say('Checking for updates…', 'Đang kiểm tra cập nhật…');
+      btnLabel = say('Checking…', 'Đang kiểm tra…');
+      btnDisabled = true;
+    } else if (state === 'up-to-date') {
+      statusText ??= say("You're up to date", 'Bạn đang dùng bản mới nhất');
+    } else if (state === 'available') {
+      statusText ??= ver
+        ? say(`Messa ${ver} is available`, `Đã có Messa ${ver}`)
+        : say('A new update is available', 'Đã có bản cập nhật mới');
+      btnLabel = say('Install & restart', 'Cài & khởi động lại');
+      btnClass = 'btn-primary';
+    } else if (state === 'downloading') {
+      const pctText = pct !== null ? ` (${pct}%)` : '';
+      statusText ??= ver
+        ? say(`Downloading Messa ${ver}…${pctText}`, `Đang tải Messa ${ver}…${pctText}`)
+        : say(`Downloading update…${pctText}`, `Đang tải bản cập nhật…${pctText}`);
+      btnLabel = say('Downloading…', 'Đang tải…');
+      btnDisabled = true;
+      showProgress = true;
+    } else if (state === 'ready') {
+      statusText ??= ver
+        ? say(`Messa ${ver} is ready to install`, `Messa ${ver} đã sẵn sàng cài đặt`)
+        : say('Update ready to restart', 'Bản cập nhật đã sẵn sàng');
+      btnLabel = say('Restart to update', 'Khởi động lại để cập nhật');
+      btnClass = 'btn-primary';
+    } else if (state === 'error') {
+      statusText ??= say("Couldn't check for updates", 'Không kiểm tra được cập nhật');
+      btnLabel = say('Try again', 'Thử lại');
+    }
+
+    updateStatus.textContent = statusText;
+    updateBtn.textContent = btnLabel;
+    updateBtn.className = btnClass;
+    updateBtn.disabled = btnDisabled;
+    updateProgress.hidden = !showProgress;
+    if (showProgress) {
+      updateProgressFill.style.width = `${pct ?? 35}%`;
+    }
+  }
+
+  function setUpdateBanner(state, opts = {}) {
+    updateBannerState = {
+      state,
+      version: opts.version ?? null,
+      progress: opts.progress ?? null,
+      message: opts.message ?? null,
+    };
+    renderUpdateBanner();
+  }
+  window.__messaSetUpdateState = setUpdateBanner;
+
   const english = new Map();
   const englishLabels = new Map();
+  const englishPlaceholders = new Map();
   function translate() {
     const words = lang === 'vi' ? VI : {};
     document.documentElement.lang = lang;
@@ -481,7 +1563,393 @@
       if (!englishLabels.has(el)) englishLabels.set(el, el.getAttribute('aria-label'));
       el.setAttribute('aria-label', words[el.dataset.i18nLabel] ?? englishLabels.get(el));
     }
+    for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
+      if (!englishPlaceholders.has(el)) englishPlaceholders.set(el, el.getAttribute('placeholder'));
+      el.setAttribute('placeholder', words[el.dataset.i18nPlaceholder] ?? englishPlaceholders.get(el));
+    }
+    syncAllDropdowns();
+    syncSegmented();
+    renderUpdateBanner();
   }
+
+  /* Custom dropdown manager backed by hidden native <select> elements */
+  const CHECK_SVG = '<svg class="dd-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6.5 4.8 9 10 3"/></svg>';
+  const CHEVRON_SVG = '<svg class="dd-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>';
+  const dropdowns = [];
+  let openDropdown = null;
+
+  function closeOpenDropdown(returnFocus = false) {
+    if (!openDropdown) return;
+    const dd = openDropdown;
+    openDropdown = null;
+    dd.wrap.classList.remove('open');
+    dd.trigger.setAttribute('aria-expanded', 'false');
+    dd.menu.classList.remove('open');
+    if (returnFocus) dd.trigger.focus();
+  }
+
+  function positionMenu(dd) {
+    const rect = dd.trigger.getBoundingClientRect();
+    const menuWidth = Math.max(rect.width, 168);
+    dd.menu.style.width = `${Math.min(menuWidth, 280)}px`;
+    const menuHeight = Math.min(dd.menu.scrollHeight || 200, 260);
+    const spaceBelow = window.innerHeight - rect.bottom - 10;
+    const flipUp = spaceBelow < menuHeight && rect.top > spaceBelow;
+    dd.menu.classList.toggle('flip-up', flipUp);
+    const top = flipUp ? Math.max(8, rect.top - menuHeight - 6) : Math.min(window.innerHeight - menuHeight - 8, rect.bottom + 6);
+    const left = Math.max(8, Math.min(window.innerWidth - Math.min(menuWidth, 280) - 8, rect.right - Math.min(menuWidth, 280)));
+    dd.menu.style.top = `${top}px`;
+    dd.menu.style.left = `${left}px`;
+  }
+
+  function buildDropdown(wrap, select) {
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'dd-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    const triggerLabel = document.createElement('span');
+    triggerLabel.className = 'dd-trigger-label';
+    trigger.append(triggerLabel);
+    trigger.insertAdjacentHTML('beforeend', CHEVRON_SVG);
+    wrap.replaceChildren(trigger);
+
+    const menu = document.createElement('div');
+    menu.className = 'dd-menu';
+    menu.setAttribute('role', 'listbox');
+    document.body.append(menu);
+
+    let focusedIdx = -1;
+    let optButtons = [];
+
+    const setFocusIdx = (idx) => {
+      if (!optButtons.length) return;
+      focusedIdx = ((idx % optButtons.length) + optButtons.length) % optButtons.length;
+      optButtons.forEach((btn, i) => btn.classList.toggle('focused', i === focusedIdx));
+      optButtons[focusedIdx].scrollIntoView({ block: 'nearest' });
+    };
+
+    const sync = () => {
+      trigger.disabled = Boolean(select.disabled);
+      const selectedOpt = select.options[select.selectedIndex];
+      triggerLabel.textContent = selectedOpt ? selectedOpt.textContent : '';
+      if (select.id === 'font' && select.style.fontFamily) {
+        triggerLabel.style.fontFamily = select.style.fontFamily;
+      } else {
+        triggerLabel.style.fontFamily = '';
+      }
+      menu.replaceChildren();
+      optButtons = [];
+      for (const node of select.childNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.tagName === 'OPTGROUP') {
+          const gl = document.createElement('div');
+          gl.className = 'dd-group-label';
+          gl.textContent = node.label;
+          menu.append(gl);
+          for (const opt of node.children) {
+            if (opt.hidden) continue;
+            addOpt(opt);
+          }
+        } else if (node.tagName === 'OPTION' && !node.hidden) {
+          addOpt(node);
+        }
+      }
+    };
+
+    const addOpt = (opt) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dd-opt';
+      btn.setAttribute('role', 'option');
+      const isSelected = opt.value === select.value;
+      btn.setAttribute('aria-selected', String(isSelected));
+      const span = document.createElement('span');
+      span.className = 'dd-opt-text';
+      span.textContent = opt.textContent;
+      if (opt.style.fontFamily) span.style.fontFamily = opt.style.fontFamily;
+      btn.append(span);
+      btn.insertAdjacentHTML('beforeend', CHECK_SVG);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (select.value !== opt.value) {
+          select.value = opt.value;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        sync();
+        closeOpenDropdown(true);
+      });
+      optButtons.push(btn);
+      menu.append(btn);
+    };
+
+    const open = () => {
+      if (select.disabled) return;
+      if (openDropdown === dd) {
+        closeOpenDropdown(true);
+        return;
+      }
+      closeOpenDropdown(false);
+      sync();
+      openDropdown = dd;
+      wrap.classList.add('open');
+      trigger.setAttribute('aria-expanded', 'true');
+      positionMenu(dd);
+      menu.classList.add('open');
+      const selIdx = optButtons.findIndex((b) => b.getAttribute('aria-selected') === 'true');
+      setFocusIdx(selIdx >= 0 ? selIdx : 0);
+    };
+
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      open();
+    });
+    trigger.addEventListener('keydown', (e) => {
+      if (openDropdown !== dd) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          open();
+        }
+        return;
+      }
+      if (e.key === 'ArrowDown') { e.preventDefault(); setFocusIdx(focusedIdx + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); setFocusIdx(focusedIdx - 1); }
+      else if (e.key === 'Home') { e.preventDefault(); setFocusIdx(0); }
+      else if (e.key === 'End') { e.preventDefault(); setFocusIdx(optButtons.length - 1); }
+      else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (focusedIdx >= 0 && optButtons[focusedIdx]) optButtons[focusedIdx].click();
+      } else if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeOpenDropdown(true);
+      }
+    });
+
+    const dd = { wrap, select, trigger, menu, sync };
+    dropdowns.push(dd);
+    sync();
+  }
+
+  function syncAllDropdowns() {
+    for (const dd of dropdowns) dd.sync();
+  }
+
+  for (const wrap of document.querySelectorAll('[data-for-select]')) {
+    const sel = document.querySelector(`select[data-key="${wrap.dataset.forSelect}"]`);
+    if (sel) buildDropdown(wrap, sel);
+  }
+  for (const wrap of document.querySelectorAll('[data-for-pref]')) {
+    const sel = document.querySelector(`select[data-pref="${wrap.dataset.forPref}"]`);
+    if (sel) buildDropdown(wrap, sel);
+  }
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!openDropdown) return;
+    if (!openDropdown.wrap.contains(e.target) && !openDropdown.menu.contains(e.target)) {
+      closeOpenDropdown(false);
+    }
+  });
+  sheet.addEventListener('scroll', () => closeOpenDropdown(false), { passive: true });
+  window.addEventListener('resize', () => {
+    if (openDropdown) positionMenu(openDropdown);
+    syncSegmented();
+  });
+
+  /* Sliding segmented controls (Dark Mode & Animations) */
+  const segmentedControllers = [];
+  function bindSegmented(segEl, selectEl) {
+    const thumb = segEl.querySelector('.seg-thumb');
+    const buttons = [...segEl.querySelectorAll('.seg-btn')];
+    const sync = () => {
+      const value = selectEl.value;
+      let activeBtn = null;
+      for (const btn of buttons) {
+        const checked = btn.dataset.segValue === value;
+        btn.setAttribute('aria-checked', String(checked));
+        btn.disabled = Boolean(selectEl.disabled);
+        if (checked) activeBtn = btn;
+      }
+      if (activeBtn) {
+        thumb.style.width = `${activeBtn.offsetWidth}px`;
+        thumb.style.transform = `translateX(${activeBtn.offsetLeft - 3}px)`;
+        thumb.style.opacity = '1';
+      } else {
+        thumb.style.opacity = '0';
+      }
+    };
+    buttons.forEach((btn, idx) => {
+      btn.addEventListener('click', () => {
+        if (selectEl.disabled) return;
+        if (selectEl.value !== btn.dataset.segValue) {
+          selectEl.value = btn.dataset.segValue;
+          selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        sync();
+      });
+      btn.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          const next = buttons[(idx + 1) % buttons.length];
+          next.focus();
+          next.click();
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const prev = buttons[(idx - 1 + buttons.length) % buttons.length];
+          prev.focus();
+          prev.click();
+        }
+      });
+    });
+    segmentedControllers.push(sync);
+  }
+  function syncSegmented() {
+    for (const sync of segmentedControllers) sync();
+  }
+  bindSegmented(document.getElementById('dark-mode-seg'), document.querySelector('select[data-pref="darkMode"]'));
+  bindSegmented(document.getElementById('motion-seg'), document.querySelector('select[data-key="motion"]'));
+
+  function applyMotionDom(motion) {
+    if (motion === 'on' || motion === 'off') {
+      document.documentElement.dataset.fmessMotion = motion;
+      try { localStorage.setItem('messa.motion', motion); } catch {}
+    } else {
+      delete document.documentElement.dataset.fmessMotion;
+      try { localStorage.removeItem('messa.motion'); } catch {}
+    }
+  }
+  applyMotionDom(window.__fmessMotion ?? null);
+
+  /* Ctrl-held shortcut hint reveal */
+  const setCtrlHeld = (on) => document.body.classList.toggle('ctrl-held', on);
+  window.__messaCloseSettings = () => invoke('close_settings').catch(() => window.close());
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Control') setCtrlHeld(true);
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      searchInput.focus();
+      searchInput.select();
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
+      if (openDropdown) {
+        e.preventDefault();
+        closeOpenDropdown(true);
+        return;
+      }
+      if (document.activeElement === searchInput && searchInput.value) {
+        e.preventDefault();
+        searchInput.value = '';
+        filterSettings();
+        return;
+      }
+      e.preventDefault();
+      window.__messaCloseSettings();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && /^[1-6]$/.test(e.key)) {
+      const idx = Number(e.key) - 1;
+      if (sections[idx] && !sections[idx].hidden) {
+        e.preventDefault();
+        scrollToSection(sections[idx].id);
+      }
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'Control') setCtrlHeld(false);
+  });
+  window.addEventListener('blur', () => setCtrlHeld(false));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) setCtrlHeld(false);
+  });
+
+  /* Left scroll-spy jump nav */
+  let spyLockedUntil = 0;
+  function setActiveNav(sectionId) {
+    for (const item of navItems) {
+      item.classList.toggle('active', item.dataset.target === sectionId);
+    }
+  }
+  function scrollToSection(sectionId) {
+    const el = document.getElementById(sectionId);
+    if (!el || el.hidden) return;
+    spyLockedUntil = Date.now() + 450;
+    setActiveNav(sectionId);
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  for (const item of navItems) {
+    item.addEventListener('click', () => scrollToSection(item.dataset.target));
+  }
+  sheet.addEventListener('scroll', () => {
+    if (Date.now() < spyLockedUntil) return;
+    const sheetTop = sheet.getBoundingClientRect().top + 48;
+    let active = null;
+    for (const sec of sections) {
+      if (sec.hidden) continue;
+      if (sec.getBoundingClientRect().top <= sheetTop) active = sec.id;
+    }
+    if (!active) {
+      const firstVisible = sections.find((s) => !s.hidden);
+      if (firstVisible) active = firstVisible.id;
+    }
+    if (sheet.scrollTop + sheet.clientHeight >= sheet.scrollHeight - 6) {
+      const lastVisible = [...sections].reverse().find((s) => !s.hidden);
+      if (lastVisible) active = lastVisible.id;
+    }
+    if (active) setActiveNav(active);
+  }, { passive: true });
+
+  /* Live search & zero-results state */
+  function filterSettings() {
+    const q = searchInput.value.trim().toLowerCase();
+    searchClear.hidden = !q;
+    let visibleSections = 0;
+    for (const sec of sections) {
+      const rows = [...sec.querySelectorAll('[data-row]')];
+      if (!rows.length) {
+        const hit = !q || sec.textContent.toLowerCase().includes(q);
+        sec.hidden = !hit;
+        if (hit) visibleSections += 1;
+        continue;
+      }
+      const headText = sec.querySelector('h2')?.textContent.toLowerCase() ?? '';
+      let sectionMatches = 0;
+      for (const row of rows) {
+        const hit = !q || headText.includes(q) || row.textContent.toLowerCase().includes(q);
+        row.hidden = !hit;
+        if (hit) sectionMatches += 1;
+      }
+      const missingNote = sec.querySelector('[data-messenger-missing]');
+      if (missingNote) missingNote.hidden = Boolean(q) || Boolean(current?.messenger);
+      const subhead = sec.querySelector('.subhead');
+      if (subhead) {
+        const chatsRow = sec.querySelector('[data-key="showPinnedChats"]')?.closest('[data-row]');
+        subhead.hidden = Boolean(chatsRow?.hidden);
+      }
+      sec.hidden = sectionMatches === 0;
+      if (sectionMatches > 0) visibleSections += 1;
+    }
+    emptySearch.hidden = visibleSections > 0;
+    if (visibleSections === 0) {
+      emptySearchText.textContent = say(
+        `No settings match “${searchInput.value.trim()}”.`,
+        `Không tìm thấy cài đặt nào khớp “${searchInput.value.trim()}”.`,
+      );
+    }
+    const firstVisible = sections.find((s) => !s.hidden);
+    if (firstVisible) setActiveNav(firstVisible.id);
+    syncSegmented();
+  }
+  searchInput.addEventListener('input', filterSettings);
+  const clearSearchFn = () => {
+    searchInput.value = '';
+    filterSettings();
+    searchInput.focus();
+  };
+  searchClear.addEventListener('click', clearSearchFn);
+  emptySearchClear.addEventListener('click', clearSearchFn);
+
   translate();
 
   function render(view) {
@@ -489,16 +1957,13 @@
     if (view.lang !== lang) {
       lang = view.lang;
       translate();
-      // Messenger's rows have words of their own (Until 3:00 PM, Now on).
       shownPrefs = null;
     }
     renderTheme();
     document.getElementById('reset-icon').hidden = !view.customIcon;
     for (const input of inputs) {
       const value = view[input.dataset.key];
-      // The settings are read again on focus or backend updates; don't undo typing.
       if (input.type === 'text' && input === document.activeElement) continue;
-      // Its list is filled with it (fillFonts).
       if (input === fontSelect) continue;
       if (input.type === 'checkbox') input.checked = Boolean(value);
       else input.value = String(value ?? '');
@@ -508,17 +1973,19 @@
     for (const row of document.querySelectorAll('[data-needs]')) {
       const enabled = Boolean(view[row.dataset.needs]);
       row.classList.toggle('disabled', !enabled);
-      row.querySelector('input').disabled = !enabled;
+      const input = row.querySelector('input');
+      if (input) input.disabled = !enabled;
     }
     for (const el of document.querySelectorAll('[data-tray]')) {
       el.textContent = say('tray', 'khay hệ thống');
     }
     document.querySelector('[data-zoom-shortcuts]').textContent = 'Ctrl+  Ctrl−  Ctrl+0';
     renderMessenger(view.messenger);
+    applyMotionDom(view.motion ?? null);
+    syncAllDropdowns();
+    syncSegmented();
   }
 
-  // Messenger's own Preferences, reported by Messa's window; changes go back
-  // through it.
   const prefInputs = [...document.querySelectorAll('[data-pref]')];
   const pref = (name) => document.querySelector(`[data-pref="${name}"]`);
   let shownPrefs = null;
@@ -526,9 +1993,13 @@
     const json = JSON.stringify(prefs ?? null);
     if (json === shownPrefs) return;
     shownPrefs = json;
-    document.querySelector('[data-messenger-missing]').hidden = Boolean(prefs);
+    if (!searchInput.value.trim()) {
+      document.querySelector('[data-messenger-missing]').hidden = Boolean(prefs);
+    }
     for (const row of document.querySelectorAll('[data-messenger-row]')) row.classList.toggle('disabled', !prefs);
     for (const input of [...prefInputs, ...document.querySelectorAll('[data-open]')]) input.disabled = !prefs;
+    syncAllDropdowns();
+    syncSegmented();
     if (!prefs) return;
     pref('soundsOn').checked = prefs.soundsOn;
     pref('darkMode').value = prefs.darkMode === 'ENABLED' || prefs.darkMode === 'USE_SYSTEM' ? prefs.darkMode : 'DISABLED';
@@ -542,6 +2013,8 @@
     pref('muteFor').value = prefs.muteUntil < 0 ? '-1' : timed ? 'on' : '0';
     document.querySelector('[data-active-status]').textContent =
       prefs.activeStatusOn == null ? '' : prefs.activeStatusOn ? say('Now on.', 'Đang bật.') : say('Now off.', 'Đang tắt.');
+    syncAllDropdowns();
+    syncSegmented();
   }
   for (const input of prefInputs) {
     input.addEventListener('change', () => {
@@ -558,13 +2031,10 @@
     button.addEventListener('click', () => invoke('open_messenger_preferences', { section: button.dataset.open || null }));
   }
 
-  // Themes: Messenger's own look, then those Messa has (themes.rs), each a
-  // card with a small chat window in its colours.
   const messengerPreview = () =>
     matchMedia('(prefers-color-scheme: dark)').matches
       ? ['#242526', '#242526', '#18191a', '#0866ff', '#303030']
       : ['#ffffff', '#ffffff', '#ffffff', '#0866ff', '#f0f0f0'];
-  // A theme that is gone (Lục, once built in) shows as Messenger.
   const chosenTheme = () => (themes.some((theme) => theme.id === current?.theme) ? current.theme : '');
   const themeCard = ({ id, name, preview }) => {
     const card = document.createElement('button');
@@ -579,10 +2049,13 @@
     mini.innerHTML =
       '<span class="mini-rail"></span><span class="mini-list"><i></i><i></i><i></i><i></i></span>' +
       '<span class="mini-chat"><b></b><b class="out"></b><b class="short"></b><b class="out short"></b></span>';
+    const labelRow = document.createElement('span');
+    labelRow.className = 'theme-name-row';
+    labelRow.innerHTML = '<svg class="theme-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6.5 4.8 9 10 3"/></svg>';
     const label = document.createElement('span');
-    label.className = 'theme-name';
     label.textContent = name;
-    card.append(mini, label);
+    labelRow.append(label);
+    card.append(mini, labelRow);
     card.addEventListener('click', () => {
       current.theme = id || null;
       renderTheme();
@@ -652,11 +2125,9 @@
     const { launchAtLogin, messenger, lang: _, ...settings } = current;
     for (const input of inputs) {
       const key = input.dataset.key;
-      // The language is "en", "vi" or none (Automatic), the font a name or
-      // none (Usual); the other selects are numbers.
       const value =
         input.type === 'checkbox' ? input.checked
-        : input.type === 'text' || key === 'language' || key === 'font' ? input.value.trim() || null
+        : input.type === 'text' || key === 'language' || key === 'font' || key === 'motion' ? input.value.trim() || null
         : Number(input.value);
       if (key === 'launchAtLogin') continue;
       settings[key] = value;
@@ -679,12 +2150,6 @@
 
   for (const input of inputs) input.addEventListener('change', save);
 
-  // Font: Usual, the fonts added from files, then the fonts this computer
-  // has. The system lists some names CSS doesn't know (its hidden fonts), so
-  // only the fonts text can be set in are listed: text set in a font measures
-  // unlike the fallback's, with at least one of three fallbacks (a font can
-  // be one of them). A saved font in neither list (typed in an earlier
-  // version, or removed since) stays, with a warning.
   const fontSelect = document.getElementById('font');
   const fontHint = document.getElementById('font-hint');
   const familiesOf = (font) => String(font ?? '').split(',').map((family) => family.trim().replace(/^["']|["']$/g, '').replace(/["\\\n]/g, '')).filter(Boolean);
@@ -725,9 +2190,8 @@
     if (fonts.installed.length) choices.push(group(say('On this computer', 'Trên máy'), fonts.installed));
     fontSelect.replaceChildren(...choices);
     fontSelect.value = [...fontSelect.options].find((choice) => sameName(choice.value, saved ?? ''))?.value ?? '';
+    syncAllDropdowns();
   }
-  // The select shows the font picked in that font (an added one in the
-  // system's: this window doesn't load the file); Remove is for added fonts.
   function showFont() {
     const families = familiesOf(fontSelect.value);
     fontSelect.style.fontFamily = families.length ? `${families.map((family) => `"${family}"`).join(', ')}, system-ui, sans-serif` : '';
@@ -738,6 +2202,7 @@
     fontHint.innerHTML = missing
       ? say("This computer doesn't have this font, so Messenger keeps its own.", 'Máy này không có phông chữ này nên Messenger vẫn giữ phông cũ.')
       : (lang === 'vi' ? VI.fontHint : english.get(fontHint) ?? fontHint.innerHTML);
+    syncAllDropdowns();
   }
   fontSelect.addEventListener('change', showFont);
   async function loadFonts() {
@@ -788,10 +2253,21 @@
     );
   });
   invoke('plugin:app|version').then((version) => {
-    document.getElementById('version').textContent = `Messa ${version}.`;
+    document.getElementById('version').textContent = `v${version}`;
   }, () => {});
-  document.getElementById('check-updates').addEventListener('click', () => {
-    invoke('check_for_updates').catch(showError);
+  renderUpdateBanner();
+
+  updateBtn.addEventListener('click', async () => {
+    setUpdateBanner('checking');
+    try {
+      await invoke('check_for_updates');
+      setUpdateBanner('up-to-date', {
+        message: say('Update check started', 'Đã bắt đầu kiểm tra cập nhật'),
+      });
+    } catch (err) {
+      setUpdateBanner('error');
+      showError(err);
+    }
   });
   const refresh = () => {
     if (inFlightSaves > 0) return;
@@ -804,9 +2280,6 @@
     const seq = ++renderSeq;
     if (seq === renderSeq && inFlightSaves === 0) render(view);
   }, (err) => { errorBox.textContent = String(err); });
-  // Messenger's preferences or Messa's settings may change while this window
-  // is open; Rust invokes __messaRefreshSettings() on updates, and focus
-  // refreshes as a backstop for OS-level changes (e.g. launch at login).
   window.__messaRefreshSettings = refresh;
   window.addEventListener('focus', refresh);
 </script>

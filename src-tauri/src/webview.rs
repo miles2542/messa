@@ -154,6 +154,31 @@ pub fn open_settings<R: Runtime>(app: AppHandle<R>) {
     open_settings_window(&app);
 }
 
+/// Restores focus to the main Messenger window when Settings closes (if main is
+/// visible and not running as an off-screen background probe).
+pub fn focus_main_after_settings_close<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(debug_assertions)]
+    if crate::probe::is_background_window() {
+        return;
+    }
+    if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
+        if main.is_visible().unwrap_or(false) {
+            let _ = main.unminimize();
+            let _ = main.set_focus();
+        }
+    }
+}
+
+/// Called by the Settings window (e.g., pressing Escape) to close Settings and
+/// return focus cleanly to the main Messenger window underneath.
+#[tauri::command]
+pub fn close_settings<R: Runtime>(app: AppHandle<R>) {
+    focus_main_after_settings_close(&app);
+    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
+        let _ = window.close();
+    }
+}
+
 pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(debug_assertions)]
     let background_probe = crate::probe::is_background_window();
@@ -173,6 +198,7 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let lang = i18n::current(&app);
+        let motion = settings::current(&app).motion;
         #[cfg_attr(not(debug_assertions), allow(unused_mut))]
         let mut builder = WebviewWindowBuilder::new(
             &app,
@@ -180,11 +206,15 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
             WebviewUrl::App("settings.html".into()),
         )
         .title(settings_title(lang))
-        // So the page is in its language from the first frame, before it
-        // has asked for the settings.
-        .initialization_script(format!("window.__fmessLang = {};", serde_json::json!(lang)))
-        .inner_size(640.0, 780.0)
-        .min_inner_size(560.0, 560.0)
+        // So the page is in its language and motion mode from the first frame,
+        // before it has asked for the settings.
+        .initialization_script(format!(
+            "window.__fmessLang = {}; window.__fmessMotion = {};",
+            serde_json::json!(lang),
+            serde_json::json!(motion)
+        ))
+        .inner_size(820.0, 680.0)
+        .min_inner_size(640.0, 540.0)
         .resizable(true)
         .minimizable(false)
         .maximizable(false);
@@ -438,10 +468,12 @@ fn initialization_script<R: Runtime>(app: &AppHandle<R>, is_popup: bool) -> Stri
         );
     }
     let logo_uri = icon::splash_logo_data_uri(app, settings.custom_icon);
+    let custom_icon = settings.custom_icon;
     format!(
         "window.__fmessDebug = {debug};\n\
          window.__fmessSettings = {};\n\
          window.__fmessDark = {dark};\n\
+         window.__fmessCustomIcon = {custom_icon};\n\
          window.__fmessSplashLogo = '{logo_uri}';\n\
          {INJECTED_SCRIPT}",
         settings::page_settings(app, &settings)

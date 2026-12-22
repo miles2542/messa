@@ -122,6 +122,7 @@ fn main() {
             settings::set_messenger_pref,
             settings::open_messenger_preferences,
             webview::open_settings,
+            webview::close_settings,
             themes::list_themes,
             themes::add_theme,
             themes::remove_theme,
@@ -130,7 +131,6 @@ fn main() {
             fonts::remove_font,
             icon::choose_app_icon,
             icon::reset_app_icon,
-            menu::show_account_menu,
             menu::menu_shortcut,
             recover::restart_for_stuck_chats,
             update::check_for_updates,
@@ -163,6 +163,10 @@ fn main() {
         })
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
+                if window.label() == webview::SETTINGS_WINDOW {
+                    webview::focus_main_after_settings_close(window.app_handle());
+                    return;
+                }
                 if window.label() != MAIN_WINDOW {
                     return;
                 }
@@ -174,6 +178,9 @@ fn main() {
                 } else {
                     window.app_handle().exit(0);
                 }
+            }
+            WindowEvent::Destroyed if window.label() == webview::SETTINGS_WINDOW => {
+                webview::focus_main_after_settings_close(window.app_handle());
             }
             WindowEvent::Destroyed if window.label().starts_with(webview::POPUP_PREFIX) => {
                 let app = window.app_handle();

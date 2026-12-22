@@ -1,5 +1,5 @@
-"""Messa icon (G02E Aurora Sleek Flow): a luminous cobalt-to-violet crystal
-speech bubble wrapped in a sweeping frosted optical ribbon with aurora caustics.
+"""Messa app icon: a luminous cobalt-to-violet crystal speech bubble wrapped in a
+sweeping frosted optical ribbon with iridescent caustics.
 
     python branding/icon.py OUT_DIR            # icon-16.svg ... icon-1024.svg
     python branding/icon.py --themes OUT_DIR   # zalo-256.svg ... teams-512.svg
@@ -16,9 +16,9 @@ import re
 import sys
 
 SVG_LARGE_BODY = """  <defs>
-    <filter id="g02e_l_shadow" x="-16%" y="-16%" width="132%" height="138%">
-      <feDropShadow dx="0" dy="24" stdDeviation="22" flood-color="#1E1B4B" flood-opacity="0.28"/>
-      <feDropShadow dx="0" dy="8" stdDeviation="14" flood-color="#6366F1" flood-opacity="0.20"/>
+    <filter id="g02e_l_shadow" x="-12%" y="-12%" width="124%" height="126%">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#1E1B4B" flood-opacity="0.26"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="7" flood-color="#6366F1" flood-opacity="0.18"/>
     </filter>
     <filter id="g02e_l_ao" x="-20%" y="-20%" width="140%" height="140%">
       <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#1E1B4B" flood-opacity="0.30"/>
@@ -74,7 +74,7 @@ SVG_LARGE_BODY = """  <defs>
       <path d="M710 278 C836 398 872 586 774 716 C680 842 496 876 352 814 L228 858 C206 866 186 846 196 824 L236 694 C346 676 482 640 578 560 C658 494 686 394 710 278 Z"/>
     </clipPath>
   </defs>
-  <g filter="url(#g02e_l_shadow)">
+  <g filter="url(#g02e_l_shadow)" transform="translate(-121.64,-134.04) scale(1.24)">
     <path d="M174 612 C122 480 168 318 292 238 C418 156 598 172 710 278 C758 326 788 384 800 442 C728 374 608 354 502 404 C396 454 322 560 256 666 C226 714 190 658 174 612 Z" fill="url(#g02e_l_back)" stroke="#E0E7FF" stroke-width="4.5" stroke-opacity="0.54"/>
     <path d="M174 612 C122 480 168 318 292 238 C418 156 598 172 710 278 C758 326 788 384 800 442 C728 374 608 354 502 404 C396 454 322 560 256 666 C226 714 190 658 174 612 Z" fill="url(#g02e_l_backGlow)"/>
     <path d="M300 254 C418 180 580 192 686 284" fill="none" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-opacity="0.58"/>
@@ -180,7 +180,7 @@ def brand(name):
 
 
 def themed(size, name):
-    """A brand's logo with Messa's G02E icon as a badge in the bottom-right corner."""
+    """A brand's logo with Messa's icon as a badge in the bottom-right corner."""
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 1024 1024">
 <defs>
   <filter id="logoshadow" filterUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#000" flood-opacity="0.35"/></filter>

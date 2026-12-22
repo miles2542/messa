@@ -1,7 +1,7 @@
 use tauri::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, LogicalPosition, Manager, Runtime, WebviewWindow,
+    AppHandle, Manager, Runtime,
 };
 
 use crate::{
@@ -20,7 +20,6 @@ const RELOAD: &str = "reload";
 const BACK: &str = "back";
 const FORWARD: &str = "forward";
 const SETTINGS: &str = "settings";
-const LOG_OUT: &str = "log-out";
 const ZOOM_IN: &str = "zoom-in";
 const ZOOM_OUT: &str = "zoom-out";
 const ZOOM_RESET: &str = "zoom-reset";
@@ -114,40 +113,7 @@ fn tray_menu<R: Runtime>(app: &AppHandle<R>, lang: Lang) -> tauri::Result<Menu<R
     )
 }
 
-/// The old desktop app's account menu: inject.js puts the account's picture
-/// above the chats, and clicking it opens this under the picture.
-#[tauri::command]
-pub fn show_account_menu<R: Runtime>(
-    window: WebviewWindow<R>,
-    name: String,
-    x: f64,
-    y: f64,
-) -> tauri::Result<()> {
-    let app = window.app_handle();
-    let lang = i18n::current(app);
-    let t = |en, vi| pick(lang, en, vi);
-    let menu = Menu::with_items(
-        app,
-        &[
-            &MenuItem::new(app, name, false, None::<&str>)?,
-            &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(
-                app,
-                SETTINGS,
-                t("Settings…", "Cài đặt…"),
-                true,
-                None::<&str>,
-            )?,
-            &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, LOG_OUT, t("Log Out", "Đăng xuất"), true, None::<&str>)?,
-        ],
-    )?;
-    // The page measures in CSS pixels, which Messa's zoom setting scales.
-    let zoom = settings::current(app).zoom;
-    window.popup_menu_at(&menu, LogicalPosition::new(x * zoom, y * zoom))
-}
-
-/// Handles clicks from the tray menu and the account menu.
+/// Handles clicks from the tray menu.
 pub fn handle<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     run(app, event.id().as_ref());
 }
@@ -207,11 +173,6 @@ fn run<R: Runtime>(app: &AppHandle<R>, id: &str) {
             if let Some(window) = window {
                 let is_fs = window.is_fullscreen().unwrap_or(false);
                 let _ = window.set_fullscreen(!is_fs);
-            }
-        }
-        LOG_OUT => {
-            if let Some(window) = window {
-                let _ = window.eval("window.__fmessLogOut?.()");
             }
         }
         QUIT => app.exit(0),
