@@ -1,7 +1,7 @@
 import type { SurfaceSnapshot } from '../dom/surfaces.ts';
 import type { FMessSettings } from '../globals.ts';
 import type { Runtime } from '../runtime.ts';
-import { ATTR_CHAT_ROW, ATTR_CHATS, ATTR_LIST_PANE, ATTR_RESIZING } from '../theme/contract.ts';
+import { ATTR_CHAT_ROW, ATTR_CHATS, ATTR_LIST_PANE, ATTR_RESIZING, ATTR_SIDEBAR_COLLAPSED } from '../theme/contract.ts';
 
 const MIN_CHAT_WIDTH = 360;
 
@@ -14,7 +14,7 @@ export function installPanes(rt: Runtime, settings: FMessSettings): PanesHandle 
   const { doc } = rt;
   const paneWidths: Record<string, number | null | undefined> = { ...settings.paneWidths };
   const paneSelectors: Record<string, string> = {
-    list: `html[${ATTR_CHATS}] [${ATTR_LIST_PANE}]`,
+    list: `html[${ATTR_CHATS}]:not([${ATTR_SIDEBAR_COLLAPSED}]) [${ATTR_LIST_PANE}]`,
     details: `html[${ATTR_CHATS}] [${ATTR_CHAT_ROW}] > :nth-child(2)`,
   };
   const paneCaps: Record<string, string> = {
@@ -66,6 +66,7 @@ export function installPanes(rt: Runtime, settings: FMessSettings): PanesHandle 
     const pane = edge.dataset.pane;
     const el = edge.parentElement;
     if (!pane || !el) return;
+    if (pane === 'list' && doc.documentElement?.hasAttribute(ATTR_SIDEBAR_COLLAPSED)) return;
     event.preventDefault();
     event.stopPropagation();
     try {

@@ -21,6 +21,7 @@ import { installRoutes } from './features/routes.ts';
 import { installScrollbars } from './features/scrollbars.ts';
 import { installSelection } from './features/selection.ts';
 import { installShortcuts } from './features/shortcuts.ts';
+import { installSidebar } from './features/sidebar.ts';
 import { installSplash } from './features/splash.ts';
 import { installTitlebar } from './features/titlebar.ts';
 import { installUnreadBadge } from './features/unread-badge.ts';
@@ -91,6 +92,8 @@ function boot(): void {
   let onMruRouteChange: (pathname: string) => void = () => {};
   let onSearchInputChange: (placeholder: string) => void = () => {};
   let syncAccountButton: (force?: boolean) => void = () => {};
+  let syncSidebarUi: () => void = () => {};
+  let onSidebarRouteChange: () => void = () => {};
   let viewerIsOpen: () => boolean = () => false;
   let viewerTick: () => void = () => {};
   let viewerToggle: (open: boolean) => void = () => {};
@@ -162,6 +165,7 @@ function boot(): void {
         hasMenu: meta.hasMenu,
       });
       syncAccountButton(meta.listChanged || meta.forced);
+      syncSidebarUi();
     },
   });
   onRouteChange = () => {
@@ -169,6 +173,7 @@ function boot(): void {
     surfaces.invalidateRow();
     surfaces.scheduleSync();
     onMruRouteChange(rt.loc.pathname);
+    onSidebarRouteChange();
   };
 
   // 8. Context menus & selection/spellcheck/double-click reply
@@ -193,7 +198,14 @@ function boot(): void {
   // Sync once root exists in case the page opened directly on /messenger_media.
   rt.withRoot(routes.syncRoute);
 
-  // 11. MRU chat switcher (registered before shortcuts so Escape cancels HUD first) & keyboard shortcuts
+  // 11. Left sidebar collapse, MRU chat switcher (registered before shortcuts so Escape cancels HUD first), & keyboard shortcuts
+  const sidebar = installSidebar(rt, settings, {
+    onChatsPage: routes.onChatsPage,
+    onScheduleSearchSync: marker.scheduleSearchSync,
+  });
+  syncSidebarUi = sidebar.syncUi;
+  onSidebarRouteChange = sidebar.onRouteChange;
+
   const mruSwitcher = createMruSwitcher(rt, {
     onChatsPage: routes.onChatsPage,
     isViewerOpen: viewer.isViewerOpen,
@@ -206,6 +218,8 @@ function boot(): void {
     onChatsPage: routes.onChatsPage,
     isViewerOpen: viewer.isViewerOpen,
     onMruTab: mruSwitcher.handleTabKeyDown,
+    onToggleSidebar: sidebar.toggle,
+    onBeforeSearch: sidebar.expandForSearch,
   });
 
   // 12. Notifications & fallback notifier
@@ -287,6 +301,7 @@ function boot(): void {
     getCurrentAccount: account.currentAccount,
     openAccountMenuAt: account.openMenuAt,
     onScheduleSearchSync: marker.scheduleSearchSync,
+    onToggleSidebar: sidebar.toggle,
   });
   onSearchInputChange = (placeholder) => themeHooks.syncSearchBox(placeholder);
 
@@ -324,8 +339,12 @@ function boot(): void {
       } catch {}
     }
     if ('blockTyping' in next) privacy.setBlockTyping(Boolean(next.blockTyping));
-    if ('lang' in next) rt.setLocale(next.lang);
+    if ('lang' in next) {
+      rt.setLocale(next.lang);
+      sidebar.syncUi();
+    }
     if ('motion' in next) applyMotionPref(next.motion);
+    if ('sidebarCollapseMode' in next) sidebar.setMode(next.sidebarCollapseMode);
     if ('hideAvatars' in next) {
       privacy.setHideAvatars(Boolean(next.hideAvatars));
       mruSwitcher.syncPrivacy();

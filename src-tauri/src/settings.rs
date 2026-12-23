@@ -70,6 +70,9 @@ pub struct Settings {
     /// Messa's own motion preference, "on" (always animate) or "off" (always
     /// reduce); none follows the system's reduced-motion setting.
     pub motion: Option<String>,
+    /// How the left chat list collapses: none hides it completely, "rail" keeps
+    /// a slim avatar strip, "peek" reveals the avatar strip on left-edge hover.
+    pub sidebar_collapse_mode: Option<String>,
 }
 
 /// In CSS pixels. Set by the page (set_pane_widths), not the Settings window.
@@ -236,6 +239,7 @@ impl Default for Settings {
             pinned_chats: BTreeMap::new(),
             language: None,
             motion: None,
+            sidebar_collapse_mode: None,
         }
     }
 }
@@ -652,6 +656,7 @@ pub fn page_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> Str
         // For the notifications the page writes itself.
         "lang": Lang::from_setting(settings.language.as_deref()),
         "motion": settings.motion,
+        "sidebarCollapseMode": settings.sidebar_collapse_mode,
     })
     .to_string()
 }
@@ -669,6 +674,7 @@ pub fn popup_page_settings(settings: &Settings) -> String {
         "showPinnedChats": settings.show_pinned_chats,
         "lang": Lang::from_setting(settings.language.as_deref()),
         "motion": settings.motion,
+        "sidebarCollapseMode": settings.sidebar_collapse_mode,
     })
     .to_string()
 }
@@ -695,6 +701,12 @@ fn build_settings_patch_json(
     }
     if next.motion != previous.motion {
         patch.insert("motion".into(), serde_json::json!(next.motion));
+    }
+    if next.sidebar_collapse_mode != previous.sidebar_collapse_mode {
+        patch.insert(
+            "sidebarCollapseMode".into(),
+            serde_json::json!(next.sidebar_collapse_mode),
+        );
     }
     if language_changed {
         patch.insert(
@@ -1117,6 +1129,22 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&lang_delta).unwrap(),
             serde_json::json!({ "lang": "vi" })
+        );
+
+        // Sidebar collapse mode change includes sidebarCollapseMode only.
+        let mut new_sidebar = base.clone();
+        new_sidebar.sidebar_collapse_mode = Some("rail".into());
+        let sidebar_delta = build_settings_patch_json(
+            &base,
+            &new_sidebar,
+            false,
+            || panic!("theme builder must not run"),
+            || panic!("font builder must not run"),
+        )
+        .expect("sidebar delta expected");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&sidebar_delta).unwrap(),
+            serde_json::json!({ "sidebarCollapseMode": "rail" })
         );
 
         let before = generation();

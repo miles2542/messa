@@ -13,6 +13,7 @@ export interface FMessFontFace {
 export interface FMessSettings {
   lang?: string;
   motion?: 'on' | 'off' | null;
+  sidebarCollapseMode?: 'rail' | 'peek' | null;
   blockTyping?: boolean;
   hideAvatars?: boolean;
   redactMode?: boolean;

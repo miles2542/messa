@@ -380,7 +380,6 @@ html[data-fmess-chats][data-fmess-sidebar-collapsed] {
 }
 html[data-fmess-chats][data-fmess-sidebar-collapsed] [data-fmess-list] {
   padding-left: 0 !important;
-  min-width: 280px !important;
   background: var(--tm-window) !important;
   --fmess-buttons: none;
 }

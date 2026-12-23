@@ -1,11 +1,17 @@
+import { ATTR_LIST_PANE, ATTR_SIDEBAR_COLLAPSED } from '../theme/contract.ts';
+
 export const isVisible = (el: Element | null | undefined): el is Element => {
   if (!el) return false;
   const rect = el.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0;
 };
 
-export const chatLinks = (doc: Document = document): HTMLAnchorElement[] =>
-  [...doc.querySelectorAll<HTMLAnchorElement>('[role="grid"] [role="row"] a[href*="/messages/"]')].filter(isVisible);
+export const chatLinks = (doc: Document = document): HTMLAnchorElement[] => {
+  const collapsed = doc.documentElement?.hasAttribute?.(ATTR_SIDEBAR_COLLAPSED) ?? false;
+  return [...doc.querySelectorAll<HTMLAnchorElement>('[role="grid"] [role="row"] a[href*="/messages/"]')].filter(
+    (el) => (collapsed && el.isConnected && Boolean(el.closest?.(`[${ATTR_LIST_PANE}]`))) || isVisible(el),
+  );
+};
 
 export const findComposerTextbox = (doc: Document = document): HTMLElement | null =>
   doc.querySelector<HTMLElement>('[role="main"] [contenteditable="true"][role="textbox"]');

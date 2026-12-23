@@ -367,6 +367,23 @@ function buildSpecs(tempRoot) {
         return `rootLocked=true, rootScrolled=false, innerScrolled=${r.innerScrolled}, chromeIpc=ok`;
       },
     },
+    {
+      name: 'sidebar-collapse',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'sidebar-collapse.js'),
+        '--ready', 'chats',
+        '--delay', '0.5',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (!r || !r.ok) {
+          throw new Error(`sidebar-collapse failed: ${JSON.stringify(r)}`);
+        }
+        return `custom=${r.customWidth}px, rail=${r.railWidth}px, restored=${r.restoredWidth}px, nav=${r.switchedWhileCollapsed}`;
+      },
+    },
   ];
 }
 

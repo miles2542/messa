@@ -24,6 +24,7 @@ export interface ThemeHooksDeps {
   getCurrentAccount: () => AccountInfo | null;
   openAccountMenuAt: (x: number, y: number) => void;
   onScheduleSearchSync: () => void;
+  onToggleSidebar?: () => void;
 }
 
 export interface ThemeHooksHandle {
@@ -350,8 +351,12 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
   };
 
   const toggleSidebar = (): void => {
-    const collapsed = doc.documentElement.toggleAttribute(ATTR_SIDEBAR_COLLAPSED);
-    writeSidebarCollapsed(collapsed);
+    if (deps.onToggleSidebar) {
+      deps.onToggleSidebar();
+    } else {
+      const collapsed = doc.documentElement.toggleAttribute(ATTR_SIDEBAR_COLLAPSED);
+      writeSidebarCollapsed(collapsed);
+    }
     refreshThemeConfig(true);
     deps.onScheduleSearchSync();
   };
