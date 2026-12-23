@@ -24,7 +24,7 @@ Remotes: `origin` is `miles2542/messa`; `upstream` is `toanbku/fmess` (read-only
 
 - Windows WebView2 is the sole supported target. Delete macOS/WebKit code aggressively. Keep Linux compiling best-effort only when it costs nothing and does not complicate agent-legible, error-minimizing Windows architecture — drop Linux code whenever it gets in the way.
 - Built-in themes (`teams`, `whatsapp`, `zalo`) remain first-class (must keep working), though secondary in priority. Architecturally decouple theme contracts from core features so routine PRs stay cheap to verify without breaking themes.
-- Keep production `settings.json`, single-instance mutex (`io.github.miles2542.messa-sim`), and WebView2 user-data profile scoped to `io.github.miles2542.messa`. Live Env #2 probes default to the isolated `%LOCALAPPDATA%\io.github.miles2542.messa-probe` profile and `probe-queue/` so they never collide with or mutate the user's running release `messa.exe`.
+- Keep production `settings.json`, single-instance mutex (`io.github.miles2542.messa-sim`), and WebView2 user-data profile scoped to `io.github.miles2542.messa`. Live Env 2 probes default to the isolated `%LOCALAPPDATA%\io.github.miles2542.messa-probe` profile and `probe-queue/` so they never collide with or mutate the user's running release `messa.exe`.
 - Currently `src-tauri/src/inject/` is strict TypeScript ES modules bundled by `scripts/build-inject.mjs` (`esbuild`) into a single IIFE `$OUT_DIR/inject.js`; format touched Rust code with `cargo fmt` without introducing unrelated diffs.
 - Never rely on localized aria labels or obfuscated Facebook CSS classes for styling; stamp semantic `data-fmess-ui` attributes in `src-tauri/src/inject/dom/marks.ts` (core) and `src-tauri/src/inject/theme/marks.ts` (theme-only), declared in `src-tauri/src/inject/theme/contract.ts`, instead of unanchored `:has()` selectors.
 
@@ -38,9 +38,9 @@ Remotes: `origin` is `miles2542/messa`; `upstream` is `toanbku/fmess` (read-only
 
 ## Two-Environment Verification Architecture
 
-- **Env #1 — Controlled Synthetic WebView2 (default for all dev & E2E):** `tests/fixture/server.mjs` launched via `--test-url` + `--test-profile` (`AppDirectoriesOverride::Root`, exact-origin runtime capability, isolated native side effects, no lock contention). Run offline and in parallel; freely test sending, deleting, settings IPC, notifications, and error recovery here.
+- **Env 1 — Controlled Synthetic WebView2 (default for all dev & E2E):** `tests/fixture/server.mjs` launched via `--test-url` + `--test-profile` (`AppDirectoriesOverride::Root`, exact-origin runtime capability, isolated native side effects, no lock contention). Run offline and in parallel; freely test sending, deleting, settings IPC, notifications, and error recovery here.
   - Full gate: `node tests/run-all.mjs` (auto-runs `cargo build` after `cargo test`, skip with `--no-build`; adds `--lint` for `cargo fmt --check` + `cargo clippy -D warnings`, `--unit-only` for fast TS/syntax/Node unit checks, `--with-toast` for toast AUMID smoke, `--with-bench` for 1 live ON/OFF pair). Runs typecheck, `cargo test`, `cargo build`, syntax checks, Node unit suites (`tests/*.mjs`), parallel E2E (`tests/e2e/run-e2e.mjs [--filter <substr>] [--list]`), and synthetic resilience (`tests/app/live-resilience.mjs`).
-- **Env #2 — Live Authenticated Messenger (compatibility & real perf):** runs against real `messa.exe` using the isolated persistent `%LOCALAPPDATA%\io.github.miles2542.messa-probe` profile and priority+FIFO `probe-queue/` (coexists safely while the user's release `messa.exe` stays open; safe orphan cleanup on dead holders). By default, both Env #1 and Env #2 probes spawn off-screen, taskbar-hidden, and non-activating (`MESSA_PROBE_NO_FOCUS=1`); pass `--focus` to bring a probe window on-screen.
+- **Env 2 — Live Authenticated Messenger (compatibility & real perf):** runs against real `messa.exe` using the isolated persistent `%LOCALAPPDATA%\io.github.miles2542.messa-probe` profile and priority+FIFO `probe-queue/` (coexists safely while the user's release `messa.exe` stays open; safe orphan cleanup on dead holders). By default, both Env 1 and Env 2 probes spawn off-screen, taskbar-hidden, and non-activating (`MESSA_PROBE_NO_FOCUS=1`); pass `--focus` to bring a probe window on-screen.
   - One-time probe profile sign-in: `pnpm probe:login` (or `node tests/app/run-probe.mjs --login`).
   - Queue CLI: `node tests/app/probe-queue.mjs status | bump <ticketId-or-prefix> [priority=0]`.
   - Single probe / steps: `node tests/app/run-probe.mjs --probe <file.js> | --steps <steps.json> [--probe-profile <dir> | --use-live-profile] [--focus] [--priority high|normal|low|0..9] [--label <text>] [--out <report.json>] [--ready chats|any|none|settings] [--delay <s>] [--wait <s>] [--window-size <w>x<h>] [--no-inject] [--observe-paint] [--perf-metrics] [--proxy <url>] [--snapshot <file.png>] [--redact]`.
@@ -51,7 +51,7 @@ Remotes: `origin` is `miles2542/messa`; `upstream` is `toanbku/fmess` (read-only
   - Toast AUMID smoke check (copies `messa.exe` outside `target\debug`, tests per-run `io.github.miles2542.messa.toast-smoke-<runId>` HKCU key and deletes it): `node tests/app/toast-smoke.mjs`.
   - Zero-dep PNG pixel diff & stacked Before/After HTML report: `node tests/app/visual-diff.mjs --before <a.png> --after <b.png> [--diff-out <diff.png>] [--html-out <report.html>] [--threshold <0-255>]`.
 
-### Live-Account Safeguards (Env #2)
+### Live-Account Safeguards (Env 2)
 
 - Never send messages (no `Enter` in composer, no Send/Like/Reaction clicks); always clear any typed draft (`Ctrl+A` + `Backspace`) and verify empty before exit.
 - Never open unread chats; confirm read state via `window.__messaTest.isReadRow(row)` (combines DOM checks and `MWPIsThreadUnread`).
@@ -62,7 +62,7 @@ Remotes: `origin` is `miles2542/messa`; `upstream` is `toanbku/fmess` (read-only
 
 - Every meaningful change must pass `node tests/run-all.mjs`.
 - Add or update synthetic E2E coverage in `tests/e2e/specs/` for new behavior.
-- Live authenticated Messenger (Env #2) verification is mandatory on every PR (following the read-only safeguards above).
+- Live authenticated Messenger (Env 2) verification is mandatory on every PR (following the read-only safeguards above).
 - Push autonomous verification as far as possible (disposable probes, Win32/OS window checks, real end-to-end flows rather than partial mocks) and cross-check every explicit requirement across backend and frontend before opening a PR so avoidable misses are caught before merge. When a recurring verification gap can be closed by improving the test or probe infrastructure, add that capability or propose it to Miles rather than repeatedly deferring it.
 - Treat `.github/pull_request_template.md` as a flexible default, not a rigid stamp: include or adapt a **Before / After / Delta** table when it clarifies impact (omit for small/non-comparative changes), group redacted real-environment screenshots (`--redact` or `tests/app/visual-diff.mjs`, never synthetic fixture screenshots) cleanly in Markdown tables or multi-row grids instead of stacking one image per line, and write PR bodies, comments, and tests strictly for the final state without conversational meta-notes.
 - Capture `tests/app/bench.mjs` deltas for perf-sensitive changes.

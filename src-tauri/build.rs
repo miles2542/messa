@@ -85,6 +85,7 @@ fn main() {
             "test_notification",
             "open_settings",
             "close_settings",
+            "set_window_chrome",
             "list_themes",
             "add_theme",
             "remove_theme",

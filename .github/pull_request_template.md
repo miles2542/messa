@@ -17,7 +17,7 @@ Treat this template as a sensible default, not a rigid stamp.
 ## Verification
 
 - [ ] `node tests/run-all.mjs --lint --with-toast` passed
-- [ ] Live authenticated Messenger (Env #2) verified (read-only safeguards: no sent messages, no unread chats opened, no calls/persistent settings changes)
+- [ ] Live authenticated Messenger (Env 2) verified (read-only safeguards: no sent messages, no unread chats opened, no calls/persistent settings changes)
 - [ ] UI/visual/theme changes include redacted real-environment media (`--redact`), grouped cleanly in a table/grid when showing multiple states (or N/A)
 - [ ] Any unverified paths noted under `### Not verified yet` below (omit that heading if everything is verified)
 
