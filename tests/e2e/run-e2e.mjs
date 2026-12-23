@@ -430,6 +430,23 @@ function buildSpecs(tempRoot) {
         return `custom=${s0.customWidth}px, rail=${s0.railWidth}px, restored=${s0.restoredWidth}px, reload=collapsed, settings=peek`;
       },
     },
+    {
+      name: 'keyboard-ergonomics',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'keyboard-ergonomics.js'),
+        '--ready', 'chats',
+        '--delay', '0.5',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (!r?.ok || !(r.shortcutRows >= 18) || !(r.badgesShown >= 2)) {
+          throw new Error(`keyboard-ergonomics check failed: ${JSON.stringify(r)}`);
+        }
+        return `rows=${r.shortcutRows}, badges=${r.badgesShown}, rebind+focus+nav+account=ok`;
+      },
+    },
   ];
 }
 

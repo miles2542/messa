@@ -15,7 +15,7 @@ const sendInput = async (steps) => {
 };
 const parseTransform = (el) => {
   const m = (el?.style?.transform || '').match(
-    /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/,
+    /translate(?:3d)?\(([-\d.]+)px,\s*([-\d.]+)px(?:,\s*0px)?\)\s*scale\(([-\d.]+)\)/,
   );
   if (!m) return { tx: 0, ty: 0, scale: 1, raw: el?.style?.transform || '' };
   return { tx: Number(m[1]), ty: Number(m[2]), scale: Number(m[3]), raw: el.style.transform };

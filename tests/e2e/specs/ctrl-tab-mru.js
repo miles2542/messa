@@ -140,10 +140,10 @@ await sendInput([
 window.__fmessApplySettings({ ...(window.__fmessSettings || {}), redactMode: false, hideAvatars: false });
 await sleep(80);
 
-// 5. Linear Ctrl+Shift+] preserved (from 200002 -> 200003 in list order)
-await sendInput([{ key: 'BracketRight', modifiers: ['ctrl', 'shift'] }]);
+// 5. Linear Alt+Down stepping (from 200002 -> 200003 in list order)
+await sendInput([{ key: 'ArrowDown', modifiers: ['alt'] }]);
 await sleep(120);
-assert(currentThread() === '200003', `Ctrl+Shift+] expected linear 200003, got ${currentThread()}`);
+assert(currentThread() === '200003', `Alt+Down expected linear 200003, got ${currentThread()}`);
 
 return {
   quickTapNoFlicker: !hudSeenDuringQuickTap,
