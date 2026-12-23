@@ -25,9 +25,11 @@ pub struct TestEnv {
 static ACTIVE: OnceLock<Option<TestEnv>> = OnceLock::new();
 
 impl TestEnv {
-    /// Allows only `about:blank` or URLs matching the configured loopback origin.
+    /// Allows `about:blank`, Messa's local offline screen, or the configured loopback origin.
     pub fn origin_allowed(&self, url: &Url) -> bool {
-        url.as_str() == "about:blank" || url.origin() == self.url.origin()
+        url.as_str() == "about:blank"
+            || crate::webview::is_offline_url(url)
+            || url.origin() == self.url.origin()
     }
 
     /// Runtime capability JSON granting `messenger-web` permissions solely to

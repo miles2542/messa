@@ -10,6 +10,7 @@ mod icon;
 mod links;
 mod menu;
 mod notify;
+mod preflight;
 #[cfg(debug_assertions)]
 mod probe;
 mod recover;
@@ -124,6 +125,8 @@ fn main() {
             webview::open_settings,
             webview::close_settings,
             webview::set_window_chrome,
+            webview::open_messages,
+            preflight::check_connection,
             themes::list_themes,
             themes::add_theme,
             themes::remove_theme,

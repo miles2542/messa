@@ -25,6 +25,7 @@ function startResilienceProxy({ allowControlRoutes = false } = {}) {
     httpRequests: 0,
     connectTunnels: 0,
     cutRejected: 0,
+    httpCutRejected: 0,
     controlCalls: 0,
   };
 
@@ -81,6 +82,7 @@ function startResilienceProxy({ allowControlRoutes = false } = {}) {
 
     if (cut) {
       stats.cutRejected += 1;
+      stats.httpCutRejected += 1;
       res.writeHead(503, {
         'Content-Type': 'text/plain',
         Connection: 'close',
@@ -331,6 +333,139 @@ return {
       exitCode = 1;
     }
   }
+  if (exitCode !== 0) {
+    process.exit(exitCode);
+  }
+  await runSyntheticOfflinePreflight();
+}
+
+async function runSyntheticOfflinePreflight() {
+  const runId = crypto.randomBytes(4).toString('hex');
+  const tempRoot = path.join(os.tmpdir(), `messa-offline-preflight-${runId}`);
+  const profileDir = path.join(tempRoot, 'profile');
+  const step1Path = path.join(tempRoot, 'step-offline.js');
+  const step2Path = path.join(tempRoot, 'step-recovered.js');
+  const stepsPath = path.join(tempRoot, 'steps.json');
+  const reportPath = path.join(tempRoot, 'report.json');
+  fs.mkdirSync(profileDir, { recursive: true });
+
+  const fixture = await startFixtureServer({ port: 0, host: '127.0.0.1' });
+  const proxy = await startResilienceProxy({ allowControlRoutes: false });
+  proxy.setCut(true);
+
+  const step1Script = `
+const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
+const waitFor = window.__messaTest.waitFor;
+assert(location.hostname === 'tauri.localhost', 'expected tauri.localhost offline page, got ' + location.href);
+assert(location.pathname === '/index.html', 'expected /index.html, got ' + location.pathname);
+assert(!document.getElementById('fmess-splash'), 'inject.js splash should not mount on ui/index.html');
+const title = document.getElementById('offline-title')?.textContent?.trim() || '';
+assert(title.length > 0 && !/ERR_/i.test(document.body.textContent || ''), 'unexpected offline page copy: ' + title);
+
+const btn = document.getElementById('retry-btn');
+const statusEl = document.getElementById('offline-status');
+assert(btn && statusEl, 'missing offline retry button or status element');
+
+// Manual retry while proxy is still cut must stay on offline screen and reveal retry status.
+btn.click();
+await waitFor(() => document.body.dataset.state === 'idle' && statusEl.dataset.visible === 'true', 8000, 'offline manual retry settle');
+return {
+  href: location.href,
+  title,
+  statusText: statusEl.textContent?.trim() || '',
+};
+`;
+
+  const step2Script = `
+const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
+assert(location.hostname === '127.0.0.1', 'expected recovered fixture origin, got ' + location.href);
+const rows = document.querySelectorAll('[role="grid"] [role="row"]').length;
+assert(rows > 0, 'expected chat rows after automatic recovery');
+return {
+  href: location.href,
+  rows,
+};
+`;
+
+  fs.writeFileSync(step1Path, step1Script, 'utf8');
+  fs.writeFileSync(step2Path, step2Script, 'utf8');
+  fs.writeFileSync(
+    stepsPath,
+    JSON.stringify(
+      [
+        { window: 'main', script: step1Path, ready: 'any', waitReload: true },
+        { window: 'main', script: step2Path, ready: 'chats' },
+      ],
+      null,
+      2,
+    ),
+    'utf8',
+  );
+
+  // Restore the proxy once both startup preflight HEAD and the manual retry HEAD
+  // have been rejected (ignoring unrelated background Chromium CONNECT tunnels),
+  // allowing ui/index.html auto-retry to recover automatically.
+  let restored = false;
+  const watchTimer = setInterval(() => {
+    if (!restored && proxy.stats.httpCutRejected >= 2) {
+      restored = true;
+      setTimeout(() => proxy.setCut(false), 600);
+    }
+  }, 150);
+
+  let exitCode = 1;
+  try {
+    const proc = await spawnRunProbe([
+      '--test-url', fixture.url,
+      '--test-profile', profileDir,
+      '--proxy', proxy.url,
+      '--steps', stepsPath,
+      '--out', reportPath,
+      '--ready', 'any',
+      '--delay', '0.3',
+      '--ready-wait', '30',
+      '--wait', '45',
+      '--window-size', '1200x800',
+    ]);
+    clearInterval(watchTimer);
+    if (!fs.existsSync(reportPath)) {
+      throw new Error(`missing offline preflight report (exit ${proc.code}): ${proc.stderr.trim() || proc.stdout.trim()}`);
+    }
+    const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+    if (proc.code !== 0 || report.status !== 'ok') {
+      throw new Error(
+        `offline preflight failed: status=${report.status} phase=${report.phase} error=${report.error || proc.stderr.trim()}`,
+      );
+    }
+    const steps = Array.isArray(report.result?.steps) ? report.result.steps : [];
+    if (steps.length !== 2) {
+      throw new Error(`expected 2 offline preflight steps, got ${steps.length}`);
+    }
+    console.log(
+      JSON.stringify(
+        {
+          mode: 'synthetic-offline-preflight',
+          ok: true,
+          wallMs: proc.wallMs,
+          proxyStats: proxy.stats,
+          offlineStep: steps[0].result,
+          recoveredStep: steps[1].result,
+        },
+        null,
+        2,
+      ),
+    );
+    exitCode = 0;
+  } finally {
+    clearInterval(watchTimer);
+    await proxy.close();
+    await fixture.close();
+    const cleaned = await rmDirWithRetry(tempRoot);
+    if (!cleaned) {
+      console.error(`[live-resilience] failed to clean tempRoot: ${tempRoot}`);
+      exitCode = 1;
+    }
+  }
   process.exit(exitCode);
 }
 
@@ -351,22 +486,38 @@ const pre = await fetch('/favicon.ico?live=pre-' + Date.now(), { cache: 'no-stor
 assert(pre.ok, 'pre-cut fetch failed: HTTP ' + pre.status);
 
 // Wait for external proxy cut window triggered by runner after startup.
-await sleep(4500);
 let cutFailed = false;
 let cutDetail = '';
-try {
-  const during = await fetch('/favicon.ico?live=cut-' + Date.now(), { cache: 'no-store' });
-  cutFailed = !during.ok;
-  cutDetail = 'HTTP ' + during.status;
-} catch (err) {
-  cutFailed = true;
-  cutDetail = String(err?.message || err);
+const cutDeadline = Date.now() + 14000;
+while (!cutFailed && Date.now() < cutDeadline) {
+  await sleep(600);
+  try {
+    const during = await fetch('/favicon.ico?live=cut-' + Date.now(), { cache: 'no-store' });
+    if (!during.ok) {
+      cutFailed = true;
+      cutDetail = 'HTTP ' + during.status;
+    }
+  } catch (err) {
+    cutFailed = true;
+    cutDetail = String(err?.message || err);
+  }
 }
+assert(cutFailed, 'live fetch did not fail during proxy cut window');
 
-// Wait for external restore window.
-await sleep(6000);
-const post = await fetch('/favicon.ico?live=post-' + Date.now(), { cache: 'no-store' });
-assert(post.ok, 'post-restore fetch failed: HTTP ' + post.status);
+// Wait for external restore window and confirm connectivity recovers.
+let post = null;
+const restoreDeadline = Date.now() + 14000;
+while (Date.now() < restoreDeadline) {
+  await sleep(600);
+  try {
+    const resp = await fetch('/favicon.ico?live=post-' + Date.now(), { cache: 'no-store' });
+    if (resp.ok) {
+      post = resp;
+      break;
+    }
+  } catch {}
+}
+assert(post && post.ok, 'post-restore fetch failed after proxy restore');
 
 return {
   preStatus: pre.status,

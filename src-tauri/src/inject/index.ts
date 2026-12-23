@@ -43,6 +43,10 @@ function readInitialShowPinned(settings: FMessSettings): boolean {
 
 function boot(): void {
   if (window.top !== window || window.__fmessInstalled) return;
+  const loc = window.location;
+  const isLocalAppPage =
+    loc?.protocol === 'tauri:' || /(^|\.)tauri\.localhost$/.test(loc?.hostname || '');
+  if (isLocalAppPage) return;
   window.__fmessInstalled = true;
 
   // Capture bound native timers immediately before any Facebook script runs.

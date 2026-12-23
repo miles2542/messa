@@ -24,6 +24,12 @@ pub const POPUP_PREFIX: &str = "popup-";
 /// Meta shut messenger.com down in April 2026; chats on the web live here now.
 const MESSAGES_URL: &str = "https://www.facebook.com/messages/";
 
+/// Local bundled offline screen (`ui/index.html`) served by Tauri's app protocol.
+#[cfg(windows)]
+const OFFLINE_URL: &str = "http://tauri.localhost/index.html";
+#[cfg(not(windows))]
+const OFFLINE_URL: &str = "tauri://localhost/index.html";
+
 /// The page script, joined from src/inject/ by build.rs.
 const INJECTED_SCRIPT: &str = include_str!(concat!(env!("OUT_DIR"), "/inject.js"));
 
@@ -52,6 +58,19 @@ pub fn messages_url() -> Url {
     Url::parse(MESSAGES_URL).expect("MESSAGES_URL is valid")
 }
 
+pub fn offline_url() -> Url {
+    Url::parse(OFFLINE_URL).expect("OFFLINE_URL is valid")
+}
+
+pub fn is_offline_url(url: &Url) -> bool {
+    let is_tauri_origin = (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+        || (matches!(url.scheme(), "http" | "https")
+            && url.host_str().is_some_and(|host| {
+                host == "tauri.localhost" || host.ends_with(".tauri.localhost")
+            }));
+    is_tauri_origin && matches!(url.path(), "/" | "/index.html")
+}
+
 pub fn create_main_window<R: Runtime>(
     app: &AppHandle<R>,
     settings: &Settings,
@@ -62,12 +81,20 @@ pub fn create_main_window<R: Runtime>(
     let background_probe = crate::probe::is_background_window();
     #[cfg(not(debug_assertions))]
     let background_probe = false;
+    // Overlap startup DNS/TCP preflight with WebView2 creation so online startup
+    // pays zero wait while offline launches route straight to `ui/index.html`.
+    #[cfg(windows)]
+    let initial_probe = crate::preflight::spawn_initial_probe();
     // On Windows start on about:blank so WebView2 settings take effect before
-    // the single top-level Navigate to messages_url().
+    // the single top-level Navigate to messages_url() or offline_url().
     #[cfg(windows)]
     let initial_url = Url::parse("about:blank").expect("about:blank is valid");
     #[cfg(not(windows))]
-    let initial_url = messages_url();
+    let initial_url = if crate::preflight::is_reachable(crate::preflight::INITIAL_TIMEOUT) {
+        messages_url()
+    } else {
+        offline_url()
+    };
     let init_gen = settings::generation();
     let init_custom_theme_stamp = crate::themes::custom_theme_stamp(app, settings.theme.as_deref());
     #[cfg_attr(not(debug_assertions), allow(unused_mut))]
@@ -88,7 +115,7 @@ pub fn create_main_window<R: Runtime>(
                     }
                 }
                 PageLoadEvent::Finished => {
-                    if payload.url().as_str() == "about:blank" {
+                    if payload.url().as_str() == "about:blank" || is_offline_url(payload.url()) {
                         return;
                     }
                     // Reloads replay the initialization_script baked at window creation,
@@ -126,7 +153,7 @@ pub fn create_main_window<R: Runtime>(
     #[cfg(windows)]
     apply_default_main_chrome(&window, settings);
     #[cfg(windows)]
-    configure_webview2(&window);
+    configure_webview2(&window, initial_probe);
     if start_hidden {
         schedule_low_memory_if_hidden(app);
     }
@@ -150,6 +177,14 @@ fn retry_until_loaded<R: Runtime>(window: tauri::WebviewWindow<R>) {
             let _ = window.navigate(messages_url());
         }
     });
+}
+
+/// Called by `ui/index.html` once connectivity returns, without stealing focus.
+#[tauri::command]
+pub fn open_messages<R: Runtime>(app: AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.navigate(messages_url());
+    }
 }
 
 /// Called by the Messenger page (a theme's Settings button).
@@ -457,17 +492,51 @@ pub fn settings_title(lang: Lang) -> &'static str {
     pick(lang, "Messa Settings", "Cài đặt Messa")
 }
 
+#[cfg(windows)]
+fn is_offline_web_error(
+    status: webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS,
+) -> bool {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT,
+        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
+        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET, COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED,
+        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED,
+        COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE, COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT,
+    };
+
+    matches!(
+        status,
+        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED
+            | COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT
+            | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED
+            | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET
+            | COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED
+            | COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT
+            | COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE
+    )
+}
+
 /// Configures WebView2 before the single initial top-level navigation:
 /// disables the hover status bar and swipe navigation, enables touchpad pinch
-/// (which reaches the photo viewer as Ctrl + wheel), then navigates once.
+/// (which reaches the photo viewer as Ctrl + wheel), installs a network-error
+/// fallback to `ui/index.html`, then navigates once using the preflight result.
 #[cfg(windows)]
-fn configure_webview2<R: Runtime>(window: &tauri::WebviewWindow<R>) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Settings5, ICoreWebView2Settings6,
+fn configure_webview2<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    initial_probe: crate::preflight::InitialProbe,
+) {
+    use std::sync::mpsc::TryRecvError;
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2Settings5, ICoreWebView2Settings6, COREWEBVIEW2_WEB_ERROR_STATUS,
+        },
+        NavigationCompletedEventHandler,
     };
-    use windows_core::{Interface, HSTRING};
+    use windows_core::{Interface, BOOL, HSTRING, PWSTR};
 
-    let url = messages_url().to_string();
+    let target_url = messages_url().to_string();
+    let fallback_url = offline_url().to_string();
+    let window_for_wait = window.clone();
     let _ = window.with_webview(move |webview| unsafe {
         let Ok(core) = webview.controller().CoreWebView2() else {
             return;
@@ -481,7 +550,59 @@ fn configure_webview2<R: Runtime>(window: &tauri::WebviewWindow<R>) {
                 let _ = settings6.SetIsSwipeNavigationEnabled(false);
             }
         }
-        let _ = core.Navigate(&HSTRING::from(url));
+        let offline_on_err = fallback_url.clone();
+        let last_offline_redirect = std::sync::Arc::new(AtomicU64::new(0));
+        let mut token = 0i64;
+        let handler = NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+            let (Some(core), Some(args)) = (sender, args) else {
+                return Ok(());
+            };
+            let mut is_success = BOOL(1);
+            if args.IsSuccess(&mut is_success).is_err() || is_success.as_bool() {
+                return Ok(());
+            }
+            let mut status = COREWEBVIEW2_WEB_ERROR_STATUS(0);
+            if args.WebErrorStatus(&mut status).is_err() || !is_offline_web_error(status) {
+                return Ok(());
+            }
+            let mut source = PWSTR::null();
+            let already_offline = core.Source(&mut source).is_ok()
+                && !source.is_null()
+                && Url::parse(&webview2_com::take_pwstr(source))
+                    .ok()
+                    .is_some_and(|u| is_offline_url(&u));
+            if !already_offline {
+                let now_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                let prev_ms = last_offline_redirect.swap(now_ms, Ordering::Relaxed);
+                if now_ms.saturating_sub(prev_ms) >= 1000 {
+                    let _ = core.Navigate(&HSTRING::from(offline_on_err.as_str()));
+                }
+            }
+            Ok(())
+        }));
+        let _ = core.add_NavigationCompleted(&handler, &mut token);
+
+        match initial_probe.try_recv() {
+            Ok(true) | Err(TryRecvError::Disconnected) => {
+                let _ = core.Navigate(&HSTRING::from(target_url));
+            }
+            Ok(false) => {
+                let _ = core.Navigate(&HSTRING::from(fallback_url));
+            }
+            Err(TryRecvError::Empty) => {
+                std::thread::spawn(move || {
+                    let reachable = initial_probe.wait_remaining();
+                    let dest = if reachable {
+                        messages_url()
+                    } else {
+                        offline_url()
+                    };
+                    let _ = window_for_wait.navigate(dest);
+                });
+            }
+        }
     });
 }
 
@@ -640,12 +761,15 @@ fn browser_args() -> String {
         let port = proxy.port_or_known_default().unwrap_or(80);
         let scheme = proxy.scheme();
         if crate::test_env::is_active() {
-            // Chromium bypasses loopback by default; keep ipc.localhost direct so Tauri IPC survives proxy cuts.
+            // Chromium bypasses loopback by default; keep ipc.localhost and tauri.localhost direct
+            // so Tauri IPC and the bundled offline screen survive proxy cuts.
             return format!(
-                "{BASE_BROWSER_ARGS} --proxy-server={scheme}://{host}:{port} --proxy-bypass-list=<-loopback>;ipc.localhost"
+                "{BASE_BROWSER_ARGS} --proxy-server={scheme}://{host}:{port} --proxy-bypass-list=<-loopback>;ipc.localhost;tauri.localhost"
             );
         }
-        return format!("{BASE_BROWSER_ARGS} --proxy-server={scheme}://{host}:{port}");
+        return format!(
+            "{BASE_BROWSER_ARGS} --proxy-server={scheme}://{host}:{port} --proxy-bypass-list=ipc.localhost;tauri.localhost"
+        );
     }
     BASE_BROWSER_ARGS.to_string()
 }

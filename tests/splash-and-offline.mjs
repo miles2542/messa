@@ -190,12 +190,15 @@ function makeSplashWorld({ customIcon = false, lang = 'en', motion = null, dark 
     true,
   );
   check(
-    'offline fallback includes EN/VI copy, Enter shortcut, motion override, and Tauri messages fallback',
+    'offline fallback includes EN/VI copy, Enter shortcut, motion override, and Tauri preflight/retry wiring',
     offlineHtml.includes("You're offline") &&
       offlineHtml.includes('Đang ngoại tuyến') &&
       offlineHtml.includes("e.key === 'Enter'") &&
       offlineHtml.includes('data-fmess-motion') &&
-      offlineHtml.includes("invoke('menu_shortcut', { id: 'messages' })"),
+      offlineHtml.includes("invoke('check_connection')") &&
+      offlineHtml.includes("invoke('open_messages')") &&
+      offlineHtml.includes('visibilitychange') &&
+      offlineHtml.includes('document.hidden'),
     true,
   );
 }

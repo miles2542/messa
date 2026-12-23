@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "offline-page",
+  "description": "Lets Messa's local offline screen check connectivity and navigate back to Messenger.",
+  "windows": [
+    "main"
+  ],
+  "local": true,
+  "permissions": [
+    "allow-check-connection",
+    "allow-open-messages"
+  ]
+}

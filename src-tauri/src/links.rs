@@ -50,6 +50,9 @@ pub fn allow_navigation<R: Runtime>(app: &AppHandle<R>, url: &Url) -> bool {
     if let Some(env) = crate::test_env::active() {
         return env.origin_allowed(url);
     }
+    if crate::webview::is_offline_url(url) {
+        return true;
+    }
     match url.scheme() {
         "http" | "https" if unwrap_link_shim(url).is_some() => {
             open_external(app, url);
