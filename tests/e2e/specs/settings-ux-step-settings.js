@@ -28,7 +28,14 @@ assert(header && bar && statusEl && btn && progress && notesBox && notesBody, 'b
 const liveStatus = await window.__TAURI_INTERNALS__.invoke('get_update_status');
 assert(liveStatus && typeof liveStatus.state === 'string', `unexpected get_update_status payload: ${JSON.stringify(liveStatus)}`);
 
-const sampleNotes = '- **Faster switching:** Jump between recent chats.\n- **Cleaner updates:** Progress and notes stay inside Settings.';
+const sampleNotes = [
+  "## What's new in Messa v26.12.2",
+  '',
+  '### Navigation',
+  '- **Faster switching:** Jump between recent chats.',
+  '  - Hold `Ctrl` for numbered jump badges.',
+  '- **Cleaner updates:** Progress and notes stay inside Settings.',
+].join('\n');
 const states = [
   ['idle', {}],
   ['checking', {}],
@@ -47,7 +54,12 @@ for (const [state, opts] of states) {
   assert(progress.hidden === (state !== 'downloading'), `progress visibility mismatch in state=${state}`);
   assert(notesBox.hidden === (state !== 'available'), `notes visibility mismatch in state=${state}`);
   if (state === 'available') {
-    assert(notesBody.querySelectorAll('li').length === 2, 'expected 2 rendered release-note bullets');
+    const headings = notesBody.querySelectorAll('.update-notes-heading');
+    assert(headings.length === 1 && headings[0].textContent === 'Navigation', `expected 1 Navigation heading, got ${headings.length}`);
+    assert(!notesBody.textContent.includes('###'), 'raw markdown ### leaked into rendered release notes');
+    assert(!notesBody.textContent.includes("What's new in Messa"), 'redundant top-level title should be omitted');
+    assert(notesBody.querySelectorAll(':scope > ul > li').length === 2, 'expected 2 top-level release-note bullets');
+    assert(notesBody.querySelectorAll('ul ul li').length === 1, 'expected 1 nested sub-bullet');
     const nr = notesBody.getBoundingClientRect();
     assert(nr.height <= 152, `notes body exceeded max-height (${nr.height})`);
   }

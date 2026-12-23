@@ -352,17 +352,26 @@ fn progress_percent(downloaded: u64, total: Option<u64>) -> Option<u8> {
     Some(pct.min(100) as u8)
 }
 
-/// Splits bilingual release notes on a standalone `---` line (LF or CRLF):
-/// English before `---`, Vietnamese after.
+/// Splits bilingual release notes on standalone `---` lines (LF or CRLF):
+/// segment 0 is English, segment 1 is Vietnamese, and any trailing `---`
+/// segment (such as a GitHub-only changelog / PR attribution block) is ignored.
 fn split_bilingual_notes(notes: &str) -> (&str, Option<&str>) {
+    let mut first_sep: Option<(usize, usize)> = None;
     let mut offset = 0;
     for line in notes.split_inclusive('\n') {
+        let next = offset + line.len();
         if line.trim_end_matches(['\r', '\n']) == "---" {
-            return (&notes[..offset], Some(&notes[offset + line.len()..]));
+            if let Some((first_start, first_end)) = first_sep {
+                return (&notes[..first_start], Some(&notes[first_end..offset]));
+            }
+            first_sep = Some((offset, next));
         }
-        offset += line.len();
+        offset = next;
     }
-    (notes, None)
+    match first_sep {
+        Some((first_start, first_end)) => (&notes[..first_start], Some(&notes[first_end..])),
+        None => (notes, None),
+    }
 }
 
 /// Returns the release notes in `lang`, falling back to English when no
@@ -394,6 +403,19 @@ mod tests {
         let crlf = "English notes\r\n---\r\nGhi chú tiếng Việt\r\n";
         assert_eq!(notes_in(crlf, Lang::En), Some("English notes"));
         assert_eq!(notes_in(crlf, Lang::Vi), Some("Ghi chú tiếng Việt"));
+    }
+
+    #[test]
+    fn notes_in_ignores_trailing_changelog_segment() {
+        let with_changelog = "English notes\n- A\n---\nGhi chú tiếng Việt\n- A\n---\n### Changelog\n- Fix (#35) — @miles2542\n";
+        assert_eq!(
+            notes_in(with_changelog, Lang::En),
+            Some("English notes\n- A")
+        );
+        assert_eq!(
+            notes_in(with_changelog, Lang::Vi),
+            Some("Ghi chú tiếng Việt\n- A")
+        );
     }
 
     #[test]

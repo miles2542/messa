@@ -403,12 +403,25 @@
     user-select: text;
     -webkit-user-select: text;
   }
+  .update-notes-heading {
+    margin: 8px 0 4px;
+    font-size: 12px;
+    font-weight: 650;
+    color: var(--text);
+  }
+  .update-notes-heading:first-child { margin-top: 0; }
   .update-notes-body ul {
-    margin: 0;
+    margin: 0 0 6px;
     padding-left: 16px;
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
+  }
+  .update-notes-body ul:last-child { margin-bottom: 0; }
+  .update-notes-body ul ul {
+    margin: 4px 0 0;
+    padding-left: 16px;
+    gap: 3px;
   }
   .update-notes-body li {
     overflow-wrap: break-word;
@@ -1580,21 +1593,52 @@
 
   function renderReleaseNotes(notesText) {
     updateNotesBody.replaceChildren();
-    const lines = String(notesText || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const rawLines = String(notesText || '').split(/\r?\n/);
     let list = null;
-    for (const line of lines) {
-      if (line.startsWith('- ') || line.startsWith('* ')) {
-        if (!list) {
-          list = document.createElement('ul');
-          updateNotesBody.append(list);
+    let lastLi = null;
+    for (const rawLine of rawLines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      const heading = trimmed.match(/^#{1,6}\s+(.+)$/);
+      if (heading) {
+        list = null;
+        lastLi = null;
+        const title = heading[1].trim();
+        if (/^(what's new|có gì mới)\b/i.test(title)) continue;
+        const h = document.createElement('div');
+        h.className = 'update-notes-heading';
+        appendFormattedInline(h, title);
+        updateNotesBody.append(h);
+        continue;
+      }
+      const bullet = rawLine.match(/^([ \t]*)([-*])\s+(.+)$/);
+      if (bullet) {
+        const [, indent, , content] = bullet;
+        const isNested = (indent.includes('\t') || indent.length >= 2) && lastLi;
+        if (isNested) {
+          let subList = lastLi.querySelector(':scope > ul');
+          if (!subList) {
+            subList = document.createElement('ul');
+            lastLi.append(subList);
+          }
+          const subLi = document.createElement('li');
+          appendFormattedInline(subLi, content.trim());
+          subList.append(subLi);
+        } else {
+          if (!list) {
+            list = document.createElement('ul');
+            updateNotesBody.append(list);
+          }
+          const li = document.createElement('li');
+          appendFormattedInline(li, content.trim());
+          list.append(li);
+          lastLi = li;
         }
-        const li = document.createElement('li');
-        appendFormattedInline(li, line.slice(2));
-        list.append(li);
       } else {
         list = null;
+        lastLi = null;
         const p = document.createElement('p');
-        appendFormattedInline(p, line);
+        appendFormattedInline(p, trimmed);
         updateNotesBody.append(p);
       }
     }
