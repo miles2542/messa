@@ -155,6 +155,11 @@ fn main() {
             menu::install(handle)?;
             if icon::has_override(&settings) {
                 icon::apply(handle);
+            } else {
+                #[cfg(windows)]
+                if let Some(window) = handle.get_webview_window(MAIN_WINDOW) {
+                    icon::apply_to(&window);
+                }
             }
             notify::route_clicks(handle)?;
             if !synthetic && !probe_mode && probe_profile.is_none() {
@@ -182,8 +187,24 @@ fn main() {
                     window.app_handle().exit(0);
                 }
             }
-            WindowEvent::Destroyed if window.label() == webview::SETTINGS_WINDOW => {
-                webview::focus_main_after_settings_close(window.app_handle());
+            WindowEvent::ScaleFactorChanged { .. } => {
+                #[cfg(windows)]
+                icon::refresh_window_icons(window);
+            }
+            WindowEvent::Destroyed => {
+                #[cfg(windows)]
+                icon::release_window_icons(window);
+                if window.label() == webview::SETTINGS_WINDOW {
+                    webview::focus_main_after_settings_close(window.app_handle());
+                } else if window.label().starts_with(webview::POPUP_PREFIX) {
+                    let app = window.app_handle();
+                    let main_hidden = app
+                        .get_webview_window(MAIN_WINDOW)
+                        .is_some_and(|main| !main.is_visible().unwrap_or(true));
+                    if main_hidden {
+                        webview::schedule_low_memory_if_hidden(app);
+                    }
+                }
             }
             WindowEvent::ThemeChanged(_) if window.label() == webview::SETTINGS_WINDOW => {
                 #[cfg(windows)]
@@ -195,15 +216,6 @@ fn main() {
             {
                 #[cfg(windows)]
                 webview::apply_default_window_chrome(window);
-            }
-            WindowEvent::Destroyed if window.label().starts_with(webview::POPUP_PREFIX) => {
-                let app = window.app_handle();
-                let main_hidden = app
-                    .get_webview_window(MAIN_WINDOW)
-                    .is_some_and(|main| !main.is_visible().unwrap_or(true));
-                if main_hidden {
-                    webview::schedule_low_memory_if_hidden(app);
-                }
             }
             _ => {}
         })
