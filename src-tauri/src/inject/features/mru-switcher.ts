@@ -362,6 +362,20 @@ html[${ATTR_REDACT}] #${ID_MRU_SWITCHER} .fmess-mru-avatar-img,
   opacity: 0 !important;
   visibility: hidden !important;
 }
+
+html[data-fmess-motion="off"] #${ID_MRU_SWITCHER},
+html[data-fmess-motion="off"] #${ID_MRU_SWITCHER} * {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-fmess-motion="on"]) #${ID_MRU_SWITCHER},
+  html:not([data-fmess-motion="on"]) #${ID_MRU_SWITCHER} * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
 `;
 
 export function createMruSwitcher(rt: Runtime, deps: MruSwitcherDeps): MruSwitcherHandle {

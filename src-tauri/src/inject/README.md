@@ -29,12 +29,12 @@ tests while `scripts/build-inject.mjs` bundles `index.ts` via `esbuild` into
 | `dom/activity.ts` | Passive user-activity tracker (`isIdle`, `waitUntilIdle`, interaction/switch timestamps) |
 | `dom/queries.ts` | Shared semantic DOM queries (`chatLinks`, `findComposerTextbox`, `isVisible`, `onChatsPage`) |
 | `dom/surfaces.ts` | Pane geometry snapshot (`main`/`list`/`log`/`details`) and unified marker scheduling |
-| `dom/marks.ts` | Core `data-fmess-ui` markers (`composer`, `composer-bar`, `record-cancel`, `details`, `chat-header`, `reactions`, `search-card`, `search-scroller`), stale composer/reply/edit cleanup, and search portal tracker |
+| `dom/marks.ts` | Core `data-fmess-ui` markers (`composer`, `composer-bar`, `record-cancel`, `details`, `chat-header`, `info`, composer actions `voice-clip`/`attach`/`sticker`/`gif`/`emoji`, `reactions`, `search-card`, `search-scroller`, `tooltip-kbd`), stale composer/reply/edit cleanup, and search portal tracker |
 | `theme/contract.ts` | Typed `UI_MARKS` / `THEME_CONTRACT` manifest, inferred union types, `markAttr`/`unmarkAttr`, debug-only `__fmessPerfStats` helpers, and attribute/ID/CSS-var constants |
-| `theme/marks.ts` | Theme-only `data-fmess-ui` markers (composer icons, reply block, edit panel, header call/info buttons, list menu, reaction picker `more-emojis`) |
+| `theme/marks.ts` | Theme-only `data-fmess-ui` markers (reply block, edit panel, header call buttons, list menu, reaction picker `more-emojis`) |
 | `theme/hooks.ts` | Theme-requested sidebar/window buttons, search box, and quick reactions |
 | `theme/apply.ts` | Theme and font stylesheet install/teardown |
-| `features/*.ts` | Self-contained feature installers (`splash`, `privacy`, `routes`, `layout`, `titlebar`, `panes`, `contextmenu`, `selection`, `scrollbars`, `viewer`, `mru-switcher`, `shortcuts`, `notifications`, `unread-badge`, `read-ahead`, `notification-reply`, `downloads`, `passkeys`, `recover`) |
+| `features/*.ts` | Self-contained feature installers (`splash`, `privacy`, `routes`, `layout`, `titlebar`, `panes`, `sidebar`, `contextmenu`, `selection`, `scrollbars`, `viewer`, `mru-switcher`, `composer-focus`, `shortcut-registry`, `shortcut-modal`, `shortcut-hints`, `shortcuts`, `notifications`, `unread-badge`, `read-ahead`, `notification-reply`, `downloads`, `passkeys`, `recover`) |
 | `features/pinned/` | Pinned chats feature (`session.ts`, `react-ui.ts`, `menu.ts`, `index.ts`) |
 
 To typecheck or build the bundle manually:

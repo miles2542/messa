@@ -119,6 +119,8 @@ fn main() {
             settings::sync_messenger_prefs,
             settings::set_pane_widths,
             settings::set_sidebar_collapsed,
+            settings::set_privacy_toggle,
+            settings::set_shortcut_bindings,
             settings::get_pinned_chats,
             settings::set_pinned_chats,
             settings::set_messenger_pref,

@@ -3,17 +3,8 @@
 import { bumpPerfStat, markAttr, type ThemeUiMark } from './contract.ts';
 
 const THEME_COMPOSER_ICONS: ReadonlyArray<readonly [string, ThemeUiMark]> = [
-  ['M102 926.75 102 929', 'voice-clip'],
-  ['M8 .5A3.5 3.5 0 0 0 4.5 4', 'voice-clip'],
-  ['M7 4.25a1.25 1.25 0 1 1-2.5 0', 'attach'],
-  ['M8.305 1h-.61c-1.368', 'sticker'],
-  ['M7.695 1h.61c1.367', 'gif'],
   ['M16.6915026,12.4744748', 'send'],
   ['M10 25.5v-15a1.5 1.5 0 012.17-1.34l15 7.5a1.5', 'record-play'],
-  ['M99.825 918.322', 'attach'],
-  ['M106.617 923.049', 'sticker'],
-  ['M460.25 1079a', 'gif'],
-  ['M210.5,405 C209.121', 'emoji'],
 ];
 
 const THUMBS_UP = 'M16,9.1c';
@@ -60,12 +51,13 @@ export interface ThemeComposerContext {
   buttons?: ComposerButtonDescriptor[];
   isRecording?: boolean;
   isRecordCancel?: (button: Element) => boolean;
+  isCoreIcon?: (button: Element) => boolean;
   win?: Window;
   record?: (el: Element | null | undefined, name: ThemeUiMark) => void;
 }
 
 export function markThemeComposer(composer: Element, ctx: ThemeComposerContext = {}): void {
-  const { isRecording = false, isRecordCancel, win, record } = ctx;
+  const { isRecording = false, isRecordCancel, isCoreIcon, win, record } = ctx;
   const emit = (el: Element | null | undefined, name: ThemeUiMark): void => {
     if (record) record(el, name);
     else markAttr(el, name, win);
@@ -86,7 +78,7 @@ export function markThemeComposer(composer: Element, ctx: ThemeComposerContext =
       path: el.querySelector('svg path')?.getAttribute('d') ?? '',
     }));
   for (const { el: button, path } of buttons) {
-    if (isRecordCancel?.(button)) continue;
+    if (isRecordCancel?.(button) || isCoreIcon?.(button)) continue;
     const icon = THEME_COMPOSER_ICONS.find(([start]) => path.startsWith(start))?.[1];
     const end = composer.lastElementChild?.tagName === 'SPAN' && composer.lastElementChild.contains(button);
     const like = button.querySelector('img') || path.startsWith(THUMBS_UP);
@@ -131,7 +123,6 @@ export function markThemeEdit(
 
 export function markThemeHeader(header: Element, info: Element, win?: Window): void {
   bumpPerfStat('themeMarkRuns', win);
-  markAttr(info, 'info', win);
   const buttons = [...header.querySelectorAll('[role="button"]')];
   bumpPerfStat('geometryReads', win);
   const top = info.getBoundingClientRect().top;

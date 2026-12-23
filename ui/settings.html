@@ -1325,7 +1325,7 @@
           </div>
           <div class="row" data-row>
             <span class="label"><span data-i18n="collapsedSidebar">Collapsed sidebar</span>
-              <span class="hint" data-i18n="collapsedSidebarHint">How the chat list behaves when collapsed (Ctrl+B or Ctrl+Shift+E).</span>
+              <span class="hint" data-i18n="collapsedSidebarHint">How the chat list behaves when collapsed (customize in Keyboard shortcuts).</span>
             </span>
             <select data-key="sidebarCollapseMode" class="native-select-hidden" aria-hidden="true" tabindex="-1">
               <option value="" data-i18n="sidebarModeHide">Hide</option>
@@ -1534,7 +1534,7 @@
     animations: 'Hiệu ứng chuyển động',
     animationsHint: 'Hiệu ứng chuyển cảnh và màn hình chờ của Messa. Chọn Bật để giữ hiệu ứng ngay cả khi Windows đang bật giảm chuyển động.',
     collapsedSidebar: 'Thu gọn danh sách chat',
-    collapsedSidebarHint: 'Cách hiển thị danh sách chat khi thu gọn (Ctrl+B hoặc Ctrl+Shift+E).',
+    collapsedSidebarHint: 'Cách hiển thị danh sách chat khi thu gọn (đổi phím tắt trong Phím tắt).',
     sidebarModeHide: 'Ẩn hẳn',
     sidebarModeRail: 'Ảnh đại diện',
     sidebarModePeek: 'Rê chuột',
@@ -1973,6 +1973,11 @@
   window.__messaCloseSettings = () => invoke('close_settings');
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Control') setCtrlHeld(true);
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'w') {
+      e.preventDefault();
+      window.__messaCloseSettings().catch((err) => showError(err));
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       searchInput.focus();

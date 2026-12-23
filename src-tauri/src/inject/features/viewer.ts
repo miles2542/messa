@@ -14,6 +14,9 @@ export interface ViewerZoomState {
 
 export interface ViewerHandle {
   isViewerOpen: () => boolean;
+  isZoomed: () => boolean;
+  zoomIn: () => void;
+  zoomOut: () => void;
   placeViewerClose: () => void;
   dropStaleZoom: () => void;
   resetZoom: (animate?: boolean) => void;
@@ -58,7 +61,7 @@ export function createZoomFactorController(
   if (!options?.lazy) setActive(true);
   const factor = ((event: { deltaY: number; deltaMode: number; ctrlKey: boolean }) => {
     const pixels = event.deltaY * (event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1);
-    if (!ctrlKeyDown && Math.abs(pixels) < 50) return Math.exp(-pixels / 100);
+    if (event.ctrlKey && !ctrlKeyDown && Math.abs(pixels) < 50) return Math.exp(-pixels / 100);
     return 2 ** (-Math.min(Math.max(pixels, -120), 120) * 0.002);
   }) as ZoomFactorController;
   factor.setActive = setActive;
@@ -67,6 +70,40 @@ export function createZoomFactorController(
 
 const ZOOM_MAX = 8;
 const ZOOM_DOUBLE_CLICK = 2.5;
+const ZOOM_STEP = 1.25;
+const ZOOM_SNAP_EPSILON = 0.01;
+const KEY_PAN_STEP_PX = 80;
+const KEY_PAN_COARSE_PX = 240;
+const DRAG_THRESHOLD_PX = 4;
+
+const isReducedMotion = (doc: Document, win: Window): boolean => {
+  const pref = doc.documentElement?.getAttribute('data-fmess-motion');
+  if (pref === 'off') return true;
+  if (pref === 'on') return false;
+  return win.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+};
+
+const isInteractiveOrScrollable = (target: EventTarget | null, boundary: Element | null, doc: Document): boolean => {
+  let el: Element | null = target instanceof Element ? target : null;
+  if (!el) return false;
+  if (el.closest('video, [role="slider"], [role="tablist"], [role="listbox"]')) return true;
+  if (el.closest('button, a[href], [role="button"], input, textarea, select, [contenteditable="true"]')) {
+    return true;
+  }
+  const win = doc.defaultView;
+  if (!win?.getComputedStyle) return false;
+  for (; el && el !== boundary && el !== doc.body && el !== doc.documentElement; el = el.parentElement) {
+    const style = win.getComputedStyle(el);
+    const canScrollY =
+      (style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay') &&
+      el.scrollHeight > el.clientHeight + 1;
+    const canScrollX =
+      (style.overflowX === 'auto' || style.overflowX === 'scroll' || style.overflowX === 'overlay') &&
+      el.scrollWidth > el.clientWidth + 1;
+    if (canScrollY || canScrollX) return true;
+  }
+  return false;
+};
 
 const setStyle = (el: HTMLElement, prop: string, value: string): void => {
   if (el.style.getPropertyValue(prop) !== value) el.style.setProperty(prop, value, 'important');
@@ -77,7 +114,7 @@ export function createViewer(rt: Runtime): ViewerHandle {
   let viewerOpen = false;
   let markedCloseBox: HTMLElement | null = null;
   let zoom: ViewerZoomState | null = null;
-  let drag: { x: number; y: number; fromX: number; fromY: number } | null = null;
+  let drag: { x: number; y: number; fromX: number; fromY: number; pointerId: number } | null = null;
   let dragged = false;
 
   const setMarkedCloseBox = (next: HTMLElement | null): void => {
@@ -140,12 +177,17 @@ export function createViewer(rt: Runtime): ViewerHandle {
   };
 
   const viewerPhoto = (): HTMLImageElement | null => {
+    const layer = viewerLayer();
+    const scope = layer ?? doc;
+    const activeVideo = [...scope.querySelectorAll<HTMLVideoElement>(layer ? 'video' : '[role="dialog"] video')].find(
+      (v) => v.getBoundingClientRect().width > 100 && v.getBoundingClientRect().height > 100,
+    );
+    if (activeVideo) return null;
     const pixels = (img: HTMLImageElement) => img.naturalWidth * img.naturalHeight;
     const covers = (img: HTMLImageElement) => (getComputedStyle(img).objectFit === 'cover' ? 1 : 0);
-    const layer = viewerLayer();
     return (
-      [...(layer ?? doc).querySelectorAll<HTMLImageElement>(layer ? 'img' : '[role="dialog"] img')]
-        .filter((img) => img.getBoundingClientRect().width > 100)
+      [...scope.querySelectorAll<HTMLImageElement>(layer ? 'img' : '[role="dialog"] img')]
+        .filter((el) => el.getBoundingClientRect().width > 100)
         .sort((a, b) => covers(a) - covers(b) || pixels(b) - pixels(a))[0] ?? null
     );
   };
@@ -169,24 +211,27 @@ export function createViewer(rt: Runtime): ViewerHandle {
   const flushZoomTransform = (): void => {
     transformFrame = 0;
     if (!zoom) return;
-    const animate = pendingAnimate;
+    const animate = pendingAnimate && !isReducedMotion(doc, win);
     pendingAnimate = false;
     Object.assign(zoom.img.style, {
-      transition: animate ? 'transform 0.2s' : '',
-      transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,
+      transition: animate ? 'transform 160ms cubic-bezier(0.23, 1, 0.32, 1)' : '',
+      transform: `translate3d(${zoom.x}px, ${zoom.y}px, 0) scale(${zoom.scale})`,
       willChange: zoom.scale > 1 ? 'transform' : '',
       cursor: drag ? 'grabbing' : 'grab',
+      touchAction: zoom.scale > 1 ? 'none' : '',
     });
   };
 
   const resetZoom = (animate?: boolean): void => {
     cancelTransformFrame();
     if (!zoom) return;
+    const shouldAnimate = Boolean(animate) && !isReducedMotion(doc, win);
     Object.assign(zoom.img.style, {
-      transition: animate ? 'transform 0.2s' : '',
+      transition: shouldAnimate ? 'transform 160ms cubic-bezier(0.23, 1, 0.32, 1)' : '',
       transform: '',
       willChange: '',
       cursor: '',
+      touchAction: '',
     });
     zoom = null;
   };
@@ -223,7 +268,8 @@ export function createViewer(rt: Runtime): ViewerHandle {
 
   const applyZoom = (scale: number, x: number, y: number, animate?: boolean): void => {
     if (!zoom) return;
-    zoom.scale = Math.min(Math.max(scale, 1), ZOOM_MAX);
+    const bounded = Math.min(Math.max(scale, 1), ZOOM_MAX);
+    zoom.scale = bounded <= 1 + ZOOM_SNAP_EPSILON ? 1 : bounded;
     if (zoom.scale === 1) {
       resetZoom(animate);
       return;
@@ -250,25 +296,52 @@ export function createViewer(rt: Runtime): ViewerHandle {
     applyZoom(next, x - zoom.base.left - next * pointX, y - zoom.base.top - next * pointY, animate);
   };
 
+  const zoomStep = (multiplier: number): void => {
+    dropStaleZoom();
+    if (!viewerOpen && !isViewerOpen()) return;
+    if (!zoom && multiplier < 1) return;
+    if (!startZoom() || !zoom) return;
+    const cx = (zoom.stage.left + zoom.stage.right) / 2;
+    const cy = (zoom.stage.top + zoom.stage.bottom) / 2;
+    zoomAt(zoom.scale * multiplier, cx, cy, true);
+  };
+
   const zoomFactor = createZoomFactorController(win, { lazy: true });
 
   const onViewerWheel = (event: WheelEvent): void => {
     if (!viewerOpen) return;
-    if (event.ctrlKey) {
-      event.preventDefault();
-      if (!startZoom() || !zoom) return;
-      zoomAt(zoom.scale * zoomFactor(event), event.clientX, event.clientY);
-    } else if (zoom) {
-      event.preventDefault();
-      const unit = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1;
-      const swap = event.shiftKey && !event.deltaX;
-      const dx = (swap ? event.deltaY : event.deltaX) * unit;
-      const dy = (swap ? 0 : event.deltaY) * unit;
-      applyZoom(zoom.scale, zoom.x - dx, zoom.y - dy);
-    } else {
+    dropStaleZoom();
+    if (event.deltaY === 0 && event.deltaX === 0) return;
+    if (!event.ctrlKey && event.shiftKey) {
+      if (zoom && zoom.scale > 1) {
+        event.preventDefault();
+        event.stopPropagation();
+        applyZoom(zoom.scale, zoom.x - (event.deltaX || event.deltaY), zoom.y);
+      }
       return;
     }
+    if (event.deltaY === 0) return;
+    if (!zoom && event.deltaY > 0) return;
+    const boundary = viewerLayer();
+    if (isInteractiveOrScrollable(event.target, boundary, doc)) return;
+    const targetEl = event.target instanceof Element ? event.target : null;
+    if (!event.ctrlKey) {
+      const bar = viewerBar();
+      if (bar && targetEl && bar.contains(targetEl)) return;
+      if (targetEl?.closest('[role="list"], [role="listbox"], a[href*="/messenger_media"]')) return;
+    }
+    const photo = zoom?.img ?? viewerPhoto();
+    if (!photo) return;
+    const onPhoto = isOn(photo, event.clientX, event.clientY);
+    const onStage = event.ctrlKey
+      ? onPhoto || Boolean(boundary?.contains(event.target as Node))
+      : onPhoto;
+    if (!onStage) return;
+    event.preventDefault();
     event.stopPropagation();
+    if (!startZoom() || !zoom) return;
+    const nextScale = zoom.scale * zoomFactor(event);
+    zoomAt(nextScale, event.clientX, event.clientY);
   };
 
   const listenForViewerWheel = (on: boolean): void => {
@@ -280,12 +353,37 @@ export function createViewer(rt: Runtime): ViewerHandle {
   doc.addEventListener(
     'keydown',
     (event) => {
-      if (!zoom || event.key !== 'Escape' || event.isComposing) return;
+      if (!zoom || event.isComposing || event.defaultPrevented) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
       dropStaleZoom();
       if (!zoom || !isViewerOpen()) return;
-      event.preventDefault();
-      event.stopPropagation();
-      resetZoom(true);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        resetZoom(true);
+        return;
+      }
+      if (zoom.scale > 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        const step = event.shiftKey ? KEY_PAN_COARSE_PX : KEY_PAN_STEP_PX;
+        if (event.key === 'ArrowLeft') {
+          event.preventDefault();
+          event.stopPropagation();
+          applyZoom(zoom.scale, zoom.x + step, zoom.y, true);
+        } else if (event.key === 'ArrowRight') {
+          event.preventDefault();
+          event.stopPropagation();
+          applyZoom(zoom.scale, zoom.x - step, zoom.y, true);
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          event.stopPropagation();
+          applyZoom(zoom.scale, zoom.x, zoom.y + step, true);
+        } else if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          event.stopPropagation();
+          applyZoom(zoom.scale, zoom.x, zoom.y - step, true);
+        }
+      }
     },
     true,
   );
@@ -310,10 +408,20 @@ export function createViewer(rt: Runtime): ViewerHandle {
     'pointerdown',
     (event) => {
       if (!zoom || event.button !== 0 || !isOn(zoom.img, event.clientX, event.clientY)) return;
+      if (drag) return;
       if (!(event.target instanceof Node) || !event.target.contains(zoom.img)) return;
       event.preventDefault();
-      drag = { x: event.clientX - zoom.x, y: event.clientY - zoom.y, fromX: event.clientX, fromY: event.clientY };
+      drag = {
+        x: event.clientX - zoom.x,
+        y: event.clientY - zoom.y,
+        fromX: event.clientX,
+        fromY: event.clientY,
+        pointerId: event.pointerId,
+      };
       dragged = false;
+      try {
+        zoom.img.setPointerCapture?.(event.pointerId);
+      } catch {}
       zoom.img.style.cursor = 'grabbing';
     },
     true,
@@ -322,25 +430,30 @@ export function createViewer(rt: Runtime): ViewerHandle {
   doc.addEventListener(
     'pointermove',
     (event) => {
-      if (!drag || !zoom) return;
-      dragged ||= Math.hypot(event.clientX - drag.fromX, event.clientY - drag.fromY) > 3;
+      if (!drag || !zoom || event.pointerId !== drag.pointerId) return;
+      dragged ||= Math.hypot(event.clientX - drag.fromX, event.clientY - drag.fromY) > DRAG_THRESHOLD_PX;
       applyZoom(zoom.scale, event.clientX - drag.x, event.clientY - drag.y);
     },
     true,
   );
 
-  doc.addEventListener(
-    'pointerup',
-    () => {
-      if (!drag) return;
-      drag = null;
-      if (zoom) zoom.img.style.cursor = 'grab';
-      rt.setTimeout(() => {
-        dragged = false;
-      });
-    },
-    true,
-  );
+  const endDrag = (event: PointerEvent): void => {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const pointerId = drag.pointerId;
+    drag = null;
+    if (zoom) {
+      try {
+        zoom.img.releasePointerCapture?.(pointerId);
+      } catch {}
+      zoom.img.style.cursor = 'grab';
+    }
+    rt.setTimeout(() => {
+      dragged = false;
+    });
+  };
+
+  doc.addEventListener('pointerup', endDrag, true);
+  doc.addEventListener('pointercancel', endDrag, true);
 
   doc.addEventListener(
     'click',
@@ -360,6 +473,9 @@ export function createViewer(rt: Runtime): ViewerHandle {
 
   return {
     isViewerOpen,
+    isZoomed: () => Boolean(zoom && zoom.scale > 1),
+    zoomIn: () => zoomStep(ZOOM_STEP),
+    zoomOut: () => zoomStep(1 / ZOOM_STEP),
     placeViewerClose,
     dropStaleZoom,
     resetZoom,

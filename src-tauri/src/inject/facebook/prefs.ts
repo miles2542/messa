@@ -397,11 +397,22 @@ export function installMessengerPrefs(
   win.__fmessSetMessengerPref = async (name: string, value: unknown) => {
     try {
       if (name === 'soundsOn') {
-        await loadPreferences();
-        await rt.loadModules(['CometRelayEnvironment']);
-        await win.require?.('MWChatChangeSoundsSettingMutation').commit(win.require?.('CometRelayEnvironment'), {
-          sounds_on: Boolean(value),
-        });
+        const nextSoundsOn = Boolean(value);
+        const prevSoundsOn = messengerPrefs?.soundsOn;
+        if (messengerPrefs) messengerPrefs = { ...messengerPrefs, soundsOn: nextSoundsOn };
+        else messengerPrefs = { soundsOn: nextSoundsOn, activeStatusOn: null, muteUntil: 0, darkMode: 'USE_SYSTEM' };
+        try {
+          await loadPreferences();
+          await rt.loadModules(['CometRelayEnvironment']);
+          await win.require?.('MWChatChangeSoundsSettingMutation').commit(win.require?.('CometRelayEnvironment'), {
+            sounds_on: nextSoundsOn,
+          });
+        } catch (err) {
+          if (messengerPrefs && prevSoundsOn !== undefined) {
+            messengerPrefs = { ...messengerPrefs, soundsOn: prevSoundsOn };
+          }
+          throw err;
+        }
       } else if (name === 'darkMode') {
         if (win.__fmessSetDarkMode) {
           win.__fmessSetDarkMode(String(value));

@@ -23,15 +23,28 @@ Messa mở `https://www.facebook.com/messages/` trong một cửa sổ Windows W
 
 ## Phím tắt
 
+Nhấn `Ctrl+/` bất cứ lúc nào trong Messa để xem toàn bộ phím tắt hoặc bấm vào một phím tắt để đổi phím. Giữ phím `Ctrl` trong chốc lát để hiện số `1`–`9` bên cạnh các đoạn chat đầu danh sách.
+
 | Phím tắt | Chức năng |
 |---|---|
+| `Ctrl+/` | Xem danh sách phím tắt |
+| `Ctrl+L` | Chuyển nhanh vào ô nhập tin |
 | `Ctrl+K` | Tìm kiếm đoạn chat |
+| `Ctrl+F` | Tìm trong đoạn chat hiện tại |
 | `Ctrl+N` | Tin nhắn mới |
 | `Ctrl+1` … `Ctrl+9` | Mở đoạn chat thứ 1 … 9 |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Chuyển nhanh đoạn chat gần đây (MRU) |
-| `Ctrl+Shift+]` / `Ctrl+Shift+[` | Đoạn chat kế tiếp / trước đó trong danh sách |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Chuyển nhanh đoạn chat gần đây |
+| `Alt+Down` / `Alt+Up` | Đoạn chat kế tiếp / trước đó trong danh sách |
+| `Alt+Shift+Down` / `Alt+Shift+Up` | Đoạn chat chưa đọc kế tiếp / trước đó |
 | `Ctrl+Shift+H` | Về danh sách chat |
-| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Phóng to / thu nhỏ / cỡ mặc định |
+| `Ctrl+Shift+E` | Thu gọn danh sách chat |
+| `Ctrl+Alt+B` | Mở hoặc đóng thông tin đoạn chat |
+| `Ctrl+Alt+M` | Tắt thông báo đoạn chat này |
+| `Ctrl+Alt+V` / `A` / `S` / `G` / `E` | Ghi âm / đính kèm tệp / nhãn dán / GIF / biểu cảm |
+| `Ctrl+Shift+A` | Mở menu tài khoản |
+| `Ctrl+Shift+X` | Bật hoặc tắt chế độ che nội dung |
+| `Ctrl+Shift+M` | Bật hoặc tắt âm thanh thông báo |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Phóng to / thu nhỏ / cỡ mặc định (hoặc thu phóng ảnh đang xem) |
 | `Ctrl+,` | Cài đặt |
 
 ## Quyền riêng tư

@@ -1108,6 +1108,11 @@
 
   const detailsActions = document.createElement('div');
   detailsActions.className = 'fx-details-actions';
+  const detailsIconPaths = {
+    Profile: 'M8 4a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z',
+    Mute: 'M2.5 6a5.5 5.5 0 0 1 11 0v2.053c0 .446.15.88.425 1.23L14.5 10.5H1.5l1.575-1.217A2 2 0 0 0 2.5 8.053V6z',
+    Search: 'M7.5 1a6.5 6.5 0 1 0 3.835 11.749l2.458 2.458 1.414-1.414-2.458-2.458A6.5 6.5 0 0 0 7.5 1z',
+  };
   for (const label of ['Profile', 'Mute', 'Search']) {
     const col = document.createElement('div');
     col.className = 'fx-details-action';
@@ -1115,7 +1120,7 @@
     b.setAttribute('role', 'button');
     b.setAttribute('tabindex', '0');
     b.className = 'fx-icon-btn';
-    b.textContent = label === 'Profile' ? '👤' : label === 'Mute' ? '🔔' : '🔍';
+    b.innerHTML = `<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="${detailsIconPaths[label]}"/></svg>`;
     const l = document.createElement('span');
     l.setAttribute('dir', 'auto');
     l.textContent = label;

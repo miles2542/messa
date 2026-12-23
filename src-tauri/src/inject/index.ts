@@ -6,6 +6,7 @@ import { createSurfaceTracker } from './dom/surfaces.ts';
 import { installAccount } from './facebook/account.ts';
 import { installFacebookModules, type MessageNotificationMeta } from './facebook/modules.ts';
 import { createSoundController, installMessengerPrefs } from './facebook/prefs.ts';
+import { hasBlockingOverlay, installComposerFocus } from './features/composer-focus.ts';
 import { installContextMenu } from './features/contextmenu.ts';
 import { installDownloads } from './features/downloads.ts';
 import { createMruSwitcher } from './features/mru-switcher.ts';
@@ -20,6 +21,9 @@ import { installRecover } from './features/recover.ts';
 import { installRoutes } from './features/routes.ts';
 import { installScrollbars } from './features/scrollbars.ts';
 import { installSelection } from './features/selection.ts';
+import { installShortcutHints } from './features/shortcut-hints.ts';
+import { createShortcutModal } from './features/shortcut-modal.ts';
+import { createShortcutStore, formatChordInline } from './features/shortcut-registry.ts';
 import { installShortcuts } from './features/shortcuts.ts';
 import { installSidebar } from './features/sidebar.ts';
 import { installSplash } from './features/splash.ts';
@@ -98,6 +102,8 @@ function boot(): void {
   let syncAccountButton: (force?: boolean) => void = () => {};
   let syncSidebarUi: () => void = () => {};
   let onSidebarRouteChange: () => void = () => {};
+  let toggleAccountMenu: () => void = () => {};
+  let getUnreadLinks: (links: HTMLAnchorElement[]) => Promise<HTMLAnchorElement[]> | HTMLAnchorElement[] = () => [];
   let viewerIsOpen: () => boolean = () => false;
   let viewerTick: () => void = () => {};
   let viewerToggle: (open: boolean) => void = () => {};
@@ -202,29 +208,82 @@ function boot(): void {
   // Sync once root exists in case the page opened directly on /messenger_media.
   rt.withRoot(routes.syncRoute);
 
-  // 11. Left sidebar collapse, MRU chat switcher (registered before shortcuts so Escape cancels HUD first), & keyboard shortcuts
+  // 11. Shortcut store, modal, left sidebar collapse, composer auto-refocus, MRU switcher & keyboard shortcuts
+  const shortcutStore = createShortcutStore(settings.shortcutBindings, (nextBindings) => {
+    if (rt.win.__fmessSettings) rt.win.__fmessSettings.shortcutBindings = nextBindings;
+    rt.invoke('set_shortcut_bindings', { bindings: nextBindings }).catch(() => {});
+  });
+  const shortcutModal = createShortcutModal(rt, shortcutStore);
   const sidebar = installSidebar(rt, settings, {
     onChatsPage: routes.onChatsPage,
     onScheduleSearchSync: marker.scheduleSearchSync,
     onBeforeCollapse: () => panes.cancelDrag('list'),
+    getToggleShortcutLabel: () => formatChordInline(shortcutStore.getChord('toggle-sidebar')),
   });
+  shortcutStore.subscribe(() => sidebar.syncUi());
   syncSidebarUi = sidebar.syncUi;
   onSidebarRouteChange = sidebar.onRouteChange;
 
-  const mruSwitcher = createMruSwitcher(rt, {
+  const composerFocus = installComposerFocus(rt, {
     onChatsPage: routes.onChatsPage,
     isViewerOpen: viewer.isViewerOpen,
+    isModalOpen: shortcutModal.isOpen,
+  });
+
+  const mruSwitcher = createMruSwitcher(rt, {
+    onChatsPage: routes.onChatsPage,
+    isViewerOpen: () => viewer.isViewerOpen() || shortcutModal.isOpen(),
     getPrivacyState: () => privacy.state,
   });
   onMruRouteChange = mruSwitcher.recordRoute;
   mruSwitcher.recordRoute(rt.loc.pathname);
 
+  const setPrivacySetting = (key: 'redactMode' | 'blockTyping' | 'hideAvatars', value: boolean): void => {
+    if (key === 'redactMode') {
+      privacy.setRedactMode(value);
+      mruSwitcher.syncPrivacy();
+    } else if (key === 'blockTyping') {
+      privacy.setBlockTyping(value);
+    } else if (key === 'hideAvatars') {
+      privacy.setHideAvatars(value);
+      mruSwitcher.syncPrivacy();
+    }
+    if (rt.win.__fmessSettings) rt.win.__fmessSettings[key] = value;
+    rt.invoke('set_privacy_toggle', { key, value }).catch(() => {});
+  };
+
   const shortcuts = installShortcuts(rt, {
+    store: shortcutStore,
     onChatsPage: routes.onChatsPage,
     isViewerOpen: viewer.isViewerOpen,
+    isModalOpen: shortcutModal.isOpen,
     onMruTab: mruSwitcher.handleTabKeyDown,
     onToggleSidebar: sidebar.toggle,
     onBeforeSearch: sidebar.expandForSearch,
+    onFocusComposer: composerFocus.focusComposer,
+    onViewerZoom: (dir) => {
+      if (dir === 'in') viewer.zoomIn();
+      else if (dir === 'out') viewer.zoomOut();
+      else viewer.resetZoom(true);
+    },
+    onToggleAccountMenu: () => toggleAccountMenu(),
+    onToggleRedact: () => setPrivacySetting('redactMode', !Boolean(rt.win.__fmessSettings?.redactMode)),
+    onToggleSounds: () => {
+      const next = !(prefs.getPrefs()?.soundsOn ?? true);
+      void rt.win.__fmessSetMessengerPref?.('soundsOn', next);
+    },
+    onToggleShortcutModal: shortcutModal.toggle,
+    getUnreadLinks: (links) => getUnreadLinks(links),
+  });
+
+  installShortcutHints(rt, shortcutStore, {
+    onChatsPage: routes.onChatsPage,
+    isOverlayActive: () =>
+      rt.doc.hidden ||
+      viewer.isViewerOpen() ||
+      shortcutModal.isOpen() ||
+      mruSwitcher.isActive() ||
+      hasBlockingOverlay(rt.doc),
   });
 
   // 12. Notifications & fallback notifier
@@ -234,6 +293,7 @@ function boot(): void {
     pageMessages,
   });
   isOldNews = notifications.isOldNews;
+  getUnreadLinks = (links) => notifications.unreadChats(links);
 
   // 13. Taskbar unread badge
   installUnreadBadge(rt, {
@@ -266,38 +326,21 @@ function boot(): void {
   const account = installAccount(rt, {
     onChatsPage: routes.onChatsPage,
     setAccountName: privacy.setAccountName,
+    onOpenShortcuts: shortcutModal.open,
+    getShortcutLabel: (id) => formatChordInline(shortcutStore.getChord(id)),
     quickToggles: {
       getRedactMode: () => Boolean(rt.win.__fmessSettings?.redactMode),
       getBlockTyping: () => Boolean(rt.win.__fmessSettings?.blockTyping),
       getHideAvatars: () => Boolean(rt.win.__fmessSettings?.hideAvatars),
       getSoundsOn: () => prefs.getPrefs()?.soundsOn,
-      setSetting(key, value) {
-        if (key === 'redactMode') {
-          privacy.setRedactMode(value);
-          mruSwitcher.syncPrivacy();
-        } else if (key === 'blockTyping') {
-          privacy.setBlockTyping(value);
-        } else if (key === 'hideAvatars') {
-          privacy.setHideAvatars(value);
-          mruSwitcher.syncPrivacy();
-        }
-        if (rt.win.__fmessSettings) rt.win.__fmessSettings[key] = value;
-        rt.invoke('get_settings')
-          .then((view: any) => {
-            const { launchAtLogin, messenger, lang: _lang, ...rest } = view;
-            return rt.invoke('update_settings', {
-              settings: { ...rest, [key]: value },
-              launchAtLogin: Boolean(launchAtLogin),
-            });
-          })
-          .catch(() => {});
-      },
+      setSetting: setPrivacySetting,
       setSoundsOn(value) {
-        rt.invoke('set_messenger_pref', { name: 'soundsOn', value }).catch(() => {});
+        void rt.win.__fmessSetMessengerPref?.('soundsOn', value);
       },
     },
   });
   syncAccountButton = account.syncButton;
+  toggleAccountMenu = account.toggleMenuFromKeyboard;
   rt.onCurrentUserReady(() => account.syncButton(true));
 
   // 17. Theme hooks (buttons, search box, quick reactions)
@@ -347,12 +390,14 @@ function boot(): void {
     if ('lang' in next) {
       rt.setLocale(next.lang);
       sidebar.syncUi();
+      if (shortcutModal.isOpen()) shortcutModal.render();
     }
     if ('motion' in next) applyMotionPref(next.motion);
     if ('sidebarCollapseMode' in next) sidebar.setMode(next.sidebarCollapseMode);
     if ('sidebarCollapsed' in next && typeof next.sidebarCollapsed === 'boolean') {
       sidebar.syncCollapsedFromSettings(next.sidebarCollapsed);
     }
+    if ('shortcutBindings' in next) shortcutStore.replaceOverrides(next.shortcutBindings);
     if ('hideAvatars' in next) {
       privacy.setHideAvatars(Boolean(next.hideAvatars));
       mruSwitcher.syncPrivacy();

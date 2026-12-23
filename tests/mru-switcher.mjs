@@ -562,7 +562,7 @@ run('window blur and document hidden cancel session cleanly without navigating',
   assert.equal(h.navCalls.length, 0);
 });
 
-run('Ctrl+Shift+] and Ctrl+Shift+[ remain linear list stepping', () => {
+run('Alt+Down and Alt+Up perform linear list stepping', () => {
   const h = createHarness([
     { id: '101', title: 'Alice' },
     { id: '102', title: 'Bob' },
@@ -573,12 +573,12 @@ run('Ctrl+Shift+] and Ctrl+Shift+[ remain linear list stepping', () => {
   h.loc.pathname = '/messages/t/103/';
   h.switcher.recordRoute('/messages/t/103/');
 
-  // Ctrl+Shift+[ moves linearly from 103 -> 102 (NOT MRU 101)
-  h.fireKey('keydown', { key: '[', code: 'BracketLeft', ctrlKey: true, shiftKey: true });
+  // Alt+Up moves linearly from 103 -> 102 (NOT MRU 101)
+  h.fireKey('keydown', { key: 'ArrowUp', code: 'ArrowUp', altKey: true });
   assert.equal(h.loc.pathname, '/messages/t/102/');
 
-  // Ctrl+Shift+] moves linearly from 102 -> 103
-  h.fireKey('keydown', { key: ']', code: 'BracketRight', ctrlKey: true, shiftKey: true });
+  // Alt+Down moves linearly from 102 -> 103
+  h.fireKey('keydown', { key: 'ArrowDown', code: 'ArrowDown', altKey: true });
   assert.equal(h.loc.pathname, '/messages/t/103/');
 });
 
