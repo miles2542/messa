@@ -123,6 +123,7 @@ fn main() {
             settings::open_messenger_preferences,
             webview::open_settings,
             webview::close_settings,
+            webview::set_window_chrome,
             themes::list_themes,
             themes::add_theme,
             themes::remove_theme,
@@ -187,6 +188,13 @@ fn main() {
             WindowEvent::ThemeChanged(_) if window.label() == webview::SETTINGS_WINDOW => {
                 #[cfg(windows)]
                 webview::apply_settings_chrome(window);
+            }
+            WindowEvent::ThemeChanged(_)
+                if window.label() == MAIN_WINDOW
+                    || window.label().starts_with(webview::POPUP_PREFIX) =>
+            {
+                #[cfg(windows)]
+                webview::apply_default_window_chrome(window);
             }
             WindowEvent::Destroyed if window.label().starts_with(webview::POPUP_PREFIX) => {
                 let app = window.app_handle();

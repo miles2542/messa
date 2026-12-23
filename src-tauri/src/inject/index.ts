@@ -22,6 +22,7 @@ import { installScrollbars } from './features/scrollbars.ts';
 import { installSelection } from './features/selection.ts';
 import { installShortcuts } from './features/shortcuts.ts';
 import { installSplash } from './features/splash.ts';
+import { installTitlebar } from './features/titlebar.ts';
 import { installUnreadBadge } from './features/unread-badge.ts';
 import { createViewer } from './features/viewer.ts';
 import { installLayout } from './features/layout.ts';
@@ -139,8 +140,9 @@ function boot(): void {
     onRouteChange: () => onRouteChange(),
   });
 
-  // 6. Desktop layout CSS
+  // 6. Desktop layout CSS & native title bar chrome sync
   installLayout(rt);
+  const titlebar = installTitlebar(rt);
 
   // 7. Panes, DOM markers, and unified surface tracking
   const panes = installPanes(rt, settings);
@@ -307,6 +309,7 @@ function boot(): void {
       marker.setThemeActive(active);
       themeHooks.setActive(active);
       if (active) surfaces.sync(true);
+      titlebar.sync();
     },
     onScheduleSearchSync: marker.scheduleSearchSync,
   });

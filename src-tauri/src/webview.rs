@@ -124,6 +124,8 @@ pub fn create_main_window<R: Runtime>(
         crate::probe::apply_background_window(&window);
     }
     #[cfg(windows)]
+    apply_default_main_chrome(&window, settings);
+    #[cfg(windows)]
     configure_webview2(&window);
     if start_hidden {
         schedule_low_memory_if_hidden(app);
@@ -186,23 +188,76 @@ pub fn close_settings<R: Runtime>(app: AppHandle<R>) {
     });
 }
 
-/// Applies Windows 11 DWM caption, border, and title text colors matching
-/// `ui/settings.html`'s `--shell` surface so the Settings window frame blends
-/// cleanly with Messa's light/dark theme. Silently ignored on Windows 10.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WindowChrome {
+    pub caption: (u8, u8, u8),
+    pub border: (u8, u8, u8),
+    pub text: (u8, u8, u8),
+    pub dark: bool,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn rgb_to_colorref((r, g, b): (u8, u8, u8)) -> u32 {
+    ((b as u32) << 16) | ((g as u32) << 8) | (r as u32)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn is_dark_rgb((r, g, b): (u8, u8, u8)) -> bool {
+    let channel = |c: u8| -> f64 {
+        let s = f64::from(c) / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance = 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+    luminance < 0.179
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn blend_rgb(base: (u8, u8, u8), target: (u8, u8, u8), weight: f64) -> (u8, u8, u8) {
+    let mix = |a: u8, b: u8| -> u8 {
+        ((f64::from(a) * (1.0 - weight) + f64::from(b) * weight).round()).clamp(0.0, 255.0) as u8
+    };
+    (
+        mix(base.0, target.0),
+        mix(base.1, target.1),
+        mix(base.2, target.2),
+    )
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn chrome_colors_for_caption(caption: (u8, u8, u8)) -> WindowChrome {
+    let dark = is_dark_rgb(caption);
+    let text = if dark { (241, 243, 249) } else { (20, 22, 31) };
+    let border = if dark {
+        blend_rgb(caption, (255, 255, 255), 0.12)
+    } else {
+        blend_rgb(caption, (0, 0, 0), 0.14)
+    };
+    WindowChrome {
+        caption,
+        border,
+        text,
+        dark,
+    }
+}
+
+/// Applies Windows 11 DWM caption, border, and title text colors so the native
+/// window frame blends cleanly with the content below it. Silently ignored on Windows 10.
 #[cfg(windows)]
-pub fn apply_settings_chrome_hwnd(hwnd: *mut core::ffi::c_void, dark: bool) {
+fn apply_window_chrome_hwnd(hwnd: *mut core::ffi::c_void, chrome: WindowChrome) {
     use windows_sys::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
         DWMWA_USE_IMMERSIVE_DARK_MODE,
     };
 
-    // Win32 COLORREF is 0x00BBGGRR:
-    // Dark:  shell #13151c, border #2c303d, text #f1f3f9
-    // Light: shell #eaedf4, border #d0d5e0, text #14161f
-    let use_dark: i32 = if dark { 1 } else { 0 };
-    let caption: u32 = if dark { 0x001c_1513 } else { 0x00f4_edea };
-    let border: u32 = if dark { 0x003d_302c } else { 0x00e0_d5d0 };
-    let text: u32 = if dark { 0x00f9_f3f1 } else { 0x001f_1614 };
+    let use_dark: i32 = if chrome.dark { 1 } else { 0 };
+    let caption = rgb_to_colorref(chrome.caption);
+    let border = rgb_to_colorref(chrome.border);
+    let text = rgb_to_colorref(chrome.text);
     unsafe {
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -231,11 +286,86 @@ pub fn apply_settings_chrome_hwnd(hwnd: *mut core::ffi::c_void, dark: bool) {
     }
 }
 
+/// Applies Windows 11 DWM caption, border, and title text colors matching
+/// `ui/settings.html`'s `--shell` surface so the Settings window frame blends
+/// cleanly with Messa's light/dark theme. Silently ignored on Windows 10.
+#[cfg(windows)]
+pub fn apply_settings_chrome_hwnd(hwnd: *mut core::ffi::c_void, dark: bool) {
+    // Dark:  shell #13151c, border #2c303d, text #f1f3f9
+    // Light: shell #eaedf4, border #d0d5e0, text #14161f
+    let chrome = if dark {
+        WindowChrome {
+            caption: (19, 21, 28),
+            border: (44, 48, 61),
+            text: (241, 243, 249),
+            dark: true,
+        }
+    } else {
+        WindowChrome {
+            caption: (234, 237, 244),
+            border: (208, 213, 224),
+            text: (20, 22, 31),
+            dark: false,
+        }
+    };
+    apply_window_chrome_hwnd(hwnd, chrome);
+}
+
 #[cfg(windows)]
 pub fn apply_settings_chrome<R: Runtime>(window: &tauri::Window<R>) {
     if let Ok(hwnd) = window.hwnd() {
         apply_settings_chrome_hwnd(hwnd.0, matches!(window.theme(), Ok(tauri::Theme::Dark)));
     }
+}
+
+#[cfg(windows)]
+fn default_main_caption(dark: bool) -> (u8, u8, u8) {
+    let color = if dark { SPLASH_DARK } else { SPLASH_LIGHT };
+    (color.0, color.1, color.2)
+}
+
+#[cfg(windows)]
+pub fn apply_default_main_chrome<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    settings: &Settings,
+) {
+    let dark = match settings::messenger_theme(settings.messenger_dark_mode.as_deref()) {
+        Some(tauri::Theme::Dark) => true,
+        Some(_) => false,
+        None => matches!(window.theme(), Ok(tauri::Theme::Dark)),
+    };
+    if let Ok(hwnd) = window.hwnd() {
+        apply_window_chrome_hwnd(
+            hwnd.0,
+            chrome_colors_for_caption(default_main_caption(dark)),
+        );
+    }
+}
+
+#[cfg(windows)]
+pub fn apply_default_window_chrome<R: Runtime>(window: &tauri::Window<R>) {
+    let dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
+    if let Ok(hwnd) = window.hwnd() {
+        apply_window_chrome_hwnd(
+            hwnd.0,
+            chrome_colors_for_caption(default_main_caption(dark)),
+        );
+    }
+}
+
+/// Syncs the native Windows 11 title bar color to the page's active top surface.
+#[tauri::command]
+pub fn set_window_chrome<R: Runtime>(window: tauri::WebviewWindow<R>, r: u8, g: u8, b: u8) {
+    let label = window.label();
+    if label != MAIN_WINDOW && !label.starts_with(POPUP_PREFIX) {
+        return;
+    }
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        apply_window_chrome_hwnd(hwnd.0, chrome_colors_for_caption((r, g, b)));
+    }
+    #[cfg(not(windows))]
+    let _ = (r, g, b);
 }
 
 pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
@@ -615,6 +745,8 @@ fn open_popup<R: Runtime>(
             if background_probe {
                 crate::probe::apply_background_window(&window);
             }
+            #[cfg(windows)]
+            apply_default_main_chrome(&window, &settings::current(app));
             restore_normal_memory(app);
             icon::apply_to(&window);
             NewWindowResponse::Create { window }
@@ -641,4 +773,35 @@ fn centred_on_main_window<R: Runtime>(
         position.x + (main_size.width - width) / 2.0,
         position.y + (main_size.height - height) / 2.0,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colorref_packs_bgr_order() {
+        assert_eq!(rgb_to_colorref((0x13, 0x15, 0x1c)), 0x001c_1513);
+        assert_eq!(rgb_to_colorref((0xea, 0xed, 0xf4)), 0x00f4_edea);
+        assert_eq!(rgb_to_colorref((255, 255, 255)), 0x00ff_ffff);
+    }
+
+    #[test]
+    fn dark_detection_and_chrome_derivation() {
+        let light = chrome_colors_for_caption((255, 255, 255));
+        assert!(!light.dark);
+        assert_eq!(light.text, (20, 22, 31));
+        assert!(light.border.0 < 255 && light.border.0 > 200);
+
+        let dark = chrome_colors_for_caption((28, 28, 29));
+        assert!(dark.dark);
+        assert_eq!(dark.text, (241, 243, 249));
+        assert!(dark.border.0 > 28 && dark.border.0 < 80);
+
+        let teams_light = chrome_colors_for_caption((235, 235, 235));
+        assert!(!teams_light.dark);
+
+        let zalo_dark = chrome_colors_for_caption((34, 38, 43));
+        assert!(zalo_dark.dark);
+    }
 }

@@ -350,6 +350,23 @@ function buildSpecs(tempRoot) {
         return `bannerStates=${s0.checkedStates.length}, esc=ime+search+dd+close, mainAlive=true`;
       },
     },
+    {
+      name: 'scroll-lock-and-titlebar',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'scroll-lock-and-titlebar.js'),
+        '--ready', 'chats',
+        '--delay', '0.5',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (!r || !r.rootLocked || r.rootScrolled || !r.loggedOutUnlocked || !r.chromeIpcOk) {
+          throw new Error(`scroll-lock-and-titlebar failed: ${JSON.stringify(r)}`);
+        }
+        return `rootLocked=true, rootScrolled=false, innerScrolled=${r.innerScrolled}, chromeIpc=ok`;
+      },
+    },
   ];
 }
 

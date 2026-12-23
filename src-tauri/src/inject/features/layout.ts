@@ -28,6 +28,14 @@ export function installLayout(rt: Runtime): void {
     }
     html[${ATTR_CHATS}] [role="main"] { box-shadow: -1px 0 0 var(--divider, var(--card-border-color)); }
     html[${ATTR_CHATS}] body { background: var(--surface-background) !important; }
+    /* Lock the document root on logged-in chat views so fractional DPI scaling
+       or wheel events over non-scrollable areas (dividers, headers) never bob
+       the viewport; only inner panes scroll. */
+    html[${ATTR_CHATS}]:not([${ATTR_LOGGED_OUT}]),
+    html[${ATTR_CHATS}]:not([${ATTR_LOGGED_OUT}]) body {
+      overflow: hidden !important;
+      overscroll-behavior: none !important;
+    }
     /* The same divider before the chat's details (the pane beside the
        messages, with the Search button). */
     html[${ATTR_CHATS}] [role="main"] [data-fmess-ui="details"] {
