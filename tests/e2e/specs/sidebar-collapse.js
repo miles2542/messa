@@ -56,6 +56,7 @@ assert(!document.documentElement.hasAttribute('data-fmess-sidebar-collapsed'), '
 await sendInput([{ key: 'E', modifiers: ['ctrl', 'shift'] }]);
 await sleep(120);
 assert(document.documentElement.hasAttribute('data-fmess-sidebar-collapsed'), 'Ctrl+Shift+E inside composer should collapse');
+assert(listEl()?.inert === true, 'hidden collapsed list should be inert');
 assert(listWidth() === 0, `expected hidden mode width 0 even with custom paneWidths, got ${listWidth()}`);
 assert(sessionStorage.getItem('fmess.sidebarCollapsed') === '1', 'sessionStorage should persist 1');
 
@@ -70,6 +71,7 @@ assert(threadAfter && threadAfter !== threadBefore, `Ctrl+2 while collapsed fail
 await sendInput([{ key: 'k', modifiers: ['ctrl'] }]);
 await sleep(140);
 assert(!document.documentElement.hasAttribute('data-fmess-sidebar-collapsed'), 'Ctrl+K should temporarily expand sidebar');
+assert(listEl()?.inert === false, 'Ctrl+K should clear list.inert before focusing search');
 assert(listWidth() >= 200, `expected expanded width during Ctrl+K search, got ${listWidth()}`);
 assert(sessionStorage.getItem('fmess.sidebarCollapsed') === '1', 'Ctrl+K must not overwrite persisted collapse state');
 const searchInput = document.querySelector('input[type="search"]');
@@ -107,11 +109,23 @@ assert(!document.documentElement.hasAttribute('data-fmess-sidebar-collapsed'), '
 const restoredWidth = listWidth();
 assert(Math.abs(restoredWidth - 420) <= 4, `expected restored custom pane width ~420, got ${restoredWidth}`);
 
+// 9. Collapse again, wait for set_sidebar_collapsed IPC persistence, clear sessionStorage,
+//    and reload so the next step proves sidebar_collapsed survives a full reload from settings.json.
+toggleBtn.click();
+await sleep(250);
+assert(document.documentElement.hasAttribute('data-fmess-sidebar-collapsed'), 'should recollapse before reload');
+try {
+  sessionStorage.removeItem('fmess.sidebarCollapsed');
+} catch {}
+const origin = performance.timeOrigin;
+setTimeout(() => location.reload(), 600);
+
 return {
   initialWidth,
   customWidth,
   railWidth,
   restoredWidth,
   switchedWhileCollapsed: `${threadBefore}->${threadAfter}`,
+  origin,
   ok: true,
 };

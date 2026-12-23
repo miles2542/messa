@@ -2,6 +2,7 @@ import {
   ATTR_LIST_PANE,
   ATTR_UI,
   CSS_SEARCH_TOP,
+  ID_ACCOUNT,
   UI_MARKS,
   bumpPerfStat,
   markAttr,
@@ -397,6 +398,37 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
       }
     }
     markAttr(details, 'details', win);
+    if (list) {
+      let listHeader: Element | null = list.querySelector(`#${ID_ACCOUNT}`)?.parentElement ?? null;
+      if (!listHeader) {
+        let cur: Element | null = list.querySelector('a[href="/messages/new/"]');
+        while (cur && cur !== list && !cur.querySelector('h1')) cur = cur.parentElement;
+        if (cur && cur !== list) listHeader = cur;
+      }
+      if (listHeader && list.contains(listHeader)) {
+        markAttr(listHeader, 'list-header', win);
+        const headerWrap = listHeader.parentElement?.parentElement ?? null;
+        if (
+          headerWrap &&
+          headerWrap !== list &&
+          list.contains(headerWrap) &&
+          !headerWrap.querySelector('[role="grid"]')
+        ) {
+          markAttr(headerWrap, 'list-header-wrap', win);
+        }
+      }
+      const tablist = list.querySelector('[role="tablist"]');
+      const tabsWrap = tablist?.parentElement?.parentElement?.parentElement ?? null;
+      if (
+        tabsWrap &&
+        tabsWrap !== list &&
+        list.contains(tabsWrap) &&
+        !tabsWrap.querySelector('[role="grid"]') &&
+        !tabsWrap.querySelector('h1')
+      ) {
+        markAttr(tabsWrap, 'list-tabs-wrap', win);
+      }
+    }
     if (themeActive) {
       if (list !== markedListMenuList || !(markedListMenu?.isConnected && list?.contains(markedListMenu))) {
         markedListMenu = markThemeListMenu(list, win);

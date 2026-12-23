@@ -8,6 +8,7 @@ const MIN_CHAT_WIDTH = 360;
 export interface PanesHandle {
   attachEdges: (snapshot: SurfaceSnapshot) => void;
   setWidths: (widths: FMessSettings['paneWidths']) => void;
+  cancelDrag: (pane?: 'list' | 'details') => void;
 }
 
 export function installPanes(rt: Runtime, settings: FMessSettings): PanesHandle {
@@ -61,12 +62,15 @@ export function installPanes(rt: Runtime, settings: FMessSettings): PanesHandle 
     rt.invoke('set_pane_widths', { widths: paneWidths }).catch(() => {});
   };
 
+  let activeDrag: { pane: string; cancel: () => void } | null = null;
+
   const startPaneDrag = (event: PointerEvent, edge: HTMLDivElement): void => {
     if (event.button !== 0) return;
     const pane = edge.dataset.pane;
     const el = edge.parentElement;
     if (!pane || !el) return;
     if (pane === 'list' && doc.documentElement?.hasAttribute(ATTR_SIDEBAR_COLLAPSED)) return;
+    activeDrag?.cancel();
     event.preventDefault();
     event.stopPropagation();
     try {
@@ -94,18 +98,30 @@ export function installPanes(rt: Runtime, settings: FMessSettings): PanesHandle 
         });
       }
     };
-    const end = () => {
+    const cleanup = (save: boolean) => {
+      if (activeDrag?.cancel === cancel) activeDrag = null;
       edge.removeEventListener('pointermove', move);
       edge.removeEventListener('lostpointercapture', end);
       rt.cancelAnimationFrame(frame);
+      frame = 0;
       doc.documentElement.removeAttribute(ATTR_RESIZING);
       edge.classList.remove('dragging');
-      if (width !== startWidth) {
+      if (save && width !== startWidth) {
         paneWidths[pane] = width;
         savePaneWidths();
       }
       for (const prop of ['flex', 'width', 'max-width']) el.style.removeProperty(prop);
     };
+    const end = () => cleanup(true);
+    const cancel = () => {
+      try {
+        if (edge.hasPointerCapture?.(event.pointerId)) {
+          edge.releasePointerCapture(event.pointerId);
+        }
+      } catch {}
+      cleanup(false);
+    };
+    activeDrag = { pane, cancel };
     edge.addEventListener('pointermove', move);
     edge.addEventListener('lostpointercapture', end);
   };
@@ -137,6 +153,11 @@ export function installPanes(rt: Runtime, settings: FMessSettings): PanesHandle 
       for (const key of Object.keys(paneWidths)) delete paneWidths[key];
       Object.assign(paneWidths, widths);
       showPaneWidths();
+    },
+    cancelDrag(pane) {
+      if (!activeDrag) return;
+      if (pane && activeDrag.pane !== pane) return;
+      activeDrag.cancel();
     },
   };
 }

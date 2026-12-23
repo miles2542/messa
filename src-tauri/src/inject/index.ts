@@ -202,6 +202,7 @@ function boot(): void {
   const sidebar = installSidebar(rt, settings, {
     onChatsPage: routes.onChatsPage,
     onScheduleSearchSync: marker.scheduleSearchSync,
+    onBeforeCollapse: () => panes.cancelDrag('list'),
   });
   syncSidebarUi = sidebar.syncUi;
   onSidebarRouteChange = sidebar.onRouteChange;
@@ -345,6 +346,9 @@ function boot(): void {
     }
     if ('motion' in next) applyMotionPref(next.motion);
     if ('sidebarCollapseMode' in next) sidebar.setMode(next.sidebarCollapseMode);
+    if ('sidebarCollapsed' in next && typeof next.sidebarCollapsed === 'boolean') {
+      sidebar.syncCollapsedFromSettings(next.sidebarCollapsed);
+    }
     if ('hideAvatars' in next) {
       privacy.setHideAvatars(Boolean(next.hideAvatars));
       mruSwitcher.syncPrivacy();

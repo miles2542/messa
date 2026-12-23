@@ -14,6 +14,7 @@ export interface FMessSettings {
   lang?: string;
   motion?: 'on' | 'off' | null;
   sidebarCollapseMode?: 'rail' | 'peek' | null;
+  sidebarCollapsed?: boolean;
   blockTyping?: boolean;
   hideAvatars?: boolean;
   redactMode?: boolean;

@@ -1,3 +1,4 @@
+import { findComposerTextbox, isVisible } from '../dom/queries.ts';
 import type { FMessSettings } from '../globals.ts';
 import type { Runtime } from '../runtime.ts';
 import {
@@ -9,6 +10,8 @@ import {
   ATTR_SIDEBAR_PEEK,
   ATTR_UI,
   ATTR_UNREAD,
+  ID_ACCOUNT,
+  ID_PINNED_FALLBACK_MENU,
   ID_SEARCH_BOX,
   ID_SIDEBAR_HOTZONE,
   ID_SIDEBAR_TOGGLE,
@@ -20,6 +23,7 @@ export type SidebarCollapseMode = 'hidden' | 'rail' | 'peek';
 export interface SidebarDeps {
   onChatsPage: () => boolean;
   onScheduleSearchSync?: () => void;
+  onBeforeCollapse?: () => void;
 }
 
 export interface SidebarHandle {
@@ -27,6 +31,7 @@ export interface SidebarHandle {
   isPersistedCollapsed: () => boolean;
   getMode: () => SidebarCollapseMode;
   setCollapsed: (collapsed: boolean) => void;
+  syncCollapsedFromSettings: (collapsed: boolean) => void;
   toggle: () => boolean;
   setMode: (mode: FMessSettings['sidebarCollapseMode']) => void;
   expandForSearch: () => boolean;
@@ -35,6 +40,8 @@ export interface SidebarHandle {
 }
 
 const SIDEBAR_COLLAPSED_KEY = 'fmess.sidebarCollapsed';
+const ATTR_SIDEBAR_ANIMATED = 'data-fmess-sidebar-animated';
+const ID_ACCOUNT_MENU = 'fmess-account-menu';
 const PEEK_LEAVE_DELAY_MS = 180;
 
 const SIDEBAR_ICON_SVG =
@@ -79,6 +86,12 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       if (sessionVal === '1') return true;
       if (sessionVal === '0') return false;
     } catch {}
+    if (typeof settings.sidebarCollapsed === 'boolean') {
+      try {
+        getSessionStorage()?.setItem(SIDEBAR_COLLAPSED_KEY, settings.sidebarCollapsed ? '1' : '0');
+      } catch {}
+      return settings.sidebarCollapsed;
+    }
     try {
       if (getLocalStorage()?.getItem(SIDEBAR_COLLAPSED_KEY) === '1') {
         try {
@@ -95,10 +108,15 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     try {
       getSessionStorage()?.setItem(SIDEBAR_COLLAPSED_KEY, value);
     } catch {}
-    try {
-      getLocalStorage()?.setItem(SIDEBAR_COLLAPSED_KEY, value);
-    } catch {}
+    if (win.__fmessSettings) {
+      win.__fmessSettings.sidebarCollapsed = collapsed;
+    }
+    rt.invoke('set_sidebar_collapsed', { collapsed }).catch(() => {});
   };
+
+  const MutationObserverImpl: typeof MutationObserver | undefined =
+    (win as unknown as { MutationObserver?: typeof MutationObserver }).MutationObserver ??
+    (typeof MutationObserver === 'function' ? MutationObserver : undefined);
 
   let persistedCollapsed = readPersisted();
   let searchExpanded = false;
@@ -106,6 +124,9 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
   let peeking = false;
   let peekLeaveTimer: ReturnType<typeof rt.setTimeout> | 0 = 0;
   let searchExitAbort: AbortController | null = null;
+  let headerObserver: MutationObserver | null = null;
+  let observedHeader: Element | null = null;
+  let headerSyncFrame = 0;
 
   let headerToggle: HTMLButtonElement | null = null;
   let floatToggle: HTMLButtonElement | null = null;
@@ -113,10 +134,40 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
 
   const isCollapsed = (): boolean => persistedCollapsed && !searchExpanded;
 
+  const enableAnimation = (): void => {
+    doc.documentElement?.setAttribute(ATTR_SIDEBAR_ANIMATED, '');
+  };
+
   const clearPeekTimer = (): void => {
     if (peekLeaveTimer) {
       rt.clearTimeout(peekLeaveTimer);
       peekLeaveTimer = 0;
+    }
+  };
+
+  const hasOpenMenu = (): boolean => {
+    const accountMenu = doc.getElementById?.(ID_ACCOUNT_MENU);
+    if (accountMenu?.getAttribute('data-open') === '1') return true;
+    const pinnedMenu = doc.getElementById?.(ID_PINNED_FALLBACK_MENU);
+    if (pinnedMenu && isVisible(pinnedMenu)) return true;
+    for (const menu of doc.querySelectorAll('[role="menu"]')) {
+      if (menu.id === ID_ACCOUNT_MENU) continue;
+      if (isVisible(menu)) return true;
+    }
+    return false;
+  };
+
+  const syncListInert = (): void => {
+    const list = doc.querySelector<HTMLElement>(`[${ATTR_LIST_PANE}]`);
+    if (!list) return;
+    const shouldBeInert = isCollapsed() && (mode === 'hidden' || (mode === 'peek' && !peeking));
+    list.inert = shouldBeInert;
+    if (shouldBeInert && doc.activeElement && list.contains?.(doc.activeElement)) {
+      const target =
+        findComposerTextbox(doc) ??
+        (headerToggle?.isConnected ? headerToggle : null) ??
+        (floatToggle?.isConnected && !floatToggle.hidden ? floatToggle : null);
+      target?.focus();
     }
   };
 
@@ -128,6 +179,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     if (!root) return;
     if (peeking) root.setAttribute(ATTR_SIDEBAR_PEEK, '');
     else root.removeAttribute(ATTR_SIDEBAR_PEEK);
+    syncListInert();
   };
 
   const disarmSearchExit = (): void => {
@@ -138,8 +190,8 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
   const updateButtonLabels = (): void => {
     const collapsed = isCollapsed();
     const label = collapsed
-      ? rt.say('Expand sidebar (Ctrl+B)', 'Mở danh sách chat (Ctrl+B)')
-      : rt.say('Collapse sidebar (Ctrl+B)', 'Thu gọn danh sách chat (Ctrl+B)');
+      ? rt.say('Expand sidebar (Ctrl+Shift+E)', 'Mở danh sách chat (Ctrl+Shift+E)')
+      : rt.say('Collapse sidebar (Ctrl+Shift+E)', 'Thu gọn danh sách chat (Ctrl+Shift+E)');
     for (const btn of [headerToggle, floatToggle]) {
       if (!btn) continue;
       btn.setAttribute('aria-label', label);
@@ -163,12 +215,13 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
         root.removeAttribute(ATTR_SIDEBAR_PEEK);
       }
     });
+    syncListInert();
     updateButtonLabels();
   };
 
   const style = doc.createElement('style');
   style.textContent = `
-    html[${ATTR_CHATS}]:not([${ATTR_RESIZING}]) [${ATTR_LIST_PANE}] {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_ANIMATED}]:not([${ATTR_RESIZING}]) [${ATTR_LIST_PANE}] {
       transition: width 180ms cubic-bezier(0.23, 1, 0.32, 1),
                   flex-basis 180ms cubic-bezier(0.23, 1, 0.32, 1),
                   opacity 160ms cubic-bezier(0.23, 1, 0.32, 1);
@@ -250,25 +303,58 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] input[type="search"],
     html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="search"],
     html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="tablist"],
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div:has(> div > div > [role="tablist"]),
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-tabs-wrap"],
     html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-menu"],
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div:has(> div > div > #fmess-account) [role="button"]:not(#fmess-account),
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header"] [role="button"]:not(#${ID_ACCOUNT}),
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"] [role="button"]:not(#${ID_ACCOUNT}),
     html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] a[href="/messages/new/"] {
       display: none !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div:has(> div > div > #fmess-account) {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] #${ID_ACCOUNT} {
+      display: flex !important;
+      margin: 0 auto !important;
+    }
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div:has([${ATTR_UI}="list-header-wrap"]):not(:has(input[type="search"])):not(:has([role="grid"])),
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div:has(> [${ATTR_UI}="list-header"]) {
+      position: static !important;
+      top: auto !important;
+      right: auto !important;
+      height: auto !important;
+      min-height: 0 !important;
+    }
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"]:has(#${ID_ACCOUNT}) {
+      position: static !important;
+      top: auto !important;
+      right: auto !important;
+      width: 100% !important;
+      box-sizing: border-box !important;
+      display: flex !important;
       justify-content: center !important;
-      padding-left: 0 !important;
-      padding-right: 0 !important;
+      padding: 0 !important;
       padding-inline: 0 !important;
       border-bottom: 0 !important;
       height: auto !important;
+      min-height: 48px !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div:has(> #fmess-account) {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"]:has(#${ID_ACCOUNT}) > div {
+      width: 100% !important;
+      height: auto !important;
+      min-height: 0 !important;
+    }
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header"] {
+      position: static !important;
+      top: auto !important;
+      right: auto !important;
+      display: flex !important;
       justify-content: center !important;
-      padding-left: 0 !important;
-      padding-right: 0 !important;
+      align-items: center !important;
+      width: 100% !important;
+      box-sizing: border-box !important;
+      height: auto !important;
+      min-height: 48px !important;
+      padding: 10px 0 !important;
       padding-inline: 0 !important;
+      border-bottom: 0 !important;
     }
     html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="row"],
     html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="gridcell"] {
@@ -369,7 +455,8 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       background: var(--surface-background, var(--web-wash, rgba(255, 255, 255, 0.9)));
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_SIDEBAR_MODE}="rail"] #${ID_SIDEBAR_TOGGLE_FLOAT} {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_SIDEBAR_MODE}="rail"] #${ID_SIDEBAR_TOGGLE_FLOAT},
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_SIDEBAR_MODE}="peek"][${ATTR_SIDEBAR_PEEK}] #${ID_SIDEBAR_TOGGLE_FLOAT} {
       left: 92px;
     }
     #${ID_SIDEBAR_TOGGLE_FLOAT}[hidden] {
@@ -466,12 +553,33 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     return row ?? header;
   };
 
+  const watchHeader = (header: Element | null): void => {
+    if (header === observedHeader) return;
+    headerObserver?.disconnect();
+    observedHeader = header;
+    if (!header || !MutationObserverImpl) return;
+    if (!headerObserver) {
+      headerObserver = new MutationObserverImpl(() => {
+        if (headerToggle?.isConnected) return;
+        if (headerSyncFrame) return;
+        headerSyncFrame = rt.requestAnimationFrame(() => {
+          headerSyncFrame = 0;
+          syncUi();
+        });
+      });
+    }
+    headerObserver.observe(header, { childList: true, subtree: true });
+  };
+
   const syncUi = (): void => {
     if (win.opener || !deps.onChatsPage()) {
+      watchHeader(null);
       if (floatToggle) floatToggle.hidden = true;
       return;
     }
     ensureHotzone();
+    const header = doc.querySelector(`[${ATTR_UI}="chat-header"]`);
+    watchHeader(header);
     const mount = findHeaderMount();
     let headerMounted = false;
     if (mount) {
@@ -484,11 +592,13 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       headerMounted = headerToggle.isConnected;
     }
     ensureFloatToggle(isCollapsed() && !headerMounted);
+    syncListInert();
     updateButtonLabels();
   };
 
   const collapseFromSearch = (): void => {
     if (!searchExpanded) return;
+    enableAnimation();
     searchExpanded = false;
     disarmSearchExit();
     syncRootAttributes();
@@ -568,12 +678,30 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
   };
 
   const setCollapsed = (next: boolean): void => {
+    enableAnimation();
+    if (next) deps.onBeforeCollapse?.();
     searchExpanded = false;
     disarmSearchExit();
     clearPeekTimer();
     peeking = false;
     persistedCollapsed = next;
     writePersisted(next);
+    syncRootAttributes();
+    syncUi();
+    deps.onScheduleSearchSync?.();
+  };
+
+  const syncCollapsedFromSettings = (next: boolean): void => {
+    if (next === persistedCollapsed) return;
+    if (next) deps.onBeforeCollapse?.();
+    searchExpanded = false;
+    disarmSearchExit();
+    clearPeekTimer();
+    peeking = false;
+    persistedCollapsed = next;
+    try {
+      getSessionStorage()?.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
+    } catch {}
     syncRootAttributes();
     syncUi();
     deps.onScheduleSearchSync?.();
@@ -602,9 +730,12 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
 
   const expandForSearch = (): boolean => {
     if (!isCollapsed()) return false;
+    enableAnimation();
     clearPeekTimer();
     peeking = false;
     searchExpanded = true;
+    const list = doc.querySelector<HTMLElement>(`[${ATTR_LIST_PANE}]`);
+    if (list) list.inert = false;
     syncRootAttributes();
     syncUi();
     deps.onScheduleSearchSync?.();
@@ -624,13 +755,16 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       if (!isCollapsed() || mode !== 'peek') return;
       const target = event.target instanceof Element ? event.target : null;
       const inList = Boolean(target?.closest(`[${ATTR_LIST_PANE}]`) || target?.closest(`#${ID_SIDEBAR_HOTZONE}`));
-      if (inList) {
+      const inMenu = Boolean(
+        target?.closest(`[role="menu"]:not(#${ID_ACCOUNT_MENU}), #${ID_ACCOUNT_MENU}[data-open="1"], #${ID_PINNED_FALLBACK_MENU}`),
+      );
+      if (inList || inMenu || hasOpenMenu()) {
         clearPeekTimer();
-        if (!peeking && event.clientX <= 10) setPeeking(true);
+        if (inList && !peeking && event.clientX <= 10) setPeeking(true);
       } else if (peeking && !peekLeaveTimer) {
         peekLeaveTimer = rt.setTimeout(() => {
           peekLeaveTimer = 0;
-          setPeeking(false);
+          if (!hasOpenMenu()) setPeeking(false);
         }, PEEK_LEAVE_DELAY_MS);
       }
     },
@@ -640,7 +774,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
   doc.documentElement?.addEventListener(
     'mouseleave',
     () => {
-      if (!peeking) return;
+      if (!peeking || hasOpenMenu()) return;
       clearPeekTimer();
       setPeeking(false);
     },
@@ -671,6 +805,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     isPersistedCollapsed: () => persistedCollapsed,
     getMode: () => mode,
     setCollapsed,
+    syncCollapsedFromSettings,
     toggle,
     setMode,
     expandForSearch,

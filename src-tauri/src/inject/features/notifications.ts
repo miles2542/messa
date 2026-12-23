@@ -1,6 +1,7 @@
 import { chatLinks } from '../dom/queries.ts';
 import type { MessageNotificationMeta } from '../facebook/modules.ts';
 import { int64, int64Key, LATE_MS, type Runtime } from '../runtime.ts';
+import { ATTR_SIDEBAR_COLLAPSED } from '../theme/contract.ts';
 
 export interface FMessNotificationLike {
   readonly fmessId: number;
@@ -140,6 +141,66 @@ export const isMutedChat = (chat: { muteExpireTimeMs?: unknown }, serverNowMs: n
   const until = int64(chat.muteExpireTimeMs);
   return until === -1n || until > BigInt(Math.floor(serverNowMs));
 };
+
+const isSrOnlyElement = (el: Element | null, win: Window | null | undefined): boolean => {
+  if (!el) return false;
+  if (el.closest?.('[aria-hidden="true"]')) return true;
+  const getStyle = win?.getComputedStyle ?? (typeof getComputedStyle === 'function' ? getComputedStyle : null);
+  if (!getStyle) return false;
+  try {
+    const style = getStyle(el);
+    if (style.visibility === 'hidden') return true;
+    if (style.clip === 'rect(0px, 0px, 0px, 0px)' || style.clip === 'rect(0, 0, 0, 0)') return true;
+    if (style.clipPath === 'inset(50%)') return true;
+    if (style.position === 'absolute' && style.width === '1px' && style.height === '1px') return true;
+  } catch {}
+  return false;
+};
+
+export function collectRowTexts(
+  doc: Document,
+  row: Element,
+): Array<{ text: string; visible: boolean; srOnly: boolean }> {
+  const isCollapsed = Boolean(doc.documentElement?.hasAttribute?.(ATTR_SIDEBAR_COLLAPSED));
+  const texts: Array<{ text: string; visible: boolean; srOnly: boolean }> = [];
+  const walker = doc.createTreeWalker(row, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const img =
+      node.nodeType === 1 && (node as Element).tagName === 'IMG' ? (node as HTMLImageElement) : null;
+    const imgBox = img?.getBoundingClientRect();
+    const imgWidth = imgBox?.width ?? 0;
+    const attrWidth = img ? Number(img.getAttribute('width')) : 0;
+    const isEmoji = Boolean(
+      img &&
+        img.alt &&
+        ((imgWidth > 0 && imgWidth <= 24) ||
+          (isCollapsed && imgWidth === 0 && (img.src?.includes('emoji') || (attrWidth > 0 && attrWidth <= 24)))),
+    );
+    if (node.nodeType !== 3 && !isEmoji) continue;
+    const text = isEmoji && img ? img.alt : (node.textContent?.trim() ?? '');
+    const host = isEmoji && img ? img : node.parentElement;
+    const box = host?.getBoundingClientRect();
+    if (text && box) {
+      texts.push({
+        text,
+        visible: box.width > 1 && box.height > 1,
+        srOnly: isCollapsed ? isSrOnlyElement(host, doc.defaultView) : false,
+      });
+    }
+  }
+  return texts;
+}
+
+export function extractChatSummary(doc: Document, row: Element): { name: string; preview: string } {
+  const parts = collectRowTexts(doc, row);
+  let texts = parts.filter((part) => part.visible).map((part) => part.text);
+  if (texts.length === 0 && doc.documentElement?.hasAttribute?.(ATTR_SIDEBAR_COLLAPSED)) {
+    texts = parts.filter((part) => !part.srOnly).map((part) => part.text);
+  }
+  const age = texts.lastIndexOf('·');
+  const preview = (age > 0 ? texts.slice(1, age) : texts.slice(1)).join(' ').replace(/\s+/g, ' ');
+  return { name: texts[0] ?? '', preview };
+}
 
 export function installNotifications(rt: Runtime, deps: NotificationsDeps): NotificationsHandle {
   const { win, doc, nav } = rt;
@@ -281,22 +342,8 @@ export function installNotifications(rt: Runtime, deps: NotificationsDeps): Noti
         : query(descriptor);
   }
 
-  const rowTexts = (row: Element): Array<{ text: string; visible: boolean }> => {
-    const texts: Array<{ text: string; visible: boolean }> = [];
-    const walker = doc.createTreeWalker(row, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const img = node instanceof HTMLImageElement ? node : null;
-      const isEmoji = Boolean(img && img.alt && img.getBoundingClientRect().width <= 24);
-      if (node.nodeType !== Node.TEXT_NODE && !isEmoji) continue;
-      const text = isEmoji && img ? img.alt : (node.textContent?.trim() ?? '');
-      const box = (isEmoji && img ? img : node.parentElement)?.getBoundingClientRect();
-      if (text && box) texts.push({ text, visible: box.width > 1 && box.height > 1 });
-    }
-    return texts;
-  };
-
   const isUnreadChat = (row: Element): boolean => {
-    const texts = rowTexts(row);
+    const texts = collectRowTexts(doc, row);
     const name = texts.findIndex((part) => part.visible);
     return name >= 0 && texts.slice(name + 1).some((part) => !part.visible);
   };
@@ -337,14 +384,7 @@ export function installNotifications(rt: Runtime, deps: NotificationsDeps): Noti
     return unread;
   };
 
-  const chatSummary = (row: HTMLAnchorElement): { name: string; preview: string } => {
-    const texts = rowTexts(row)
-      .filter((part) => part.visible)
-      .map((part) => part.text);
-    const age = texts.lastIndexOf('·');
-    const preview = (age > 0 ? texts.slice(1, age) : texts.slice(1)).join(' ').replace(/\s+/g, ' ');
-    return { name: texts[0] ?? '', preview };
-  };
+  const chatSummary = (row: HTMLAnchorElement): { name: string; preview: string } => extractChatSummary(doc, row);
 
   const notifyNewestChat = createFallbackNotifier({
     chatLinks: () => chatLinks(doc),

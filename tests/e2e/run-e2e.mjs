@@ -369,19 +369,65 @@ function buildSpecs(tempRoot) {
     },
     {
       name: 'sidebar-collapse',
-      args: [
-        '--probe', path.join(SPECS_DIR, 'sidebar-collapse.js'),
-        '--ready', 'chats',
-        '--delay', '0.5',
-        '--wait', '45',
-        '--window-size', '1200x800',
-      ],
+      setup(profileDir) {
+        this._profileDir = profileDir;
+        const stepsPath = path.join(tempRoot, 'sidebar-collapse.steps.json');
+        const steps = [
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'sidebar-collapse.js'),
+            ready: 'chats',
+            waitReload: true,
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'sidebar-collapse-after-reload.js'),
+            ready: 'chats',
+          },
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'sidebar-collapse-settings.js'),
+            ready: 'settings',
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'sidebar-collapse-verify-mode.js'),
+            ready: 'chats',
+          },
+        ];
+        fs.writeFileSync(stepsPath, JSON.stringify(steps, null, 2), 'utf8');
+        return stepsPath;
+      },
+      argsFor(stepsPath) {
+        return [
+          '--steps', stepsPath,
+          '--ready', 'chats',
+          '--delay', '0.5',
+          '--wait', '60',
+          '--window-size', '1200x800',
+        ];
+      },
       verify(report) {
-        const r = report.result;
-        if (!r || !r.ok) {
-          throw new Error(`sidebar-collapse failed: ${JSON.stringify(r)}`);
+        const steps = report.result?.steps;
+        if (!Array.isArray(steps) || steps.length !== 4) {
+          throw new Error(`sidebar-collapse expected 4 steps, got ${steps?.length}`);
         }
-        return `custom=${r.customWidth}px, rail=${r.railWidth}px, restored=${r.restoredWidth}px, nav=${r.switchedWhileCollapsed}`;
+        const s0 = steps[0].result;
+        const s1 = steps[1].result;
+        const s2 = steps[2].result;
+        const s3 = steps[3].result;
+        if (!s0?.ok || !s1?.ok || !s2?.ok || !s3?.ok) {
+          throw new Error(`sidebar-collapse step failed: ${JSON.stringify({ s0, s1, s2, s3 })}`);
+        }
+        if (s0.origin === s1.timeOrigin) {
+          throw new Error(`sidebar-collapse reload did not produce new timeOrigin (${s0.origin})`);
+        }
+        const settingsJsonPath = path.join(this._profileDir, 'settings.json');
+        const saved = JSON.parse(fs.readFileSync(settingsJsonPath, 'utf8'));
+        if (saved.sidebarCollapseMode !== 'peek' || saved.sidebarCollapsed !== true) {
+          throw new Error(`unexpected persisted settings.json: ${JSON.stringify(saved)}`);
+        }
+        return `custom=${s0.customWidth}px, rail=${s0.railWidth}px, restored=${s0.restoredWidth}px, reload=collapsed, settings=peek`;
       },
     },
   ];

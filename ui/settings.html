@@ -1955,6 +1955,7 @@
   }
   bindSegmented(document.getElementById('dark-mode-seg'), document.querySelector('select[data-pref="darkMode"]'));
   bindSegmented(document.getElementById('motion-seg'), document.querySelector('select[data-key="motion"]'));
+  bindSegmented(document.getElementById('sidebar-collapse-seg'), document.querySelector('select[data-key="sidebarCollapseMode"]'));
 
   function applyMotionDom(motion) {
     if (motion === 'on' || motion === 'off') {

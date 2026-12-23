@@ -409,6 +409,11 @@ html[data-fmess-chats][data-fmess-unread]::after {
 html[data-fmess-chats][data-fmess-sidebar-collapsed][data-fmess-unread]::after {
   display: none !important;
 }
+/* Teams provides its own top-band sidebar toggle button; hide the default header/floating toggle. */
+html[data-fmess-chats] #fmess-sidebar-toggle,
+html[data-fmess-chats] #fmess-sidebar-toggle-float {
+  display: none !important;
+}
 /* No band, bar or badge over the photo viewer, which has a title bar of
    its own; and no grey window showing at its edge. */
 html[data-fmess-media]::before,
@@ -425,6 +430,11 @@ html[data-fmess-chats][data-fmess-media] body {
 /* Chat list, as Teams' cluster: the "Chat" title row with its icons, a
    line, the filter pills, a line, then the chats. */
 html[data-fmess-chats] #fmess-account {
+  display: none !important;
+}
+/* Teams keeps the account avatar in the top-right band; don't duplicate it in the collapsed rail. */
+html[data-fmess-chats][data-fmess-sidebar-collapsed]:is([data-fmess-sidebar-mode="rail"], [data-fmess-sidebar-mode="peek"]) body [data-fmess-list] #fmess-account,
+html[data-fmess-chats][data-fmess-sidebar-collapsed]:is([data-fmess-sidebar-mode="rail"], [data-fmess-sidebar-mode="peek"]) body [data-fmess-list] [data-fmess-ui="list-header-wrap"]:has(#fmess-account) {
   display: none !important;
 }
 /* The title row: 60px and a line (Teams' 61), the title 32px in. */
@@ -858,6 +868,9 @@ html[data-fmess-chats] [role="main"] {
   overflow: hidden !important;
   box-shadow: var(--tm-shadow8) !important;
   background: var(--tm-card) !important;
+}
+html[data-fmess-chats][data-fmess-sidebar-collapsed]:is([data-fmess-sidebar-mode="hidden"], [data-fmess-sidebar-mode="peek"]) [role="main"] {
+  margin-left: 8px !important;
 }
 html[data-fmess-chats] [role="main"] [data-mw-file-dropzone] {
   background: var(--tm-card) !important;

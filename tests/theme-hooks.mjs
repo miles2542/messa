@@ -518,35 +518,10 @@ try {
     check('search-box: creates box once body appears', Boolean(h.doc.getElementById('fmess-search-box')));
   }
 
-  // 6. ITEM-25: sidebarCollapsed restores from sessionStorage even when localStorage is cleared,
-  //    falls back to localStorage, respects sessionStorage='0', and writes both on toggle.
+  // 6. sidebarCollapsed: theme hooks no longer duplicate boot storage; clicking
+  //    a theme's sidebar window button toggles the root attribute (or delegates
+  //    to deps.onToggleSidebar when provided).
   {
-    const hSession = createHarness({ session: { 'fmess.sidebarCollapsed': '1' }, local: {} });
-    check(
-      'sidebarCollapsed: restores from sessionStorage when localStorage is empty',
-      hSession.root.hasAttribute('data-fmess-sidebar-collapsed'),
-    );
-
-    const hLocal = createHarness({ session: {}, local: { 'fmess.sidebarCollapsed': '1' } });
-    check(
-      'sidebarCollapsed: falls back to localStorage and mirrors to sessionStorage',
-      hLocal.root.hasAttribute('data-fmess-sidebar-collapsed') &&
-        hLocal.sessionStore.getItem('fmess.sidebarCollapsed') === '1',
-      {
-        attr: hLocal.root.hasAttribute('data-fmess-sidebar-collapsed'),
-        session: hLocal.sessionStore.getItem('fmess.sidebarCollapsed'),
-      },
-    );
-
-    const hZero = createHarness({
-      session: { 'fmess.sidebarCollapsed': '0' },
-      local: { 'fmess.sidebarCollapsed': '1' },
-    });
-    check(
-      'sidebarCollapsed: sessionStorage "0" takes precedence over stale localStorage "1"',
-      !hZero.root.hasAttribute('data-fmess-sidebar-collapsed'),
-    );
-
     const hToggle = createHarness();
     hToggle.cssVars.set(hToggle.root, {
       '--fmess-window-buttons': 'sidebar 108 8 32',
@@ -561,27 +536,15 @@ try {
     };
     hToggle.win.dispatch('click', noopEvent);
     check(
-      'sidebarCollapsed: toggle ON sets attr and writes both sessionStorage and localStorage',
-      hToggle.root.hasAttribute('data-fmess-sidebar-collapsed') &&
-        hToggle.sessionStore.getItem('fmess.sidebarCollapsed') === '1' &&
-        hToggle.localStore.getItem('fmess.sidebarCollapsed') === '1',
-      {
-        attr: hToggle.root.hasAttribute('data-fmess-sidebar-collapsed'),
-        session: hToggle.sessionStore.getItem('fmess.sidebarCollapsed'),
-        local: hToggle.localStore.getItem('fmess.sidebarCollapsed'),
-      },
+      'sidebarCollapsed: fallback toggle ON sets root attr',
+      hToggle.root.hasAttribute('data-fmess-sidebar-collapsed'),
+      { attr: hToggle.root.hasAttribute('data-fmess-sidebar-collapsed') },
     );
     hToggle.win.dispatch('click', noopEvent);
     check(
-      'sidebarCollapsed: toggle OFF removes attr and writes "0" to both storages',
-      !hToggle.root.hasAttribute('data-fmess-sidebar-collapsed') &&
-        hToggle.sessionStore.getItem('fmess.sidebarCollapsed') === '0' &&
-        hToggle.localStore.getItem('fmess.sidebarCollapsed') === '0',
-      {
-        attr: hToggle.root.hasAttribute('data-fmess-sidebar-collapsed'),
-        session: hToggle.sessionStore.getItem('fmess.sidebarCollapsed'),
-        local: hToggle.localStore.getItem('fmess.sidebarCollapsed'),
-      },
+      'sidebarCollapsed: fallback toggle OFF removes root attr',
+      !hToggle.root.hasAttribute('data-fmess-sidebar-collapsed'),
+      { attr: hToggle.root.hasAttribute('data-fmess-sidebar-collapsed') },
     );
   }
 } finally {
