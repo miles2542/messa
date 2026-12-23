@@ -76,6 +76,10 @@ pub struct Settings {
     /// Whether the left chat list is currently collapsed (persisted by the page
     /// via `set_sidebar_collapsed`, not edited in the Settings window).
     pub sidebar_collapsed: bool,
+    /// User-customized keyboard shortcut overrides (`action-id` -> canonical chord,
+    /// or `""` when explicitly unbound). Empty means all defaults.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub shortcut_bindings: BTreeMap<String, String>,
 }
 
 /// In CSS pixels. Set by the page (set_pane_widths), not the Settings window.
@@ -118,6 +122,36 @@ pub enum PinnedChatsResponse {
 const MAX_PINNED_CHATS: usize = 50;
 const MAX_PINNED_ORDER: usize = 100;
 const MAX_PINNED_ACCOUNTS: usize = 10;
+const MAX_SHORTCUT_BINDINGS: usize = 64;
+
+fn valid_shortcut_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 40
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn valid_shortcut_chord(chord: &str) -> bool {
+    chord.len() <= 64
+        && chord
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'_'))
+}
+
+fn sanitize_shortcut_bindings(bindings: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for (id, chord) in bindings {
+        if out.len() >= MAX_SHORTCUT_BINDINGS {
+            break;
+        }
+        let chord = chord.trim().to_string();
+        if valid_shortcut_id(&id) && valid_shortcut_chord(&chord) {
+            out.insert(id, chord);
+        }
+    }
+    out
+}
 
 fn valid_numeric_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 32 && value.bytes().all(|b| b.is_ascii_digit())
@@ -244,6 +278,7 @@ impl Default for Settings {
             motion: None,
             sidebar_collapse_mode: None,
             sidebar_collapsed: false,
+            shortcut_bindings: BTreeMap::new(),
         }
     }
 }
@@ -399,6 +434,7 @@ pub fn update_settings<R: Runtime>(
             std::mem::take(&mut current.pinned_chats),
             current.custom_icon,
             current.sidebar_collapsed,
+            std::mem::take(&mut current.shortcut_bindings),
         );
         *current = settings;
         current.sidebar_collapse_mode =
@@ -409,6 +445,7 @@ pub fn update_settings<R: Runtime>(
             current.pinned_chats,
             current.custom_icon,
             current.sidebar_collapsed,
+            current.shortcut_bindings,
         ) = kept;
     })?;
 
@@ -529,6 +566,28 @@ pub fn set_sidebar_collapsed<R: Runtime>(
     change(&app, |settings| settings.sidebar_collapsed = collapsed)?;
     bump_generation();
     Ok(())
+}
+
+/// Called by inject.js when the user rebinds or resets keyboard shortcuts.
+#[tauri::command]
+pub fn set_shortcut_bindings<R: Runtime>(
+    app: AppHandle<R>,
+    bindings: BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, String> {
+    let sanitized = sanitize_shortcut_bindings(bindings);
+    if current(&app).shortcut_bindings == sanitized {
+        return Ok(sanitized);
+    }
+    change(&app, |settings| {
+        settings.shortcut_bindings = sanitized.clone()
+    })?;
+    bump_generation();
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let json = serde_json::json!({ "shortcutBindings": sanitized }).to_string();
+        let _ = window.eval(format!("window.__fmessApplySettings?.({json});"));
+    }
+    notify_settings_window(&app);
+    Ok(sanitized)
 }
 
 /// Returns local pinned-chat overrides for the currently logged-in account only,
@@ -694,6 +753,7 @@ pub fn page_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> Str
         "motion": settings.motion,
         "sidebarCollapseMode": settings.sidebar_collapse_mode,
         "sidebarCollapsed": settings.sidebar_collapsed,
+        "shortcutBindings": settings.shortcut_bindings,
     })
     .to_string()
 }
@@ -713,6 +773,7 @@ pub fn popup_page_settings(settings: &Settings) -> String {
         "motion": settings.motion,
         "sidebarCollapseMode": settings.sidebar_collapse_mode,
         "sidebarCollapsed": settings.sidebar_collapsed,
+        "shortcutBindings": settings.shortcut_bindings,
     })
     .to_string()
 }
@@ -750,6 +811,12 @@ fn build_settings_patch_json(
         patch.insert(
             "sidebarCollapsed".into(),
             serde_json::json!(next.sidebar_collapsed),
+        );
+    }
+    if next.shortcut_bindings != previous.shortcut_bindings {
+        patch.insert(
+            "shortcutBindings".into(),
+            serde_json::json!(next.shortcut_bindings),
         );
     }
     if language_changed {
@@ -1245,5 +1312,21 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&delta).unwrap(),
             serde_json::json!({ "sidebarCollapsed": true })
         );
+    }
+
+    #[test]
+    fn sanitizes_shortcut_bindings() {
+        let mut raw = BTreeMap::new();
+        raw.insert("focus-composer".into(), "Ctrl+KeyL".into());
+        raw.insert("mute-chat".into(), "".into());
+        raw.insert("INVALID_ID".into(), "Ctrl+KeyK".into());
+        raw.insert("search".into(), "Ctrl+KeyK; alert(1)".into());
+        let cleaned = sanitize_shortcut_bindings(raw);
+        assert_eq!(cleaned.len(), 2);
+        assert_eq!(
+            cleaned.get("focus-composer").map(String::as_str),
+            Some("Ctrl+KeyL")
+        );
+        assert_eq!(cleaned.get("mute-chat").map(String::as_str), Some(""));
     }
 }

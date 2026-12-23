@@ -25,6 +25,7 @@ export interface FMessSettings {
   theme?: FMessThemeConfig | null;
   font?: string | null;
   fontFaces?: FMessFontFace[];
+  shortcutBindings?: Record<string, string>;
 }
 
 export interface FMessListenerLogEntry {

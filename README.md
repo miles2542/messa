@@ -23,15 +23,27 @@ Messa wraps `https://www.facebook.com/messages/` in a dedicated Windows WebView2
 
 ## Keyboard shortcuts
 
+Press `Ctrl+/` anytime in Messa to view every shortcut or click any shortcut to rebind it. Hold `Ctrl` briefly to see `1`–`9` badges on your top chats.
+
 | Shortcut | Action |
 |---|---|
+| `Ctrl+/` | Show keyboard shortcuts |
+| `Ctrl+L` | Jump to message box |
 | `Ctrl+K` | Search chats |
+| `Ctrl+F` | Search in current chat |
 | `Ctrl+N` | New message |
 | `Ctrl+1` … `Ctrl+9` | Open the 1st … 9th chat |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch recent chats (most recently used) |
-| `Ctrl+Shift+]` / `Ctrl+Shift+[` | Next / previous chat in list |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch recent chats |
+| `Alt+Down` / `Alt+Up` | Next / previous chat in list |
+| `Alt+Shift+Down` / `Alt+Shift+Up` | Next / previous unread chat |
 | `Ctrl+Shift+H` | Back to the chat list |
-| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / actual size |
+| `Ctrl+Alt+B` | Toggle chat details |
+| `Ctrl+Alt+M` | Mute current chat |
+| `Ctrl+Alt+V` / `A` / `S` / `G` / `E` | Voice clip / attach file / stickers / GIFs / emoji |
+| `Ctrl+Shift+A` | Open account menu |
+| `Ctrl+Shift+X` | Toggle Redact Mode |
+| `Ctrl+Shift+M` | Toggle notification sounds |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset (or zoom photo in viewer) |
 | `Ctrl+,` | Settings |
 
 ## Privacy

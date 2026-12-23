@@ -20,12 +20,15 @@ export interface AccountDeps {
   onChatsPage: () => boolean;
   setAccountName: (name: string) => void;
   quickToggles?: QuickToggleBridge;
+  onOpenShortcuts?: () => void;
+  getShortcutLabel?: (id: 'open-settings' | 'shortcut-modal') => string;
 }
 
 export interface AccountHandle {
   currentAccount: () => AccountInfo | null;
   syncButton: (force?: boolean) => void;
   openMenuAt: (x: number, y: number, anchor?: HTMLElement | null) => void;
+  toggleMenuFromKeyboard: () => void;
   closeMenu: () => void;
 }
 
@@ -659,7 +662,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     settingsBody.append(settingsTitle, settingsSub);
     const kbd = doc.createElement('span');
     kbd.className = 'mm-kbd';
-    kbd.textContent = 'Ctrl+,';
+    kbd.textContent = deps.getShortcutLabel?.('open-settings') || 'Ctrl+,';
     settingsBtn.append(settingsBody, kbd);
     settingsBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -667,6 +670,32 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       rt.invoke('menu_shortcut', { id: 'settings' }).catch(() => {});
     });
     menuEl.append(settingsBtn);
+
+    if (deps.onOpenShortcuts) {
+      const shortcutsBtn = doc.createElement('button');
+      shortcutsBtn.type = 'button';
+      shortcutsBtn.className = 'mm-item';
+      shortcutsBtn.setAttribute('role', 'menuitem');
+      shortcutsBtn.insertAdjacentHTML(
+        'beforeend',
+        '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" style="flex:none;color:var(--mm-muted)">' +
+          '<rect x="1.5" y="3.5" width="13" height="9" rx="2" stroke="currentColor" stroke-width="1.4"/>' +
+          '<path d="M4.2 6.5h1.2M7.4 6.5h1.2M10.6 6.5h1.2M4.8 9.5h6.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+      );
+      const shortcutsLabel = doc.createElement('span');
+      shortcutsLabel.className = 'mm-item-body';
+      shortcutsLabel.textContent = rt.say('Keyboard shortcuts', 'Phím tắt');
+      const shortcutsKbd = doc.createElement('span');
+      shortcutsKbd.className = 'mm-kbd';
+      shortcutsKbd.textContent = deps.getShortcutLabel?.('shortcut-modal') || 'Ctrl+/';
+      shortcutsBtn.append(shortcutsLabel, shortcutsKbd);
+      shortcutsBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeMenu(false);
+        deps.onOpenShortcuts?.();
+      });
+      menuEl.append(shortcutsBtn);
+    }
 
     const logoutBtn = doc.createElement('button');
     logoutBtn.type = 'button';
@@ -831,7 +860,21 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
   // when React reuses the [role="menu"] container.
   if (!win.opener) installThreeDotMenuEntry(rt);
 
-  return { currentAccount, syncButton, openMenuAt, closeMenu: () => closeMenu(false) };
+  const toggleMenuFromKeyboard = (): void => {
+    if (menuOpen) {
+      closeMenu(true);
+      return;
+    }
+    const el = cachedButton?.isConnected ? cachedButton : doc.getElementById(ID_ACCOUNT);
+    if (el) {
+      const box = el.getBoundingClientRect();
+      openMenuAt(box.left, box.bottom + 6, el, true);
+      return;
+    }
+    openMenuAt(16, 56, null, true);
+  };
+
+  return { currentAccount, syncButton, openMenuAt, toggleMenuFromKeyboard, closeMenu: () => closeMenu(false) };
 }
 
 function isTopLeftChatsMenu(menu: Element, doc: Document): boolean {

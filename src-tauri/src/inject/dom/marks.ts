@@ -22,6 +22,18 @@ import {
 // outer circle path, so match into the inner X subpath for record-cancel.
 const RECORD_CANCEL = 'M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zm2.78 4.72';
 
+const CORE_COMPOSER_ICONS: ReadonlyArray<readonly [string, UiMark]> = [
+  ['M102 926.75 102 929', 'voice-clip'],
+  ['M8 .5A3.5 3.5 0 0 0 4.5 4', 'voice-clip'],
+  ['M7 4.25a1.25 1.25 0 1 1-2.5 0', 'attach'],
+  ['M99.825 918.322', 'attach'],
+  ['M8.305 1h-.61c-1.368', 'sticker'],
+  ['M106.617 923.049', 'sticker'],
+  ['M7.695 1h.61c1.367', 'gif'],
+  ['M460.25 1079a', 'gif'],
+  ['M210.5,405 C209.121', 'emoji'],
+];
+
 const THEME_UI_MARKS: ReadonlySet<string> = new Set<string>(UI_MARKS.theme);
 
 const readPlaceholder = (el: Element | null): string =>
@@ -113,12 +125,19 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
     markOwned(composer.previousElementSibling, 'composer-bar');
     const buttons: ComposerButtonDescriptor[] = [];
     const recordCancelButtons = new Set<Element>();
+    const coreIconButtons = new Set<Element>();
     for (const button of composer.querySelectorAll('[role="button"]')) {
       const path = button.querySelector('svg path')?.getAttribute('d') ?? '';
       buttons.push({ el: button, path });
       if (path.startsWith(RECORD_CANCEL)) {
         recordCancelButtons.add(button);
         markOwned(button, 'record-cancel');
+        continue;
+      }
+      const coreIcon = CORE_COMPOSER_ICONS.find(([start]) => path.startsWith(start))?.[1];
+      if (coreIcon) {
+        coreIconButtons.add(button);
+        markOwned(button, coreIcon);
       }
     }
     if (themeActive) {
@@ -126,6 +145,7 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
         buttons,
         isRecording: recordCancelButtons.size > 0,
         isRecordCancel: (button) => recordCancelButtons.has(button),
+        isCoreIcon: (button) => coreIconButtons.has(button),
         win,
         record: markOwned,
       });
@@ -444,6 +464,7 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
         let header: Element = info;
         while (header.parentElement && !header.parentElement.contains(log)) header = header.parentElement;
         markAttr(header, 'chat-header', win);
+        markAttr(info, 'info', win);
         if (themeActive) markThemeHeader(header, info, win);
       }
     }
