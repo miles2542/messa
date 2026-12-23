@@ -2203,7 +2203,7 @@ dependencies = [
 
 [[package]]
 name = "messa"
-version = "26.12.1"
+version = "26.12.2"
 dependencies = [
  "base64 0.21.7",
  "cssparser",
