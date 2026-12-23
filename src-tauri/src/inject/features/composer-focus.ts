@@ -28,10 +28,16 @@ export function hasBlockingOverlay(doc: Document): boolean {
   if (doc.querySelector('#fmess-shortcut-modal[data-open="1"]')) return true;
   if (doc.getElementById(ID_PINNED_FALLBACK_MENU)) return true;
   const overlays = doc.querySelectorAll(
-    `[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [${ATTR_UI}="search-card"]`,
+    `[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [${ATTR_UI}="search-card"], [${ATTR_UI}="edit-composer"]`,
   );
   for (const el of overlays) {
-    if (el.closest?.('#fmess-shortcut-modal[data-open="0"]')) continue;
+    if (
+      el.closest?.(
+        '#fmess-account-menu[data-open="0"], #fmess-shortcut-modal[data-open="0"], #fmess-mru-switcher[data-open="0"]',
+      )
+    ) {
+      continue;
+    }
     if (isVisible(el)) return true;
   }
   return false;
@@ -103,6 +109,11 @@ export function installComposerFocus(rt: Runtime, deps: ComposerFocusDeps): Comp
     scheduleRefocus();
   };
 
+  const onWindowBlur = (): void => {
+    composing = false;
+    cancelPending();
+  };
+
   const onVisibilityChange = (): void => {
     if (doc.hidden) {
       cancelPending();
@@ -121,6 +132,7 @@ export function installComposerFocus(rt: Runtime, deps: ComposerFocusDeps): Comp
   };
 
   win.addEventListener('focus', onWindowFocus);
+  win.addEventListener('blur', onWindowBlur);
   doc.addEventListener('visibilitychange', onVisibilityChange);
   win.addEventListener('pointerdown', cancelPending, true);
   win.addEventListener('mousedown', cancelPending, true);
@@ -133,6 +145,7 @@ export function installComposerFocus(rt: Runtime, deps: ComposerFocusDeps): Comp
     dispose() {
       cancelPending();
       win.removeEventListener('focus', onWindowFocus);
+      win.removeEventListener('blur', onWindowBlur);
       doc.removeEventListener('visibilitychange', onVisibilityChange);
       win.removeEventListener('pointerdown', cancelPending, true);
       win.removeEventListener('mousedown', cancelPending, true);

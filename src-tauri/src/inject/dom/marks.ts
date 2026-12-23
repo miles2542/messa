@@ -34,6 +34,12 @@ const CORE_COMPOSER_ICONS: ReadonlyArray<readonly [string, UiMark]> = [
   ['M210.5,405 C209.121', 'emoji'],
 ];
 
+const CORE_DETAILS_ICONS: ReadonlyArray<readonly [string, UiMark]> = [
+  ['M7.5 1a6.5 6.5 0 1 0 3.835 11.749', 'details-search'],
+  ['M2.5 6a5.5 5.5 0 0 1 11 0v2.053', 'details-mute'],
+  ['M2.5 6c0-.322.028-.637.081-.943', 'details-mute'],
+];
+
 const THEME_UI_MARKS: ReadonlySet<string> = new Set<string>(UI_MARKS.theme);
 
 const readPlaceholder = (el: Element | null): string =>
@@ -86,6 +92,7 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
   let markedListMenuList: Element | null = null;
   let ownedComposerMarks = new Set<Element>();
   let ownedEditMarks = new Set<Element>();
+  let ownedDetailsMarks = new Set<Element>();
   let observedComposer: Element | null = null;
   let observedComposerBar: Element | null = null;
   let observedComposerParent: Element | null = null;
@@ -418,6 +425,23 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
       }
     }
     markAttr(details, 'details', win);
+    if (details) {
+      const nextDetailsMarks = new Set<Element>();
+      for (const button of details.querySelectorAll('[role="button"]')) {
+        const path = button.querySelector('svg path')?.getAttribute('d') ?? '';
+        if (!path) continue;
+        const icon = CORE_DETAILS_ICONS.find(([start]) => path.startsWith(start))?.[1];
+        if (icon) {
+          nextDetailsMarks.add(button);
+          markAttr(button, icon, win);
+        }
+      }
+      releaseUnowned(ownedDetailsMarks, nextDetailsMarks);
+      ownedDetailsMarks = nextDetailsMarks;
+    } else if (ownedDetailsMarks.size) {
+      releaseUnowned(ownedDetailsMarks, new Set());
+      ownedDetailsMarks = new Set();
+    }
     if (list) {
       let listHeader: Element | null = list.querySelector(`#${ID_ACCOUNT}`)?.parentElement ?? null;
       if (!listHeader) {

@@ -30,11 +30,13 @@ const UI_MARK_TO_ACTION: Readonly<Record<string, ShortcutActionId>> = {
   info: 'toggle-info',
 };
 
-const isDarkMode = (doc: Document, win: Window): boolean =>
-  doc.documentElement.hasAttribute(ATTR_DARK) ||
-  doc.documentElement.classList?.contains('__fb-dark-mode') === true ||
-  Boolean(win.__fmessDark) ||
-  win.matchMedia?.('(prefers-color-scheme: dark)').matches === true;
+const isDarkMode = (doc: Document, win: Window): boolean => {
+  if (doc.documentElement.hasAttribute(ATTR_DARK)) return true;
+  if (doc.documentElement.classList?.contains('__fb-dark-mode')) return true;
+  if (doc.documentElement.classList?.contains('__fb-light-mode')) return false;
+  if (typeof win.__fmessDark === 'boolean') return win.__fmessDark;
+  return win.matchMedia?.('(prefers-color-scheme: dark)').matches === true;
+};
 
 export function installShortcutHints(
   rt: Runtime,
@@ -102,19 +104,22 @@ export function installShortcutHints(
       transition: opacity 125ms var(--hb-ease), transform 125ms var(--hb-ease);
     }
     [${ATTR_UI}="tooltip-kbd"] {
+      position: fixed;
+      z-index: 2147483645;
       display: inline-flex;
       align-items: center;
-      margin-left: 7px;
-      padding: 1px 5px;
-      border-radius: 4px;
-      background: rgba(255, 255, 255, 0.16);
-      color: inherit;
-      opacity: 0.92;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: rgba(15, 23, 42, 0.92);
+      color: #f8fafc;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
       font-size: 11px;
       font-weight: 550;
       font-variant-numeric: tabular-nums;
       line-height: 1.3;
-      vertical-align: baseline;
+      white-space: nowrap;
       pointer-events: none;
     }
     html[data-fmess-motion="off"] #${ID_BADGE_LAYER} .fmess-jump-badge {
@@ -182,7 +187,16 @@ export function installShortcutHints(
     const frag = doc.createDocumentFragment();
     links.forEach((link, idx) => {
       const rect = link.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0 || rect.bottom < 0 || rect.top > win.innerHeight) return;
+      if (
+        rect.width <= 0 ||
+        rect.height <= 0 ||
+        rect.bottom < 0 ||
+        rect.top > win.innerHeight ||
+        rect.right <= 0 ||
+        rect.left >= win.innerWidth
+      ) {
+        return;
+      }
       const badge = doc.createElement('span');
       badge.className = 'fmess-jump-badge';
       const linkKey = extractThreadKey(link.href || link.getAttribute('href') || '');
@@ -230,11 +244,15 @@ export function installShortcutHints(
   win.addEventListener('keyup', onKeyUp, true);
   win.addEventListener('blur', hideBadges);
   win.addEventListener('mousedown', hideBadges, true);
+  win.addEventListener('scroll', hideBadges, true);
+  win.addEventListener('wheel', hideBadges, { capture: true, passive: true });
   doc.addEventListener('visibilitychange', onVisibilityChange);
 
   // --- 2. Hover tooltip shortcut hints ---
   let hoveredAction: ShortcutActionId | null = null;
   let tooltipRaf = 0;
+  let tooltipChip: HTMLElement | null = null;
+  let observerConnected = false;
 
   const actionForElement = (el: Element | null): ShortcutActionId | null => {
     if (!el) return null;
@@ -246,9 +264,8 @@ export function installShortcutHints(
   };
 
   const clearInjectedTooltips = (): void => {
-    for (const chip of doc.querySelectorAll(`[${ATTR_UI}="tooltip-kbd"]`)) {
-      chip.remove();
-    }
+    tooltipChip?.remove();
+    tooltipChip = null;
   };
 
   const syncAccountTitle = (): void => {
@@ -272,25 +289,55 @@ export function installShortcutHints(
     }
     const tooltips = [...doc.querySelectorAll<HTMLElement>('[role="tooltip"]')].filter(isVisible);
     const tip = tooltips.at(-1);
-    if (!tip) return;
-    // Pick the innermost text container so the chip sits inline next to Messenger's tooltip text.
-    const existing = tip.querySelector<HTMLElement>(`[${ATTR_UI}="tooltip-kbd"]`);
-    if (existing) {
-      if (existing.textContent !== chord) existing.textContent = chord;
+    if (!tip) {
+      clearInjectedTooltips();
       return;
     }
-    const host =
-      [...tip.querySelectorAll<HTMLElement>('span')].find((s) => s.childElementCount === 0 && s.textContent?.trim()) ??
-      tip;
-    const chip = doc.createElement('span');
-    chip.setAttribute(ATTR_UI, 'tooltip-kbd');
-    chip.textContent = chord;
-    host.append(chip);
+    if (!tooltipChip?.isConnected) {
+      tooltipChip = doc.createElement('span');
+      tooltipChip.setAttribute(ATTR_UI, 'tooltip-kbd');
+      tooltipChip.setAttribute('aria-hidden', 'true');
+      (doc.body || doc.documentElement).append(tooltipChip);
+    }
+    if (tooltipChip.textContent !== chord) tooltipChip.textContent = chord;
+    const rect = tip.getBoundingClientRect();
+    const chipRect = tooltipChip.getBoundingClientRect();
+    const chipW = chipRect.width || 64;
+    const chipH = chipRect.height || 20;
+    const margin = 6;
+    const left =
+      rect.right + margin + chipW <= win.innerWidth - 4
+        ? Math.round(rect.right + margin)
+        : Math.max(4, Math.round(rect.left - margin - chipW));
+    const top = Math.max(4, Math.min(win.innerHeight - chipH - 4, Math.round(rect.top + (rect.height - chipH) / 2)));
+    tooltipChip.style.left = `${left}px`;
+    tooltipChip.style.top = `${top}px`;
   };
 
   const scheduleTooltipSync = (): void => {
     if (!hoveredAction || tooltipRaf) return;
     tooltipRaf = rt.requestAnimationFrame(syncTooltip);
+  };
+
+  const tooltipObserver =
+    typeof MutationObserver === 'function'
+      ? new MutationObserver(() => {
+          if (hoveredAction && hoveredAction !== 'account-menu') scheduleTooltipSync();
+        })
+      : null;
+
+  const connectTooltipObserver = (): void => {
+    if (!tooltipObserver || observerConnected) return;
+    const target = doc.body || doc.documentElement;
+    if (!target) return;
+    tooltipObserver.observe(target, { childList: true, subtree: true });
+    observerConnected = true;
+  };
+
+  const disconnectTooltipObserver = (): void => {
+    if (!tooltipObserver || !observerConnected) return;
+    tooltipObserver.disconnect();
+    observerConnected = false;
   };
 
   const onPointerOver = (event: PointerEvent): void => {
@@ -301,9 +348,13 @@ export function installShortcutHints(
     hoveredAction = next;
     clearInjectedTooltips();
     if (hoveredAction === 'account-menu') {
+      disconnectTooltipObserver();
       syncAccountTitle();
     } else if (hoveredAction) {
+      connectTooltipObserver();
       scheduleTooltipSync();
+    } else {
+      disconnectTooltipObserver();
     }
   };
 
@@ -312,22 +363,11 @@ export function installShortcutHints(
     const related = event.relatedTarget instanceof Element ? event.relatedTarget : null;
     if (actionForElement(related) === hoveredAction) return;
     hoveredAction = null;
+    disconnectTooltipObserver();
     clearInjectedTooltips();
   };
 
-  const tooltipObserver =
-    typeof MutationObserver === 'function'
-      ? new MutationObserver(() => {
-          if (hoveredAction && hoveredAction !== 'account-menu') scheduleTooltipSync();
-        })
-      : null;
-
   rt.withRoot(() => {
-    if (doc.body && tooltipObserver) {
-      tooltipObserver.observe(doc.body, { childList: true, subtree: true });
-    } else if (tooltipObserver) {
-      tooltipObserver.observe(doc.documentElement, { childList: true, subtree: true });
-    }
     syncAccountTitle();
   });
 
@@ -335,7 +375,7 @@ export function installShortcutHints(
   doc.addEventListener('pointerout', onPointerOut, true);
   const unsubscribe = store.subscribe(() => {
     syncAccountTitle();
-    if (hoveredAction) scheduleTooltipSync();
+    if (hoveredAction && hoveredAction !== 'account-menu') scheduleTooltipSync();
   });
 
   return {
@@ -344,11 +384,13 @@ export function installShortcutHints(
       hideBadges();
       clearInjectedTooltips();
       if (tooltipRaf) rt.cancelAnimationFrame(tooltipRaf);
-      tooltipObserver?.disconnect();
+      disconnectTooltipObserver();
       win.removeEventListener('keydown', onKeyDown, true);
       win.removeEventListener('keyup', onKeyUp, true);
       win.removeEventListener('blur', hideBadges);
       win.removeEventListener('mousedown', hideBadges, true);
+      win.removeEventListener('scroll', hideBadges, true);
+      win.removeEventListener('wheel', hideBadges, true);
       doc.removeEventListener('visibilitychange', onVisibilityChange);
       doc.removeEventListener('pointerover', onPointerOver, true);
       doc.removeEventListener('pointerout', onPointerOut, true);

@@ -8,6 +8,7 @@ import {
   eventToChord,
   formatChordKeys,
   isBindableChord,
+  isReservedChord,
   type ShortcutActionId,
   type ShortcutBindingStore,
   type ShortcutDef,
@@ -26,10 +27,13 @@ export interface ShortcutModalHandle {
   dispose: () => void;
 }
 
-const isDarkMode = (doc: Document, win: Window): boolean =>
-  doc.documentElement.hasAttribute(ATTR_DARK) ||
-  Boolean(win.__fmessDark) ||
-  win.matchMedia?.('(prefers-color-scheme: dark)').matches === true;
+const isDarkMode = (doc: Document, win: Window): boolean => {
+  if (doc.documentElement.hasAttribute(ATTR_DARK)) return true;
+  if (doc.documentElement.classList?.contains('__fb-dark-mode')) return true;
+  if (doc.documentElement.classList?.contains('__fb-light-mode')) return false;
+  if (typeof win.__fmessDark === 'boolean') return win.__fmessDark;
+  return win.matchMedia?.('(prefers-color-scheme: dark)').matches === true;
+};
 
 const isReducedMotion = (doc: Document, win: Window): boolean => {
   const pref = doc.documentElement.getAttribute('data-fmess-motion');
@@ -407,6 +411,7 @@ export function createShortcutModal(rt: Runtime, store: ShortcutBindingStore): S
     if (!modalEl) return;
     modalEl.dataset.dark = isDarkMode(doc, win) ? '1' : '0';
     const focusedAction = (doc.activeElement as HTMLElement | null)?.dataset?.shortcutAction ?? null;
+    const prevScrollTop = modalEl.querySelector<HTMLElement>('.sm-body')?.scrollTop ?? 0;
 
     const card = doc.createElement('div');
     card.className = 'sm-card';
@@ -560,6 +565,7 @@ export function createShortcutModal(rt: Runtime, store: ShortcutBindingStore): S
 
     card.append(body);
     modalEl.replaceChildren(card);
+    if (prevScrollTop > 0) body.scrollTop = prevScrollTop;
 
     if (focusedAction) {
       modalEl.querySelector<HTMLElement>(`[data-shortcut-action="${focusedAction}"]`)?.focus();
@@ -645,6 +651,18 @@ export function createShortcutModal(rt: Runtime, store: ShortcutBindingStore): S
 
       const chord = eventToChord(event);
       if (!chord) return; // Bare modifier held down
+
+      if (isReservedChord(chord)) {
+        setStatus(
+          rt.say(
+            'That shortcut is reserved by Windows or text editing.',
+            'Phím tắt này được dành riêng cho Windows hoặc soạn thảo văn bản.',
+          ),
+          'danger',
+        );
+        shakeElement(modalEl?.querySelector<HTMLElement>(`[data-shortcut-action="${recordingId}"]`) ?? null);
+        return;
+      }
 
       if (!isBindableChord(chord)) {
         setStatus(

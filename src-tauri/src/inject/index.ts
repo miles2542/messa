@@ -6,7 +6,7 @@ import { createSurfaceTracker } from './dom/surfaces.ts';
 import { installAccount } from './facebook/account.ts';
 import { installFacebookModules, type MessageNotificationMeta } from './facebook/modules.ts';
 import { createSoundController, installMessengerPrefs } from './facebook/prefs.ts';
-import { installComposerFocus } from './features/composer-focus.ts';
+import { hasBlockingOverlay, installComposerFocus } from './features/composer-focus.ts';
 import { installContextMenu } from './features/contextmenu.ts';
 import { installDownloads } from './features/downloads.ts';
 import { createMruSwitcher } from './features/mru-switcher.ts';
@@ -218,7 +218,9 @@ function boot(): void {
     onChatsPage: routes.onChatsPage,
     onScheduleSearchSync: marker.scheduleSearchSync,
     onBeforeCollapse: () => panes.cancelDrag('list'),
+    getToggleShortcutLabel: () => formatChordInline(shortcutStore.getChord('toggle-sidebar')),
   });
+  shortcutStore.subscribe(() => sidebar.syncUi());
   syncSidebarUi = sidebar.syncUi;
   onSidebarRouteChange = sidebar.onRouteChange;
 
@@ -247,15 +249,7 @@ function boot(): void {
       mruSwitcher.syncPrivacy();
     }
     if (rt.win.__fmessSettings) rt.win.__fmessSettings[key] = value;
-    rt.invoke('get_settings')
-      .then((view: any) => {
-        const { launchAtLogin, messenger, lang: _lang, ...rest } = view;
-        return rt.invoke('update_settings', {
-          settings: { ...rest, [key]: value },
-          launchAtLogin: Boolean(launchAtLogin),
-        });
-      })
-      .catch(() => {});
+    rt.invoke('set_privacy_toggle', { key, value }).catch(() => {});
   };
 
   const shortcuts = installShortcuts(rt, {
@@ -285,10 +279,11 @@ function boot(): void {
   installShortcutHints(rt, shortcutStore, {
     onChatsPage: routes.onChatsPage,
     isOverlayActive: () =>
+      rt.doc.hidden ||
       viewer.isViewerOpen() ||
       shortcutModal.isOpen() ||
       mruSwitcher.isActive() ||
-      Boolean(rt.doc.querySelector('#fmess-account-menu[data-open="1"]')),
+      hasBlockingOverlay(rt.doc),
   });
 
   // 12. Notifications & fallback notifier
@@ -340,7 +335,7 @@ function boot(): void {
       getSoundsOn: () => prefs.getPrefs()?.soundsOn,
       setSetting: setPrivacySetting,
       setSoundsOn(value) {
-        rt.invoke('set_messenger_pref', { name: 'soundsOn', value }).catch(() => {});
+        void rt.win.__fmessSetMessengerPref?.('soundsOn', value);
       },
     },
   });

@@ -1,8 +1,14 @@
 import { chatLinks, fieldWithCursor, findComposerTextbox, isVisible } from '../dom/queries.ts';
 import type { Runtime } from '../runtime.ts';
 import { ATTR_UI, ATTR_UNREAD } from '../theme/contract.ts';
+import { hasBlockingOverlay } from './composer-focus.ts';
 import { extractThreadKey } from './mru-switcher.ts';
-import { createShortcutStore, type ShortcutActionId, type ShortcutBindingStore } from './shortcut-registry.ts';
+import {
+  createShortcutStore,
+  eventToChord,
+  type ShortcutActionId,
+  type ShortcutBindingStore,
+} from './shortcut-registry.ts';
 
 export type ComposerActionMark = 'voice-clip' | 'attach' | 'sticker' | 'gif' | 'emoji';
 
@@ -57,54 +63,10 @@ const COMPOSER_ACTION_MARK: Partial<Record<ShortcutActionId, ComposerActionMark>
   'emoji-picker': 'emoji',
 };
 
-/**
- * Language-agnostically locates Messenger's Search or Mute quick-action button
- * inside the right-hand Details pane (`[data-fmess-ui="details"]`).
- */
-export function findDetailsActionButton(
-  details: Element | null | undefined,
-  kind: 'search' | 'mute',
-): HTMLElement | null {
-  if (!details) return null;
-  const buttons = [...details.querySelectorAll<HTMLElement>('[role="button"]')].filter(isVisible);
-  if (!buttons.length) return null;
-
-  // Group compact top quick-action icon buttons (Profile / Mute / Search) by shared vertical band.
-  const detailsTop = details.getBoundingClientRect().top;
-  const quickIcons = buttons.filter((btn) => {
-    const r = btn.getBoundingClientRect();
-    return (
-      btn.querySelector('svg') !== null &&
-      r.width >= 28 &&
-      r.width <= 72 &&
-      r.height >= 28 &&
-      r.height <= 72 &&
-      r.top - detailsTop < 360
-    );
-  });
-
-  // Find the first horizontal row of >= 2 quick-action buttons.
-  const rows: HTMLElement[][] = [];
-  for (const btn of quickIcons) {
-    const top = btn.getBoundingClientRect().top;
-    const row = rows.find((group) => Math.abs(group[0]!.getBoundingClientRect().top - top) < 16);
-    if (row) row.push(btn);
-    else rows.push([btn]);
-  }
-  const actionRow = rows.find((group) => group.length >= 2);
-  if (actionRow) {
-    actionRow.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
-    // Messenger orders quick actions: [Profile?, Mute, Search].
-    if (kind === 'search') return actionRow.at(-1) ?? null;
-    return actionRow.length >= 2 ? actionRow[actionRow.length - 2] ?? null : null;
-  }
-
-  return null;
-}
-
 export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHandle {
   const { win, doc, loc } = rt;
   const store = deps.store ?? createShortcutStore();
+  let unreadSeq = 0;
 
   const waitForElement = <T extends Element>(
     find: () => T | null,
@@ -199,8 +161,9 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
     moveUnreadChat(step: number) {
       const links = chatLinks(doc);
       if (!links.length) return;
+      const seq = ++unreadSeq;
       const pick = (unread: HTMLAnchorElement[]): void => {
-        if (!unread.length) return;
+        if (seq !== unreadSeq || !unread.length) return;
         const activeKey = extractThreadKey(loc.pathname);
         const currentIdx = links.findIndex((link) =>
           activeKey ? extractThreadKey(link.href) === activeKey : false,
@@ -233,9 +196,7 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
     },
     searchInChat() {
       const focusDetailsInput = (details: Element): boolean => {
-        const input = [...details.querySelectorAll<HTMLInputElement>('input[type="search"], input[type="text"], input:not([type])')].find(
-          isVisible,
-        );
+        const input = [...details.querySelectorAll<HTMLInputElement>('input[type="search"]')].find(isVisible);
         if (!input) return false;
         input.focus();
         input.select?.();
@@ -243,22 +204,29 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
       };
       ensureDetailsOpen((details) => {
         if (focusDetailsInput(details)) return;
-        const btn = findDetailsActionButton(details, 'search');
-        if (!btn) return;
-        btn.click();
         waitForElement(
           () => {
             const currentDetails = doc.querySelector(`[${ATTR_UI}="details"]`) ?? details;
-            return (
-              [...currentDetails.querySelectorAll<HTMLInputElement>('input[type="search"], input[type="text"], input:not([type])')].find(
-                isVisible,
-              ) ?? null
-            );
+            const btn = currentDetails.querySelector<HTMLElement>(`[${ATTR_UI}="details-search"]`);
+            return btn && isVisible(btn) ? btn : null;
           },
-          600,
-          (input) => {
-            input.focus();
-            input.select?.();
+          400,
+          (btn) => {
+            btn.click();
+            waitForElement(
+              () => {
+                const currentDetails = doc.querySelector(`[${ATTR_UI}="details"]`) ?? details;
+                return (
+                  [...currentDetails.querySelectorAll<HTMLInputElement>('input[type="search"]')].find(isVisible) ??
+                  null
+                );
+              },
+              600,
+              (input) => {
+                input.focus();
+                input.select?.();
+              },
+            );
           },
         );
       });
@@ -268,8 +236,17 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
     },
     muteCurrentChat() {
       ensureDetailsOpen((details) => {
-        const btn = findDetailsActionButton(details, 'mute');
-        btn?.click();
+        waitForElement(
+          () => {
+            const currentDetails = doc.querySelector(`[${ATTR_UI}="details"]`) ?? details;
+            const btn = currentDetails.querySelector<HTMLElement>(`[${ATTR_UI}="details-mute"]`);
+            return btn && isVisible(btn) ? btn : null;
+          },
+          400,
+          (btn) => {
+            btn.click();
+          },
+        );
       });
     },
     triggerComposerAction(mark: ComposerActionMark) {
@@ -277,9 +254,6 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
       if (!btn) return false;
       btn.click();
       return true;
-    },
-    toggleSidebar() {
-      deps.onToggleSidebar?.();
     },
   };
 
@@ -289,15 +263,7 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
     return handler?.(arg);
   };
 
-  const isLiveOverlay = (el: Element): boolean => {
-    if (el.closest('#fmess-shortcut-modal[data-open="0"]')) return false;
-    return isVisible(el);
-  };
-
-  const hasVisibleOverlay = (): boolean =>
-    [...doc.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')].some(
-      isLiveOverlay,
-    ) || Boolean(doc.querySelector('#fmess-account-menu[data-open="1"], #fmess-mru-switcher[data-open="1"]'));
+  const hasVisibleOverlay = (): boolean => hasBlockingOverlay(doc);
 
   const findComposer = (startTextbox?: HTMLElement): { region: Element; textbox: HTMLElement } | null => {
     const boxes = startTextbox
@@ -421,11 +387,12 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
       const activeTextbox = doc.activeElement?.closest?.('[role="textbox"][contenteditable="true"]') as HTMLElement | null;
       const composer = activeTextbox && findComposer(activeTextbox);
       if (!composer) {
-        // Fallback: when on a chat thread and focus is outside the composer (and not
-        // in a non-empty search box), pressing Esc returns focus to the composer.
-        if (!deps.onChatsPage()) return;
-        const active = doc.activeElement as HTMLInputElement | null;
-        if (active?.tagName === 'INPUT' && active.value.trim()) return;
+        // Fallback: when on a chat thread and focus is outside any form field or
+        // blocking overlay, pressing Esc returns focus to the composer.
+        if (!deps.onChatsPage() || hasBlockingOverlay(doc)) return;
+        if (doc.activeElement?.closest?.('input, textarea, select, [contenteditable="true"], [role="textbox"]')) {
+          return;
+        }
         if (shortcuts.focusComposer()) {
           event.preventDefault();
           event.stopPropagation();
@@ -536,6 +503,14 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
 
       // Chat & composer actions are suppressed while the media viewer is open.
       if (deps.isViewerOpen()) return;
+
+      if (actionId === 'toggle-sidebar') {
+        if (eventToChord(event) === 'Ctrl+KeyB' && fieldWithCursor(doc)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        shortcuts.toggleSidebar();
+        return;
+      }
 
       const composerMark = COMPOSER_ACTION_MARK[actionId];
       if (composerMark) {

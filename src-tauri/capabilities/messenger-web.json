@@ -20,6 +20,7 @@
     "allow-sync-messenger-prefs",
     "allow-set-pane-widths",
     "allow-set-sidebar-collapsed",
+    "allow-set-privacy-toggle",
     "allow-set-shortcut-bindings",
     "allow-get-pinned-chats",
     "allow-set-pinned-chats",

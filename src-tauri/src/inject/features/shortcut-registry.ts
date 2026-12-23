@@ -27,6 +27,7 @@ export type ShortcutActionId =
   | 'open-settings'
   | 'shortcut-modal'
   | 'open-chats'
+  | 'toggle-sidebar'
   | 'zoom-in'
   | 'zoom-out'
   | 'zoom-reset'
@@ -56,14 +57,14 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
   { id: 'chats', en: 'Chats', vi: 'Trò chuyện' },
   { id: 'compose', en: 'Message tools', vi: 'Công cụ soạn tin' },
   { id: 'controls', en: 'Quick controls', vi: 'Điều khiển nhanh' },
-  { id: 'view', en: 'View & media', vi: 'Hiển thị & ảnh' },
+  { id: 'view', en: 'View & media', vi: 'Hiển thị & phương tiện' },
 ];
 
 export const SHORTCUT_DEFS: readonly ShortcutDef[] = [
   // Chats
   { id: 'search', section: 'chats', en: 'Search chats', vi: 'Tìm cuộc trò chuyện', defaultChord: 'Ctrl+KeyK', rebindable: true },
   { id: 'new-message', section: 'chats', en: 'New message', vi: 'Tin nhắn mới', defaultChord: 'Ctrl+KeyN', rebindable: true },
-  { id: 'focus-composer', section: 'chats', en: 'Focus message box', vi: 'Vào ô nhập tin nhắn', defaultChord: 'Ctrl+KeyL', rebindable: true },
+  { id: 'focus-composer', section: 'chats', en: 'Jump to message box', vi: 'Vào ô nhập tin', defaultChord: 'Ctrl+KeyL', rebindable: true },
   { id: 'search-in-chat', section: 'chats', en: 'Search in current chat', vi: 'Tìm trong đoạn chat', defaultChord: 'Ctrl+KeyF', rebindable: true },
   { id: 'switch-recent', section: 'chats', en: 'Switch recent chats', vi: 'Chuyển đoạn chat gần đây', defaultChord: 'Ctrl+Tab', rebindable: false },
   { id: 'jump-chat', section: 'chats', en: 'Jump to chat 1–9', vi: 'Mở nhanh đoạn chat 1–9', defaultChord: 'Ctrl+1-9', rebindable: false },
@@ -78,12 +79,12 @@ export const SHORTCUT_DEFS: readonly ShortcutDef[] = [
   { id: 'sticker-picker', section: 'compose', en: 'Choose a sticker', vi: 'Chọn nhãn dán', defaultChord: 'Ctrl+Alt+KeyS', rebindable: true },
   { id: 'gif-picker', section: 'compose', en: 'Choose a GIF', vi: 'Chọn GIF', defaultChord: 'Ctrl+Alt+KeyG', rebindable: true },
   { id: 'emoji-picker', section: 'compose', en: 'Choose an emoji', vi: 'Chọn biểu tượng cảm xúc', defaultChord: 'Ctrl+Alt+KeyE', rebindable: true },
-  { id: 'toggle-info', section: 'compose', en: 'Chat info panel', vi: 'Thông tin đoạn chat', defaultChord: 'Ctrl+Alt+KeyB', rebindable: true },
+  { id: 'toggle-info', section: 'compose', en: 'Chat details', vi: 'Thông tin đoạn chat', defaultChord: 'Ctrl+Alt+KeyB', rebindable: true },
   { id: 'mute-chat', section: 'compose', en: 'Mute current chat', vi: 'Tắt thông báo đoạn chat', defaultChord: 'Ctrl+Alt+KeyM', rebindable: true },
 
   // Quick controls
   { id: 'account-menu', section: 'controls', en: 'Account menu', vi: 'Menu tài khoản', defaultChord: 'Ctrl+Shift+KeyA', rebindable: true },
-  { id: 'toggle-redact', section: 'controls', en: 'Toggle Redact Mode', vi: 'Bật/tắt chế độ che nội dung', defaultChord: 'Ctrl+Shift+KeyX', rebindable: true },
+  { id: 'toggle-redact', section: 'controls', en: 'Redact Mode', vi: 'Chế độ che nội dung', defaultChord: 'Ctrl+Shift+KeyX', rebindable: true },
   { id: 'toggle-sounds', section: 'controls', en: 'Notification sounds', vi: 'Âm thanh thông báo', defaultChord: 'Ctrl+Shift+KeyM', rebindable: true },
   { id: 'open-settings', section: 'controls', en: 'Messa settings', vi: 'Cài đặt Messa', defaultChord: 'Ctrl+Comma', rebindable: true },
   {
@@ -95,9 +96,18 @@ export const SHORTCUT_DEFS: readonly ShortcutDef[] = [
     altDefaultChords: ['Ctrl+Shift+Slash'],
     rebindable: true,
   },
-  { id: 'open-chats', section: 'controls', en: 'Open Chats home', vi: 'Về danh sách đoạn chat', defaultChord: 'Ctrl+Shift+KeyH', rebindable: true },
+  { id: 'open-chats', section: 'controls', en: 'Back to chat list', vi: 'Về danh sách chat', defaultChord: 'Ctrl+Shift+KeyH', rebindable: true },
 
   // View & media
+  {
+    id: 'toggle-sidebar',
+    section: 'view',
+    en: 'Toggle sidebar',
+    vi: 'Thu gọn danh sách chat',
+    defaultChord: 'Ctrl+Shift+KeyE',
+    altDefaultChords: ['Ctrl+KeyB'],
+    rebindable: true,
+  },
   { id: 'zoom-in', section: 'view', en: 'Zoom in (page or photo)', vi: 'Phóng to (trang hoặc ảnh)', defaultChord: 'Ctrl+Equal', altDefaultChords: ['Ctrl+Shift+Equal'], rebindable: false },
   { id: 'zoom-out', section: 'view', en: 'Zoom out (page or photo)', vi: 'Thu nhỏ (trang hoặc ảnh)', defaultChord: 'Ctrl+Minus', rebindable: false },
   { id: 'zoom-reset', section: 'view', en: 'Actual size', vi: 'Kích thước mặc định', defaultChord: 'Ctrl+Digit0', rebindable: false },
@@ -199,9 +209,26 @@ export function eventToChord(event: ChordKeyEvent): string | null {
   return parts.join('+');
 }
 
+/** Chords reserved by Windows or standard text editing that must not be rebound. */
+export const RESERVED_CHORDS: ReadonlySet<string> = new Set([
+  'Ctrl+KeyC',
+  'Ctrl+KeyV',
+  'Ctrl+KeyX',
+  'Ctrl+KeyA',
+  'Ctrl+KeyZ',
+  'Ctrl+KeyY',
+  'Ctrl+Shift+KeyZ',
+  'Ctrl+KeyW',
+  'Alt+F4',
+]);
+
+export function isReservedChord(chord: string): boolean {
+  return RESERVED_CHORDS.has(chord);
+}
+
 /** Checks whether a captured chord is safe to bind (requires Ctrl/Alt or F1-F12). */
 export function isBindableChord(chord: string): boolean {
-  if (!chord) return false;
+  if (!chord || RESERVED_CHORDS.has(chord)) return false;
   const parts = chord.split('+');
   const key = parts.at(-1) ?? '';
   if (!key || MODIFIER_CODES.has(key) || key === 'Escape' || key === 'Tab') return false;
@@ -346,8 +373,13 @@ export function createShortcutStore(
       return commit(next);
     },
     resetOne(id) {
-      if (!Object.prototype.hasOwnProperty.call(overrides, id)) return { ...overrides };
+      const def = SHORTCUT_BY_ID.get(id);
+      if (!def || !Object.prototype.hasOwnProperty.call(overrides, id)) return { ...overrides };
       const next = { ...overrides };
+      const conflict = def.defaultChord ? findConflict(id, def.defaultChord) : null;
+      if (conflict && conflict.rebindable) {
+        next[conflict.id] = '';
+      }
       delete next[id];
       return commit(next);
     },

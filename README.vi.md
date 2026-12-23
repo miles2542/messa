@@ -37,6 +37,7 @@ Nhấn `Ctrl+/` bất cứ lúc nào trong Messa để xem toàn bộ phím tắ
 | `Alt+Down` / `Alt+Up` | Đoạn chat kế tiếp / trước đó trong danh sách |
 | `Alt+Shift+Down` / `Alt+Shift+Up` | Đoạn chat chưa đọc kế tiếp / trước đó |
 | `Ctrl+Shift+H` | Về danh sách chat |
+| `Ctrl+Shift+E` | Thu gọn danh sách chat |
 | `Ctrl+Alt+B` | Mở hoặc đóng thông tin đoạn chat |
 | `Ctrl+Alt+M` | Tắt thông báo đoạn chat này |
 | `Ctrl+Alt+V` / `A` / `S` / `G` / `E` | Ghi âm / đính kèm tệp / nhãn dán / GIF / biểu cảm |

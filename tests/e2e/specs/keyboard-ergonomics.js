@@ -33,7 +33,8 @@ await sleep(160);
 const modal = document.getElementById('fmess-shortcut-modal');
 assert(modal && modal.getAttribute('data-open') === '1', 'Ctrl+/ did not open shortcut modal');
 const rows = modal.querySelectorAll('.sm-row');
-assert(rows.length >= 18, `expected >= 18 shortcut rows, got ${rows.length}`);
+assert(rows.length >= 19, `expected >= 19 shortcut rows, got ${rows.length}`);
+assert(modal.querySelector('[data-shortcut-action="toggle-sidebar"]'), 'missing toggle-sidebar row in shortcut modal');
 
 // 2. Click-to-rebind "Jump to message box" (focus-composer) to Ctrl+Shift+L, verify Reset defaults
 const focusBtn = modal.querySelector('[data-shortcut-action="focus-composer"]');
@@ -108,7 +109,7 @@ await sendInput([{ key: 'ArrowUp', modifiers: ['alt'] }]);
 await sleep(120);
 assert(currentThread() === startThread, `Alt+Up did not return to ${startThread} (got ${currentThread()})`);
 
-// 6. Ctrl+Shift+A opens account menu with Keyboard shortcuts row
+// 6. Ctrl+Shift+A opens account menu with Keyboard shortcuts row; closed menu does not block Esc refocus
 await sendInput([{ key: 'A', modifiers: ['ctrl', 'shift'] }]);
 await sleep(120);
 const accMenu = document.getElementById('fmess-account-menu');
@@ -116,6 +117,16 @@ assert(accMenu && accMenu.getAttribute('data-open') === '1', 'Ctrl+Shift+A did n
 assert(accMenu.textContent.includes('Keyboard shortcuts'), 'Account menu missing Keyboard shortcuts row');
 await sendInput([{ key: 'Escape' }]);
 await sleep(120);
+assert(accMenu.getAttribute('data-open') === '0', 'Esc did not close account menu');
+document.body.focus();
+composer.blur();
+assert(document.activeElement !== composer, 'composer should be blurred after closing account menu');
+await sendInput([{ key: 'Escape' }]);
+await sleep(80);
+assert(
+  document.activeElement === composer || composer.contains(document.activeElement),
+  'closed #fmess-account-menu[data-open="0"] blocked Esc composer refocus',
+);
 
 // 7. Hold Ctrl >220ms shows 1..9 badges on sidebar chat rows; release clears them
 await sendInput([{ keyDown: 'Control', modifiers: ['ctrl'] }]);
@@ -127,8 +138,19 @@ await sendInput([{ keyUp: 'Control' }]);
 await sleep(160);
 assert(document.querySelectorAll('.fmess-jump-badge').length === 0, 'hold-Ctrl badges did not clear on keyup');
 
+// 8. Ctrl+Shift+X toggles redactMode via scoped set_privacy_toggle IPC (persisted across reload in step 1)
+assert(!document.documentElement.hasAttribute('data-fmess-redact'), 'redactMode should start off');
+await sendInput([{ key: 'X', modifiers: ['ctrl', 'shift'] }]);
+await sleep(250);
+assert(document.documentElement.hasAttribute('data-fmess-redact'), 'Ctrl+Shift+X did not set data-fmess-redact');
+assert(window.__fmessSettings?.redactMode === true, 'Ctrl+Shift+X did not update __fmessSettings.redactMode');
+
+const origin = performance.timeOrigin;
+setTimeout(() => location.reload(), 600);
+
 return {
   ok: true,
   shortcutRows: rows.length,
   badgesShown: badges.length,
+  origin,
 };

@@ -17,6 +17,8 @@ export const UI_MARKS = {
     'gif',
     'emoji',
     'details',
+    'details-search',
+    'details-mute',
     'reactions',
     'record-cancel',
     'search-card',

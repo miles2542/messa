@@ -61,7 +61,7 @@ export function createZoomFactorController(
   if (!options?.lazy) setActive(true);
   const factor = ((event: { deltaY: number; deltaMode: number; ctrlKey: boolean }) => {
     const pixels = event.deltaY * (event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 800 : 1);
-    if (!ctrlKeyDown && Math.abs(pixels) < 50) return Math.exp(-pixels / 100);
+    if (event.ctrlKey && !ctrlKeyDown && Math.abs(pixels) < 50) return Math.exp(-pixels / 100);
     return 2 ** (-Math.min(Math.max(pixels, -120), 120) * 0.002);
   }) as ZoomFactorController;
   factor.setActive = setActive;
@@ -95,9 +95,11 @@ const isInteractiveOrScrollable = (target: EventTarget | null, boundary: Element
   for (; el && el !== boundary && el !== doc.body && el !== doc.documentElement; el = el.parentElement) {
     const style = win.getComputedStyle(el);
     const canScrollY =
-      (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 1;
+      (style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay') &&
+      el.scrollHeight > el.clientHeight + 1;
     const canScrollX =
-      (style.overflowX === 'auto' || style.overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 1;
+      (style.overflowX === 'auto' || style.overflowX === 'scroll' || style.overflowX === 'overlay') &&
+      el.scrollWidth > el.clientWidth + 1;
     if (canScrollY || canScrollX) return true;
   }
   return false;
@@ -180,16 +182,14 @@ export function createViewer(rt: Runtime): ViewerHandle {
     const activeVideo = [...scope.querySelectorAll<HTMLVideoElement>(layer ? 'video' : '[role="dialog"] video')].find(
       (v) => v.getBoundingClientRect().width > 100 && v.getBoundingClientRect().height > 100,
     );
+    if (activeVideo) return null;
     const pixels = (img: HTMLImageElement) => img.naturalWidth * img.naturalHeight;
     const covers = (img: HTMLImageElement) => (getComputedStyle(img).objectFit === 'cover' ? 1 : 0);
-    const img =
+    return (
       [...scope.querySelectorAll<HTMLImageElement>(layer ? 'img' : '[role="dialog"] img')]
         .filter((el) => el.getBoundingClientRect().width > 100)
-        .sort((a, b) => covers(a) - covers(b) || pixels(b) - pixels(a))[0] ?? null;
-    if (activeVideo && (!img || activeVideo.getBoundingClientRect().width >= img.getBoundingClientRect().width)) {
-      return null;
-    }
-    return img;
+        .sort((a, b) => covers(a) - covers(b) || pixels(b) - pixels(a))[0] ?? null
+    );
   };
 
   const isOn = (el: Element, x: number, y: number): boolean => {
@@ -321,12 +321,21 @@ export function createViewer(rt: Runtime): ViewerHandle {
       return;
     }
     if (event.deltaY === 0) return;
+    if (!zoom && event.deltaY > 0) return;
     const boundary = viewerLayer();
     if (isInteractiveOrScrollable(event.target, boundary, doc)) return;
+    const targetEl = event.target instanceof Element ? event.target : null;
+    if (!event.ctrlKey) {
+      const bar = viewerBar();
+      if (bar && targetEl && bar.contains(targetEl)) return;
+      if (targetEl?.closest('[role="list"], [role="listbox"], a[href*="/messenger_media"]')) return;
+    }
     const photo = zoom?.img ?? viewerPhoto();
     if (!photo) return;
-    // Allow bare scroll-wheel zoom anywhere on the photo or dark stage backdrop.
-    const onStage = isOn(photo, event.clientX, event.clientY) || Boolean(boundary?.contains(event.target as Node));
+    const onPhoto = isOn(photo, event.clientX, event.clientY);
+    const onStage = event.ctrlKey
+      ? onPhoto || Boolean(boundary?.contains(event.target as Node))
+      : onPhoto;
     if (!onStage) return;
     event.preventDefault();
     event.stopPropagation();

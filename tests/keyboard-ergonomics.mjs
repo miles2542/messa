@@ -2,7 +2,8 @@
 // composer auto-refocus guards, expanded shortcut dispatch, and hold-Ctrl hints.
 // `node tests/keyboard-ergonomics.mjs`
 import assert from 'node:assert/strict';
-import { installComposerFocus } from '../src-tauri/src/inject/features/composer-focus.ts';
+import { findComposerTextbox } from '../src-tauri/src/inject/dom/queries.ts';
+import { hasBlockingOverlay, installComposerFocus } from '../src-tauri/src/inject/features/composer-focus.ts';
 import { installShortcutHints } from '../src-tauri/src/inject/features/shortcut-hints.ts';
 import {
   createShortcutStore,
@@ -10,6 +11,7 @@ import {
   formatChordInline,
   formatChordKeys,
   isBindableChord,
+  isReservedChord,
   SHORTCUT_DEFS,
 } from '../src-tauri/src/inject/features/shortcut-registry.ts';
 import { installShortcuts } from '../src-tauri/src/inject/features/shortcuts.ts';
@@ -368,6 +370,12 @@ function keyEvent(props) {
   assert.equal(isBindableChord('Ctrl+Tab'), false);
   assert.equal(isBindableChord('Ctrl+Digit1'), false);
   assert.equal(isBindableChord('Ctrl+Escape'), false);
+  assert.equal(isBindableChord('Ctrl+KeyC'), false);
+  assert.equal(isBindableChord('Ctrl+KeyV'), false);
+  assert.equal(isBindableChord('Ctrl+KeyW'), false);
+  assert.equal(isBindableChord('Alt+F4'), false);
+  assert.equal(isReservedChord('Ctrl+KeyC'), true);
+  assert.equal(isReservedChord('Ctrl+KeyL'), false);
   assert.deepEqual(formatChordKeys('Ctrl+Alt+KeyB'), ['Ctrl', 'Alt', 'B']);
   assert.equal(formatChordInline('Ctrl+Slash'), 'Ctrl+/');
   assert.equal(formatChordInline('Alt+Shift+ArrowUp'), 'Alt+Shift+↑');
@@ -395,14 +403,21 @@ function keyEvent(props) {
   assert.equal(store.getChord('search-in-chat'), 'Ctrl+Shift+KeyL');
   assert.equal(store.getChord('focus-composer'), 'Ctrl+KeyF');
 
-  // Unbind + reset
+  // Unbind + reset + resetOne conflict handling
   store.setBinding('mute-chat', '');
   assert.equal(store.getChord('mute-chat'), '');
   assert.equal(store.resolveAction({ ctrlKey: true, altKey: true, code: 'KeyM', key: 'm' }), null);
+  store.setBinding('toggle-sidebar', 'Ctrl+Alt+KeyM');
+  store.resetOne('mute-chat');
+  assert.equal(store.getChord('mute-chat'), 'Ctrl+Alt+KeyM');
+  assert.equal(store.getChord('toggle-sidebar'), '');
   store.resetAll();
   assert.equal(store.hasOverrides(), false);
   assert.equal(store.getChord('focus-composer'), 'Ctrl+KeyL');
   assert.equal(store.getChord('mute-chat'), 'Ctrl+Alt+KeyM');
+  assert.equal(store.getChord('toggle-sidebar'), 'Ctrl+Shift+KeyE');
+  assert.equal(store.resolveAction({ ctrlKey: true, code: 'KeyB', key: 'b' }), 'toggle-sidebar');
+  assert.equal(store.resolveAction({ ctrlKey: true, shiftKey: true, code: 'KeyE', key: 'E' }), 'toggle-sidebar');
   assert.ok(SHORTCUT_DEFS.length >= 20);
 }
 
@@ -448,7 +463,20 @@ function keyEvent(props) {
   assert.equal(composer.focused, 1);
   modalOpen = false;
 
-  // Does not refocus when a visible dialog or search-card is open
+  // Does not refocus when a visible dialog or edit-composer is open, but ignores closed account menu
+  const closedMenu = env.attach(env.doc.body, new FakeEl('div', { id: 'fmess-account-menu', role: 'menu', 'data-open': '0' }));
+  assert.equal(hasBlockingOverlay(env.doc), false);
+  const editBox = env.attach(env.doc.body, new FakeEl('div', { 'data-fmess-ui': 'edit-composer' }));
+  assert.equal(hasBlockingOverlay(env.doc), true);
+  editBox.remove();
+  closedMenu.remove();
+
+  // findComposerTextbox skips textboxes inside [role="log"]
+  const log = env.attach(main, new FakeEl('div', { role: 'log' }));
+  env.attach(log, new FakeEl('div', { role: 'textbox', contenteditable: 'true' }));
+  assert.equal(findComposerTextbox(env.doc), composer);
+  log.remove();
+
   const dialog = env.attach(env.doc.body, new FakeEl('div', { role: 'dialog' }));
   env.win.dispatch('focus');
   env.flushTimers();
@@ -475,6 +503,10 @@ function keyEvent(props) {
   const composer = env.attach(main, new FakeEl('div', { role: 'textbox', contenteditable: 'true' }));
   const infoBtn = env.attach(main, new FakeEl('div', { role: 'button', 'data-fmess-ui': 'info' }));
   const emojiBtn = env.attach(main, new FakeEl('div', { role: 'button', 'data-fmess-ui': 'emoji' }));
+  const details = env.attach(env.doc.body, new FakeEl('div', { 'data-fmess-ui': 'details' }));
+  const detailsSearchBtn = env.attach(details, new FakeEl('div', { role: 'button', 'data-fmess-ui': 'details-search' }));
+  const detailsMuteBtn = env.attach(details, new FakeEl('div', { role: 'button', 'data-fmess-ui': 'details-mute' }));
+  const detailsTextInput = env.attach(details, new FakeEl('input', { type: 'text' }));
 
   const store = createShortcutStore();
   let viewerOpen = false;
@@ -483,6 +515,7 @@ function keyEvent(props) {
     store,
     onChatsPage: () => true,
     isViewerOpen: () => viewerOpen,
+    onToggleSidebar: () => events.push('sidebar'),
     onFocusComposer: () => {
       composer.focus();
       return true;
@@ -511,10 +544,31 @@ function keyEvent(props) {
   env.win.dispatch('keydown', keyEvent({ ctrlKey: true, code: 'KeyL', key: 'l' }));
   assert.equal(composer.focused, 1);
 
-  // Esc outside composer focuses composer
+  // Esc outside composer focuses composer, but not when focused inside an empty input
+  env.doc.activeElement = detailsTextInput;
+  env.win.dispatch('keydown', keyEvent({ code: 'Escape', key: 'Escape' }));
+  assert.equal(composer.focused, 1);
+
   env.doc.activeElement = env.doc.body;
   env.win.dispatch('keydown', keyEvent({ code: 'Escape', key: 'Escape' }));
   assert.equal(composer.focused, 2);
+
+  // Ctrl+F clicks details-search (ignoring non-search text input); Ctrl+Alt+M clicks details-mute
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, code: 'KeyF', key: 'f' }));
+  assert.equal(detailsTextInput.focused, 0);
+  assert.equal(detailsSearchBtn.clicked, 1);
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, altKey: true, code: 'KeyM', key: 'm' }));
+  assert.equal(detailsMuteBtn.clicked, 1);
+
+  // Toggle sidebar: Ctrl+B yields inside composer, Ctrl+Shift+E works inside composer
+  env.doc.activeElement = composer;
+  const boldEv = keyEvent({ ctrlKey: true, code: 'KeyB', key: 'b' });
+  env.win.dispatch('keydown', boldEv);
+  assert.equal(boldEv._prevented, false);
+  assert.equal(events.includes('sidebar'), false);
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, shiftKey: true, code: 'KeyE', key: 'E' }));
+  assert.equal(events.at(-1), 'sidebar');
+  events.pop();
 
   // Ctrl+Alt+B clicks info button; Ctrl+Alt+E clicks emoji button
   env.win.dispatch('keydown', keyEvent({ ctrlKey: true, altKey: true, code: 'KeyB', key: 'b' }));
@@ -575,6 +629,14 @@ function keyEvent(props) {
   // Pressing another key before hold timer fires cancels without flicker
   env.win.dispatch('keydown', keyEvent({ ctrlKey: true, code: 'ControlLeft', key: 'Control' }));
   env.win.dispatch('keydown', keyEvent({ ctrlKey: true, code: 'KeyK', key: 'k' }));
+  env.flushTimers();
+  assert.equal(env.doc.querySelectorAll('.fmess-jump-badge').length, 0);
+
+  // Scroll dismisses visible badges
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, code: 'ControlLeft', key: 'Control' }));
+  env.flushTimers();
+  assert.equal(env.doc.querySelectorAll('.fmess-jump-badge').length, 3);
+  env.win.dispatch('scroll', {});
   env.flushTimers();
   assert.equal(env.doc.querySelectorAll('.fmess-jump-badge').length, 0);
 }

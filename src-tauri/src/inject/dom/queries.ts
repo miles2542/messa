@@ -13,8 +13,13 @@ export const chatLinks = (doc: Document = document): HTMLAnchorElement[] => {
   );
 };
 
-export const findComposerTextbox = (doc: Document = document): HTMLElement | null =>
-  doc.querySelector<HTMLElement>('[role="main"] [contenteditable="true"][role="textbox"]');
+export const findComposerTextbox = (doc: Document = document): HTMLElement | null => {
+  const boxes = doc.querySelectorAll<HTMLElement>('[role="main"] [contenteditable="true"][role="textbox"]');
+  for (const box of boxes) {
+    if (!box.closest?.('[role="log"]')) return box;
+  }
+  return null;
+};
 
 export const fieldWithCursor = (doc: Document = document): Element | null =>
   doc.activeElement?.closest?.('input, textarea, [contenteditable="true"]') ?? null;

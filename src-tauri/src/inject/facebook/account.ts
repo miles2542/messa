@@ -660,10 +660,15 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       settingsSub.textContent = rt.say('Themes, privacy, updates', 'Giao diện, riêng tư, cập nhật');
     }
     settingsBody.append(settingsTitle, settingsSub);
-    const kbd = doc.createElement('span');
-    kbd.className = 'mm-kbd';
-    kbd.textContent = deps.getShortcutLabel?.('open-settings') || 'Ctrl+,';
-    settingsBtn.append(settingsBody, kbd);
+    const settingsShortcut = deps.getShortcutLabel ? deps.getShortcutLabel('open-settings') : 'Ctrl+,';
+    if (settingsShortcut) {
+      const kbd = doc.createElement('span');
+      kbd.className = 'mm-kbd';
+      kbd.textContent = settingsShortcut;
+      settingsBtn.append(settingsBody, kbd);
+    } else {
+      settingsBtn.append(settingsBody);
+    }
     settingsBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       closeMenu(false);
@@ -685,10 +690,15 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       const shortcutsLabel = doc.createElement('span');
       shortcutsLabel.className = 'mm-item-body';
       shortcutsLabel.textContent = rt.say('Keyboard shortcuts', 'Phím tắt');
-      const shortcutsKbd = doc.createElement('span');
-      shortcutsKbd.className = 'mm-kbd';
-      shortcutsKbd.textContent = deps.getShortcutLabel?.('shortcut-modal') || 'Ctrl+/';
-      shortcutsBtn.append(shortcutsLabel, shortcutsKbd);
+      const shortcutsShortcut = deps.getShortcutLabel ? deps.getShortcutLabel('shortcut-modal') : 'Ctrl+/';
+      if (shortcutsShortcut) {
+        const shortcutsKbd = doc.createElement('span');
+        shortcutsKbd.className = 'mm-kbd';
+        shortcutsKbd.textContent = shortcutsShortcut;
+        shortcutsBtn.append(shortcutsLabel, shortcutsKbd);
+      } else {
+        shortcutsBtn.append(shortcutsLabel);
+      }
       shortcutsBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         closeMenu(false);
@@ -868,8 +878,10 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     const el = cachedButton?.isConnected ? cachedButton : doc.getElementById(ID_ACCOUNT);
     if (el) {
       const box = el.getBoundingClientRect();
-      openMenuAt(box.left, box.bottom + 6, el, true);
-      return;
+      if (box.width > 0 && box.height > 0) {
+        openMenuAt(box.left, box.bottom + 6, el, true);
+        return;
+      }
     }
     openMenuAt(16, 56, null, true);
   };

@@ -432,19 +432,53 @@ function buildSpecs(tempRoot) {
     },
     {
       name: 'keyboard-ergonomics',
-      args: [
-        '--probe', path.join(SPECS_DIR, 'keyboard-ergonomics.js'),
-        '--ready', 'chats',
-        '--delay', '0.5',
-        '--wait', '45',
-        '--window-size', '1200x800',
-      ],
+      setup(profileDir) {
+        this._profileDir = profileDir;
+        const stepsPath = path.join(tempRoot, 'keyboard-ergonomics.steps.json');
+        const steps = [
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'keyboard-ergonomics.js'),
+            ready: 'chats',
+            waitReload: true,
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'keyboard-ergonomics-after-reload.js'),
+            ready: 'chats',
+          },
+        ];
+        fs.writeFileSync(stepsPath, JSON.stringify(steps, null, 2), 'utf8');
+        return stepsPath;
+      },
+      argsFor(stepsPath) {
+        return [
+          '--steps', stepsPath,
+          '--ready', 'chats',
+          '--delay', '0.5',
+          '--wait', '60',
+          '--window-size', '1200x800',
+        ];
+      },
       verify(report) {
-        const r = report.result;
-        if (!r?.ok || !(r.shortcutRows >= 18) || !(r.badgesShown >= 2)) {
-          throw new Error(`keyboard-ergonomics check failed: ${JSON.stringify(r)}`);
+        const steps = report.result?.steps;
+        if (!Array.isArray(steps) || steps.length !== 2) {
+          throw new Error(`keyboard-ergonomics expected 2 steps, got ${steps?.length}`);
         }
-        return `rows=${r.shortcutRows}, badges=${r.badgesShown}, rebind+focus+nav+account=ok`;
+        const s0 = steps[0].result;
+        const s1 = steps[1].result;
+        if (!s0?.ok || !s1?.ok || !(s0.shortcutRows >= 19) || !(s0.badgesShown >= 2)) {
+          throw new Error(`keyboard-ergonomics check failed: ${JSON.stringify({ s0, s1 })}`);
+        }
+        if (s0.origin === s1.timeOrigin) {
+          throw new Error(`keyboard-ergonomics reload did not produce new timeOrigin (${s0.origin})`);
+        }
+        const settingsJsonPath = path.join(this._profileDir, 'settings.json');
+        const saved = JSON.parse(fs.readFileSync(settingsJsonPath, 'utf8'));
+        if (saved.redactMode !== false) {
+          throw new Error(`expected redactMode=false persisted after toggle-off, got ${JSON.stringify(saved.redactMode)}`);
+        }
+        return `rows=${s0.shortcutRows}, badges=${s0.badgesShown}, closedMenuEsc+redactReload=ok`;
       },
     },
   ];

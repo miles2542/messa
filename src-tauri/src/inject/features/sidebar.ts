@@ -24,6 +24,7 @@ export interface SidebarDeps {
   onChatsPage: () => boolean;
   onScheduleSearchSync?: () => void;
   onBeforeCollapse?: () => void;
+  getToggleShortcutLabel?: () => string;
 }
 
 export interface SidebarHandle {
@@ -189,9 +190,11 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
 
   const updateButtonLabels = (): void => {
     const collapsed = isCollapsed();
+    const chord = deps.getToggleShortcutLabel ? deps.getToggleShortcutLabel() : 'Ctrl+Shift+E';
+    const suffix = chord ? ` (${chord})` : '';
     const label = collapsed
-      ? rt.say('Expand sidebar (Ctrl+Shift+E)', 'Mở danh sách chat (Ctrl+Shift+E)')
-      : rt.say('Collapse sidebar (Ctrl+Shift+E)', 'Thu gọn danh sách chat (Ctrl+Shift+E)');
+      ? rt.say(`Expand sidebar${suffix}`, `Mở danh sách chat${suffix}`)
+      : rt.say(`Collapse sidebar${suffix}`, `Thu gọn danh sách chat${suffix}`);
     for (const btn of [headerToggle, floatToggle]) {
       if (!btn) continue;
       btn.setAttribute('aria-label', label);
@@ -791,6 +794,8 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     'keydown',
     (event) => {
       if (event.key === 'Escape' && peeking) {
+        event.preventDefault?.();
+        event.stopPropagation?.();
         clearPeekTimer();
         setPeeking(false);
       }

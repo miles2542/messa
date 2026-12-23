@@ -124,19 +124,145 @@ const MAX_PINNED_ORDER: usize = 100;
 const MAX_PINNED_ACCOUNTS: usize = 10;
 const MAX_SHORTCUT_BINDINGS: usize = 64;
 
+/// Narrowly scoped privacy toggle keys modifiable by the main Messenger webview
+/// via `set_privacy_toggle` (without exposing `get_settings`/`update_settings`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrivacyToggleKey {
+    RedactMode,
+    BlockTyping,
+    HideAvatars,
+}
+
+const REBINDABLE_SHORTCUT_IDS: &[&str] = &[
+    "search",
+    "new-message",
+    "focus-composer",
+    "search-in-chat",
+    "prev-chat",
+    "next-chat",
+    "prev-unread",
+    "next-unread",
+    "voice-clip",
+    "attach-file",
+    "sticker-picker",
+    "gif-picker",
+    "emoji-picker",
+    "toggle-info",
+    "mute-chat",
+    "account-menu",
+    "toggle-redact",
+    "toggle-sounds",
+    "open-settings",
+    "shortcut-modal",
+    "open-chats",
+    "toggle-sidebar",
+    "nav-back",
+    "nav-forward",
+];
+
+const RESERVED_SHORTCUT_CHORDS: &[&str] = &[
+    "Ctrl+KeyC",
+    "Ctrl+KeyV",
+    "Ctrl+KeyX",
+    "Ctrl+KeyA",
+    "Ctrl+KeyZ",
+    "Ctrl+KeyY",
+    "Ctrl+Shift+KeyZ",
+    "Ctrl+KeyW",
+    "Alt+F4",
+];
+
 fn valid_shortcut_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 40
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    REBINDABLE_SHORTCUT_IDS.contains(&id)
+}
+
+fn is_function_key(key: &str) -> bool {
+    let Some(rest) = key.strip_prefix('F') else {
+        return false;
+    };
+    if rest.is_empty() || rest.starts_with('0') {
+        return false;
+    }
+    matches!(rest.parse::<u8>(), Ok(1..=12))
+}
+
+fn is_valid_key_code(key: &str) -> bool {
+    if key.len() < 2 || key.len() > 24 {
+        return false;
+    }
+    let bytes = key.as_bytes();
+    if !bytes[0].is_ascii_uppercase() || !bytes.iter().all(u8::is_ascii_alphanumeric) {
+        return false;
+    }
+    !matches!(
+        key,
+        "ControlLeft"
+            | "ControlRight"
+            | "ShiftLeft"
+            | "ShiftRight"
+            | "AltLeft"
+            | "AltRight"
+            | "MetaLeft"
+            | "MetaRight"
+            | "Ctrl"
+            | "Alt"
+            | "Shift"
+            | "Meta"
+            | "Escape"
+            | "Tab"
+    )
 }
 
 fn valid_shortcut_chord(chord: &str) -> bool {
-    chord.len() <= 64
-        && chord
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'_'))
+    if chord.is_empty() {
+        return true;
+    }
+    if chord.len() > 64 || RESERVED_SHORTCUT_CHORDS.contains(&chord) {
+        return false;
+    }
+    let parts: Vec<&str> = chord.split('+').collect();
+    if parts.len() == 1 {
+        return is_function_key(parts[0]);
+    }
+    let Some((&key, mods)) = parts.split_last() else {
+        return false;
+    };
+    if !is_valid_key_code(key) {
+        return false;
+    }
+    let mut has_ctrl = false;
+    let mut has_alt = false;
+    let mut last_rank = 0u8;
+    for &m in mods {
+        let rank = match m {
+            "Ctrl" => {
+                has_ctrl = true;
+                1
+            }
+            "Alt" => {
+                has_alt = true;
+                2
+            }
+            "Shift" => 3,
+            _ => return false,
+        };
+        if rank <= last_rank {
+            return false;
+        }
+        last_rank = rank;
+    }
+    if !has_ctrl && !has_alt {
+        return false;
+    }
+    if mods == ["Ctrl"]
+        && key.len() == 6
+        && key.starts_with("Digit")
+        && matches!(key.as_bytes()[5], b'1'..=b'9')
+    {
+        return false;
+    }
+    true
 }
 
 fn sanitize_shortcut_bindings(bindings: BTreeMap<String, String>) -> BTreeMap<String, String> {
@@ -366,6 +492,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> Settings {
         .unwrap_or_default();
     settings.sidebar_collapse_mode =
         normalize_sidebar_collapse_mode(settings.sidebar_collapse_mode);
+    settings.shortcut_bindings = sanitize_shortcut_bindings(settings.shortcut_bindings);
     app.manage(SettingsState(Mutex::new(Settings::clone(&settings))));
     app.manage(MessengerPrefsState::default());
     settings
@@ -568,12 +695,54 @@ pub fn set_sidebar_collapsed<R: Runtime>(
     Ok(())
 }
 
+/// Called by inject.js when the user toggles a privacy setting via keyboard
+/// shortcut or the in-app account menu without exposing full settings IPC.
+#[tauri::command]
+pub fn set_privacy_toggle<R: Runtime>(
+    app: AppHandle<R>,
+    window: WebviewWindow<R>,
+    key: PrivacyToggleKey,
+    value: bool,
+) -> Result<(), String> {
+    if window.label() != MAIN_WINDOW {
+        return Err("unauthorized window".into());
+    }
+    let prev = current(&app);
+    let unchanged = match key {
+        PrivacyToggleKey::RedactMode => prev.redact_mode == value,
+        PrivacyToggleKey::BlockTyping => prev.block_typing == value,
+        PrivacyToggleKey::HideAvatars => prev.hide_avatars == value,
+    };
+    if unchanged {
+        return Ok(());
+    }
+    change(&app, |settings| match key {
+        PrivacyToggleKey::RedactMode => settings.redact_mode = value,
+        PrivacyToggleKey::BlockTyping => settings.block_typing = value,
+        PrivacyToggleKey::HideAvatars => settings.hide_avatars = value,
+    })?;
+    bump_generation();
+    let field = match key {
+        PrivacyToggleKey::RedactMode => "redactMode",
+        PrivacyToggleKey::BlockTyping => "blockTyping",
+        PrivacyToggleKey::HideAvatars => "hideAvatars",
+    };
+    let json = serde_json::json!({ field: value }).to_string();
+    let _ = window.eval(format!("window.__fmessApplySettings?.({json});"));
+    notify_settings_window(&app);
+    Ok(())
+}
+
 /// Called by inject.js when the user rebinds or resets keyboard shortcuts.
 #[tauri::command]
 pub fn set_shortcut_bindings<R: Runtime>(
     app: AppHandle<R>,
+    window: WebviewWindow<R>,
     bindings: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, String> {
+    if window.label() != MAIN_WINDOW {
+        return Err("unauthorized window".into());
+    }
     let sanitized = sanitize_shortcut_bindings(bindings);
     if current(&app).shortcut_bindings == sanitized {
         return Ok(sanitized);
@@ -582,10 +751,8 @@ pub fn set_shortcut_bindings<R: Runtime>(
         settings.shortcut_bindings = sanitized.clone()
     })?;
     bump_generation();
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-        let json = serde_json::json!({ "shortcutBindings": sanitized }).to_string();
-        let _ = window.eval(format!("window.__fmessApplySettings?.({json});"));
-    }
+    let json = serde_json::json!({ "shortcutBindings": sanitized }).to_string();
+    let _ = window.eval(format!("window.__fmessApplySettings?.({json});"));
     notify_settings_window(&app);
     Ok(sanitized)
 }
@@ -1319,14 +1486,77 @@ mod tests {
         let mut raw = BTreeMap::new();
         raw.insert("focus-composer".into(), "Ctrl+KeyL".into());
         raw.insert("mute-chat".into(), "".into());
+        raw.insert("toggle-sidebar".into(), "Alt+KeyS".into());
+        raw.insert("search".into(), "F6".into());
+        raw.insert("prev-unread".into(), "Alt+Shift+ArrowUp".into());
+        raw.insert("voice-clip".into(), "Ctrl+Alt+KeyV".into());
+        // Rejected: unknown or non-rebindable IDs
         raw.insert("INVALID_ID".into(), "Ctrl+KeyK".into());
-        raw.insert("search".into(), "Ctrl+KeyK; alert(1)".into());
+        raw.insert("unknown-action".into(), "Ctrl+KeyK".into());
+        raw.insert("reload".into(), "Ctrl+KeyR".into());
+        raw.insert("fullscreen".into(), "F12".into());
+        raw.insert("zoom-in".into(), "Ctrl+Equal".into());
+        // Rejected: invalid chord grammar, bare keys, wrong modifier order, Escape/Tab, Ctrl+1..9
+        raw.insert("new-message".into(), "Ctrl+KeyK; alert(1)".into());
+        raw.insert("open-chats".into(), "a".into());
+        raw.insert("account-menu".into(), "++++".into());
+        raw.insert("toggle-redact".into(), "Shift+KeyX".into());
+        raw.insert("toggle-sounds".into(), "Alt+Ctrl+KeyM".into());
+        raw.insert("open-settings".into(), "Ctrl+Escape".into());
+        raw.insert("shortcut-modal".into(), "Ctrl+Tab".into());
+        raw.insert("attach-file".into(), "Ctrl+Digit1".into());
+        raw.insert("sticker-picker".into(), "Ctrl+Digit9".into());
+        // Rejected: reserved editing/OS chords
+        raw.insert("gif-picker".into(), "Ctrl+KeyC".into());
+        raw.insert("emoji-picker".into(), "Ctrl+KeyV".into());
+        raw.insert("toggle-info".into(), "Ctrl+KeyW".into());
+        raw.insert("nav-back".into(), "Alt+F4".into());
+        raw.insert("nav-forward".into(), "Ctrl+Shift+KeyZ".into());
+
         let cleaned = sanitize_shortcut_bindings(raw);
-        assert_eq!(cleaned.len(), 2);
+        assert_eq!(cleaned.len(), 6);
         assert_eq!(
             cleaned.get("focus-composer").map(String::as_str),
             Some("Ctrl+KeyL")
         );
         assert_eq!(cleaned.get("mute-chat").map(String::as_str), Some(""));
+        assert_eq!(
+            cleaned.get("toggle-sidebar").map(String::as_str),
+            Some("Alt+KeyS")
+        );
+        assert_eq!(cleaned.get("search").map(String::as_str), Some("F6"));
+        assert_eq!(
+            cleaned.get("prev-unread").map(String::as_str),
+            Some("Alt+Shift+ArrowUp")
+        );
+        assert_eq!(
+            cleaned.get("voice-clip").map(String::as_str),
+            Some("Ctrl+Alt+KeyV")
+        );
+        for chord in RESERVED_SHORTCUT_CHORDS {
+            assert!(!valid_shortcut_chord(chord), "expected reserved: {chord}");
+        }
+        assert!(valid_shortcut_chord("F1"));
+        assert!(valid_shortcut_chord("F12"));
+        assert!(!valid_shortcut_chord("F0"));
+        assert!(!valid_shortcut_chord("F13"));
+    }
+
+    #[test]
+    fn privacy_toggle_key_deserializes_camel_case_only() {
+        assert_eq!(
+            serde_json::from_str::<PrivacyToggleKey>("\"redactMode\"").unwrap(),
+            PrivacyToggleKey::RedactMode
+        );
+        assert_eq!(
+            serde_json::from_str::<PrivacyToggleKey>("\"blockTyping\"").unwrap(),
+            PrivacyToggleKey::BlockTyping
+        );
+        assert_eq!(
+            serde_json::from_str::<PrivacyToggleKey>("\"hideAvatars\"").unwrap(),
+            PrivacyToggleKey::HideAvatars
+        );
+        assert!(serde_json::from_str::<PrivacyToggleKey>("\"theme\"").is_err());
+        assert!(serde_json::from_str::<PrivacyToggleKey>("\"redact_mode\"").is_err());
     }
 }

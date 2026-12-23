@@ -37,6 +37,7 @@ Press `Ctrl+/` anytime in Messa to view every shortcut or click any shortcut to 
 | `Alt+Down` / `Alt+Up` | Next / previous chat in list |
 | `Alt+Shift+Down` / `Alt+Shift+Up` | Next / previous unread chat |
 | `Ctrl+Shift+H` | Back to the chat list |
+| `Ctrl+Shift+E` | Toggle sidebar |
 | `Ctrl+Alt+B` | Toggle chat details |
 | `Ctrl+Alt+M` | Mute current chat |
 | `Ctrl+Alt+V` / `A` / `S` / `G` / `E` | Voice clip / attach file / stickers / GIFs / emoji |
