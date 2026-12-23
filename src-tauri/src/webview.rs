@@ -84,7 +84,7 @@ pub fn create_main_window<R: Runtime>(
     // Overlap startup DNS/TCP preflight with WebView2 creation so online startup
     // pays zero wait while offline launches route straight to `ui/index.html`.
     #[cfg(windows)]
-    let preflight_rx = crate::preflight::spawn_initial_probe();
+    let initial_probe = crate::preflight::spawn_initial_probe();
     // On Windows start on about:blank so WebView2 settings take effect before
     // the single top-level Navigate to messages_url() or offline_url().
     #[cfg(windows)]
@@ -153,7 +153,7 @@ pub fn create_main_window<R: Runtime>(
     #[cfg(windows)]
     apply_default_main_chrome(&window, settings);
     #[cfg(windows)]
-    configure_webview2(&window, preflight_rx);
+    configure_webview2(&window, initial_probe);
     if start_hidden {
         schedule_low_memory_if_hidden(app);
     }
@@ -523,7 +523,7 @@ fn is_offline_web_error(
 #[cfg(windows)]
 fn configure_webview2<R: Runtime>(
     window: &tauri::WebviewWindow<R>,
-    preflight_rx: std::sync::mpsc::Receiver<bool>,
+    initial_probe: crate::preflight::InitialProbe,
 ) {
     use std::sync::mpsc::TryRecvError;
     use webview2_com::{
@@ -551,6 +551,7 @@ fn configure_webview2<R: Runtime>(
             }
         }
         let offline_on_err = fallback_url.clone();
+        let last_offline_redirect = std::sync::Arc::new(AtomicU64::new(0));
         let mut token = 0i64;
         let handler = NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
             let (Some(core), Some(args)) = (sender, args) else {
@@ -571,13 +572,19 @@ fn configure_webview2<R: Runtime>(
                     .ok()
                     .is_some_and(|u| is_offline_url(&u));
             if !already_offline {
-                let _ = core.Navigate(&HSTRING::from(offline_on_err.as_str()));
+                let now_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                let prev_ms = last_offline_redirect.swap(now_ms, Ordering::Relaxed);
+                if now_ms.saturating_sub(prev_ms) >= 1000 {
+                    let _ = core.Navigate(&HSTRING::from(offline_on_err.as_str()));
+                }
             }
             Ok(())
         }));
         let _ = core.add_NavigationCompleted(&handler, &mut token);
 
-        match preflight_rx.try_recv() {
+        match initial_probe.try_recv() {
             Ok(true) | Err(TryRecvError::Disconnected) => {
                 let _ = core.Navigate(&HSTRING::from(target_url));
             }
@@ -586,9 +593,7 @@ fn configure_webview2<R: Runtime>(
             }
             Err(TryRecvError::Empty) => {
                 std::thread::spawn(move || {
-                    let reachable = preflight_rx
-                        .recv_timeout(crate::preflight::INITIAL_TIMEOUT)
-                        .unwrap_or(false);
+                    let reachable = initial_probe.wait_remaining();
                     let dest = if reachable {
                         messages_url()
                     } else {

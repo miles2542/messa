@@ -4,7 +4,7 @@
 
 use std::{
     io::{BufRead, BufReader, Write},
-    net::{TcpStream, ToSocketAddrs},
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -47,17 +47,44 @@ struct SystemProxy {
     auto_config_url: Option<String>,
 }
 
+/// Handle for the overlapping startup preflight probe on Windows.
+#[cfg(windows)]
+pub struct InitialProbe {
+    rx: mpsc::Receiver<bool>,
+    started_at: Instant,
+}
+
+#[cfg(windows)]
+impl InitialProbe {
+    pub fn try_recv(&self) -> Result<bool, mpsc::TryRecvError> {
+        self.rx.try_recv()
+    }
+
+    pub fn wait_remaining(self) -> bool {
+        let remaining = INITIAL_TIMEOUT.saturating_sub(self.started_at.elapsed());
+        if remaining.is_zero() {
+            return self.rx.try_recv().unwrap_or(false);
+        }
+        self.rx.recv_timeout(remaining).unwrap_or(false)
+    }
+}
+
 /// Starts the initial startup preflight on a background thread so DNS/TCP
 /// overlaps with WebView2 creation (zero online startup overhead).
 #[cfg(windows)]
-pub fn spawn_initial_probe() -> mpsc::Receiver<bool> {
+pub fn spawn_initial_probe() -> InitialProbe {
+    let started_at = Instant::now();
     let target = resolve_current_target();
     let (tx, rx) = mpsc::channel();
+    if matches!(target, ProbeTarget::Bypass) {
+        let _ = tx.send(true);
+        return InitialProbe { rx, started_at };
+    }
     std::thread::spawn(move || {
-        let reachable = probe_target(&target, INITIAL_TIMEOUT);
+        let reachable = execute_probe(&target, INITIAL_TIMEOUT);
         let _ = tx.send(reachable);
     });
-    rx
+    InitialProbe { rx, started_at }
 }
 
 /// Checks whether Messenger's target endpoint (or active proxy) is reachable.
@@ -169,7 +196,9 @@ fn proxy_url_to_target(
         return ProbeTarget::Bypass;
     };
     match proxy.scheme() {
-        "http" | "https" => ProbeTarget::HttpProxy {
+        // Only plaintext HTTP proxies accept raw HTTP CONNECT/HEAD over TcpStream.
+        // HTTPS (TLS-to-proxy) and SOCKS proxies fall back to TCP reachability.
+        "http" => ProbeTarget::HttpProxy {
             proxy_host,
             proxy_port,
             target_url: target_url.clone(),
@@ -281,12 +310,23 @@ fn host_matches_bypass_list(host: &str, list: &str) -> bool {
             }
             continue;
         }
-        let pat = pat
-            .split_once(':')
-            .map_or(pat.as_str(), |(h, _)| h)
-            .trim_start_matches('*');
+        let pat = pat.split_once("://").map_or(pat.as_str(), |(_, rest)| rest);
+        let pat = pat.split('/').next().unwrap_or(pat);
+        let pat = if let Some(rest) = pat.strip_prefix('[') {
+            rest.split_once(']').map_or(rest, |(h, _)| h)
+        } else if pat.matches(':').count() == 1 {
+            pat.split_once(':').map_or(pat, |(h, _)| h)
+        } else {
+            pat
+        };
+        let pat = pat.trim_start_matches('*');
+        if pat.is_empty() {
+            continue;
+        }
         if let Some(suffix) = pat.strip_prefix('.') {
-            if host_lower == suffix || host_lower.ends_with(&format!(".{suffix}")) {
+            if !suffix.is_empty()
+                && (host_lower == suffix || host_lower.ends_with(&format!(".{suffix}")))
+            {
                 return true;
             }
         } else if host_lower == pat || host_lower.ends_with(&format!(".{pat}")) {
@@ -337,18 +377,57 @@ fn execute_probe(target: &ProbeTarget, timeout: Duration) -> bool {
     }
 }
 
-fn connect_first_reachable(host: &str, port: u16, deadline: Instant) -> Option<TcpStream> {
-    let addrs = (host, port).to_socket_addrs().ok()?;
-    for addr in addrs.take(MAX_RESOLVED_ADDRS) {
+fn select_balanced_addrs<I>(addrs: I) -> Vec<SocketAddr>
+where
+    I: IntoIterator<Item = SocketAddr>,
+{
+    let mut v4 = Vec::new();
+    let mut v6 = Vec::new();
+    for addr in addrs {
+        match addr {
+            SocketAddr::V4(_) if v4.len() < MAX_RESOLVED_ADDRS => v4.push(addr),
+            SocketAddr::V6(_) if v6.len() < MAX_RESOLVED_ADDRS => v6.push(addr),
+            _ => {}
+        }
+        if v4.len() >= MAX_RESOLVED_ADDRS && v6.len() >= MAX_RESOLVED_ADDRS {
+            break;
+        }
+    }
+    let mut out = Vec::with_capacity(MAX_RESOLVED_ADDRS);
+    let mut i = 0;
+    while out.len() < MAX_RESOLVED_ADDRS && (i < v4.len() || i < v6.len()) {
+        if let Some(&addr) = v6.get(i) {
+            out.push(addr);
+            if out.len() >= MAX_RESOLVED_ADDRS {
+                break;
+            }
+        }
+        if let Some(&addr) = v4.get(i) {
+            out.push(addr);
+        }
+        i += 1;
+    }
+    out
+}
+
+fn connect_addrs(addrs: &[SocketAddr], deadline: Instant) -> Option<TcpStream> {
+    for (idx, addr) in addrs.iter().enumerate() {
         let remaining = deadline.checked_duration_since(Instant::now())?;
         if remaining.is_zero() {
             return None;
         }
-        if let Ok(stream) = TcpStream::connect_timeout(&addr, remaining) {
+        let left = (addrs.len() - idx) as u32;
+        let attempt_timeout = (remaining / left).max(Duration::from_millis(1));
+        if let Ok(stream) = TcpStream::connect_timeout(addr, attempt_timeout) {
             return Some(stream);
         }
     }
     None
+}
+
+fn connect_first_reachable(host: &str, port: u16, deadline: Instant) -> Option<TcpStream> {
+    let addrs = select_balanced_addrs((host, port).to_socket_addrs().ok()?);
+    connect_addrs(&addrs, deadline)
 }
 
 fn probe_via_http_proxy(
@@ -738,5 +817,64 @@ mod tests {
         assert!(probe_target(&target, Duration::from_millis(500)));
         assert!(!probe_target(&target, Duration::from_millis(500)));
         let _ = server.join();
+    }
+
+    #[test]
+    fn https_proxy_uses_tcp_probe_not_plaintext_connect() {
+        let target = resolve_target_with(
+            &url("https://www.facebook.com/messages/"),
+            None,
+            |k| (k == "HTTPS_PROXY").then(|| "https://proxy.corp:8443".into()),
+            None,
+        );
+        assert_eq!(
+            target,
+            ProbeTarget::TcpProxy {
+                proxy_host: "proxy.corp".into(),
+                proxy_port: 8443,
+            }
+        );
+    }
+
+    #[test]
+    fn bypass_list_handles_ipv6_brackets_ports_and_schemes() {
+        assert!(host_matches_bypass_list("::1", "[::1]:8080"));
+        assert!(host_matches_bypass_list("[::1]", "::1"));
+        assert!(host_matches_bypass_list(
+            "www.facebook.com",
+            "https://*.facebook.com:443/messages"
+        ));
+        assert!(!host_matches_bypass_list("www.facebook.com", "*:443"));
+    }
+
+    #[test]
+    fn balanced_addrs_interleaves_ipv6_and_ipv4_and_falls_back() {
+        let v6_1: SocketAddr = "[2001:db8::1]:443".parse().unwrap();
+        let v6_2: SocketAddr = "[2001:db8::2]:443".parse().unwrap();
+        let v6_3: SocketAddr = "[2001:db8::3]:443".parse().unwrap();
+        let v6_4: SocketAddr = "[2001:db8::4]:443".parse().unwrap();
+        let v4_1: SocketAddr = "192.0.2.1:443".parse().unwrap();
+        let selected = select_balanced_addrs([v6_1, v6_2, v6_3, v6_4, v4_1]);
+        assert_eq!(selected, vec![v6_1, v4_1, v6_2, v6_3]);
+
+        // Verify fallback to second address when first address refuses.
+        let closed_addr = {
+            let tmp = TcpListener::bind("127.0.0.1:0").unwrap();
+            tmp.local_addr().unwrap()
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let open_addr = listener.local_addr().unwrap();
+        let accept_handle = std::thread::spawn(move || {
+            let _ = listener.accept();
+        });
+        let stream = connect_addrs(
+            &[closed_addr, open_addr],
+            Instant::now() + Duration::from_millis(500),
+        );
+        assert!(
+            stream.is_some(),
+            "should fall back to reachable second addr"
+        );
+        let _ = accept_handle.join();
     }
 }

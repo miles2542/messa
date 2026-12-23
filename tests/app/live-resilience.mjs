@@ -486,22 +486,38 @@ const pre = await fetch('/favicon.ico?live=pre-' + Date.now(), { cache: 'no-stor
 assert(pre.ok, 'pre-cut fetch failed: HTTP ' + pre.status);
 
 // Wait for external proxy cut window triggered by runner after startup.
-await sleep(4500);
 let cutFailed = false;
 let cutDetail = '';
-try {
-  const during = await fetch('/favicon.ico?live=cut-' + Date.now(), { cache: 'no-store' });
-  cutFailed = !during.ok;
-  cutDetail = 'HTTP ' + during.status;
-} catch (err) {
-  cutFailed = true;
-  cutDetail = String(err?.message || err);
+const cutDeadline = Date.now() + 14000;
+while (!cutFailed && Date.now() < cutDeadline) {
+  await sleep(600);
+  try {
+    const during = await fetch('/favicon.ico?live=cut-' + Date.now(), { cache: 'no-store' });
+    if (!during.ok) {
+      cutFailed = true;
+      cutDetail = 'HTTP ' + during.status;
+    }
+  } catch (err) {
+    cutFailed = true;
+    cutDetail = String(err?.message || err);
+  }
 }
+assert(cutFailed, 'live fetch did not fail during proxy cut window');
 
-// Wait for external restore window.
-await sleep(6000);
-const post = await fetch('/favicon.ico?live=post-' + Date.now(), { cache: 'no-store' });
-assert(post.ok, 'post-restore fetch failed: HTTP ' + post.status);
+// Wait for external restore window and confirm connectivity recovers.
+let post = null;
+const restoreDeadline = Date.now() + 14000;
+while (Date.now() < restoreDeadline) {
+  await sleep(600);
+  try {
+    const resp = await fetch('/favicon.ico?live=post-' + Date.now(), { cache: 'no-store' });
+    if (resp.ok) {
+      post = resp;
+      break;
+    }
+  } catch {}
+}
+assert(post && post.ok, 'post-restore fetch failed after proxy restore');
 
 return {
   preStatus: pre.status,
