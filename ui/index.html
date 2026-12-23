@@ -370,7 +370,7 @@
       </button>
     </div>
 
-    <p class="offline-status" id="offline-status" role="status" aria-live="polite" data-visible="false">Still unable to connect</p>
+    <p class="offline-status" id="offline-status" role="status" aria-live="polite" data-visible="false">Still unable to connect. Retrying automatically.</p>
   </main>
 
 <script>
@@ -384,7 +384,7 @@
       retry: 'Try again',
       checking: 'Connecting\u2026',
       connected: 'Connected',
-      still: 'Still unable to connect',
+      still: 'Still unable to connect. Retrying automatically.',
     },
     vi: {
       title: 'Đang ngoại tuyến',
@@ -392,11 +392,16 @@
       retry: 'Thử lại',
       checking: 'Đang kết nối\u2026',
       connected: 'Đã kết nối',
-      still: 'Vẫn chưa có kết nối',
+      still: 'Vẫn chưa có kết nối. Sẽ tự động thử lại.',
     },
   };
 
-  const rawLang = (window.__fmessLang || navigator.language || 'en').toLowerCase();
+  const rawLang = (
+    window.__fmessLang ||
+    window.__fmessSettings?.lang ||
+    navigator.language ||
+    'en'
+  ).toLowerCase();
   const lang = rawLang.startsWith('vi') ? 'vi' : 'en';
   document.documentElement.lang = lang;
   const copy = COPY[lang];
@@ -550,7 +555,7 @@
   const btn = document.getElementById('retry-btn');
   const statusEl = document.getElementById('offline-status');
   const reducedMq = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let motionPref = window.__fmessMotion || '';
+  let motionPref = window.__fmessMotion || window.__fmessSettings?.motion || '';
   if (!motionPref) {
     try { motionPref = localStorage.getItem('messa.motion') || ''; } catch {}
   }
@@ -579,43 +584,119 @@
   btn.addEventListener('pointerenter', () => document.body.setAttribute('data-hover-retry', 'true'));
   btn.addEventListener('pointerleave', () => document.body.removeAttribute('data-hover-retry'));
 
-  const attemptRetry = () => {
-    if (document.body.dataset.state === 'checking') return;
+  const isTauriAppOrigin = /(^|\.)tauri\.localhost$|^tauri:$/.test(
+    location.hostname || location.protocol,
+  );
+  const RETRY_DELAYS_MS = [3000, 5000, 8000, 12000, 15000, 20000, 30000];
+  let autoRetryIndex = 0;
+  let autoRetryTimer = null;
+  let rippleTimer = null;
+  let checking = false;
+  let connected = false;
+
+  const clearAutoRetry = () => {
+    if (autoRetryTimer !== null) {
+      clearTimeout(autoRetryTimer);
+      autoRetryTimer = null;
+    }
+  };
+
+  const probeConnectivity = async () => {
+    if (isTauriAppOrigin && window.__TAURI_INTERNALS__?.invoke) {
+      try {
+        return Boolean(await window.__TAURI_INTERNALS__.invoke('check_connection'));
+      } catch {
+        return navigator.onLine;
+      }
+    }
+    return navigator.onLine;
+  };
+
+  const openMessenger = () => {
+    if (isTauriAppOrigin && window.__TAURI_INTERNALS__?.invoke) {
+      window.__TAURI_INTERNALS__
+        .invoke('open_messages')
+        .catch(() => location.reload());
+    } else {
+      location.reload();
+    }
+  };
+
+  const scheduleAutoRetry = () => {
+    clearAutoRetry();
+    if (connected || checking || document.hidden) return;
+    const delay = RETRY_DELAYS_MS[Math.min(autoRetryIndex, RETRY_DELAYS_MS.length - 1)];
+    autoRetryIndex += 1;
+    autoRetryTimer = setTimeout(() => {
+      autoRetryTimer = null;
+      if (!document.hidden && !connected) {
+        void attemptRetry({ manual: false });
+      }
+    }, delay);
+  };
+
+  const attemptRetry = async ({ manual = true } = {}) => {
+    if (checking || connected) return;
+    clearAutoRetry();
+    checking = true;
+    if (manual) autoRetryIndex = 0;
     document.body.dataset.state = 'checking';
     document.body.removeAttribute('data-ripple');
     btn.disabled = true;
     statusEl.dataset.visible = 'false';
 
-    setTimeout(() => {
-      if (navigator.onLine) {
-        document.body.dataset.state = 'connected';
-        setTimeout(() => {
-          const isTauriAppOrigin = /(^|\.)tauri\.localhost$|^tauri:$/.test(
-            location.hostname || location.protocol,
-          );
-          if (isTauriAppOrigin && window.__TAURI_INTERNALS__?.invoke) {
-            window.__TAURI_INTERNALS__
-              .invoke('menu_shortcut', { id: 'messages' })
-              .catch(() => location.reload());
-          } else {
-            location.reload();
-          }
-        }, 320);
-      } else {
-        document.body.dataset.state = 'idle';
-        btn.disabled = false;
-        document.body.setAttribute('data-ripple', 'true');
-        statusEl.dataset.visible = 'true';
-        setTimeout(() => document.body.removeAttribute('data-ripple'), 520);
-      }
-    }, 650);
+    const startedAt = performance.now();
+    const reachable = await probeConnectivity();
+    const elapsed = performance.now() - startedAt;
+    const minFeedbackMs = manual ? 350 : 200;
+    if (!reachable && elapsed < minFeedbackMs) {
+      await new Promise((r) => setTimeout(r, minFeedbackMs - elapsed));
+    }
+
+    if (reachable) {
+      connected = true;
+      checking = false;
+      document.body.dataset.state = 'connected';
+      setTimeout(openMessenger, isReducedMotion() ? 60 : 280);
+      return;
+    }
+
+    checking = false;
+    document.body.dataset.state = 'idle';
+    btn.disabled = false;
+    document.body.setAttribute('data-ripple', 'true');
+    statusEl.dataset.visible = 'true';
+    if (rippleTimer !== null) clearTimeout(rippleTimer);
+    rippleTimer = setTimeout(() => {
+      rippleTimer = null;
+      document.body.removeAttribute('data-ripple');
+    }, 520);
+    scheduleAutoRetry();
   };
 
-  btn.addEventListener('click', attemptRetry);
+  btn.addEventListener('click', () => void attemptRetry({ manual: true }));
   window.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === 'Enter' && !btn.disabled) attemptRetry();
+    if (e.key === 'Enter' && !btn.disabled) void attemptRetry({ manual: true });
   });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      clearAutoRetry();
+    } else if (!connected && !checking) {
+      autoRetryIndex = 0;
+      void attemptRetry({ manual: false });
+    }
+  });
+  window.addEventListener('online', () => {
+    if (!document.hidden && !connected && !checking) {
+      autoRetryIndex = 0;
+      void attemptRetry({ manual: false });
+    }
+  });
+
+  if (!document.hidden) {
+    scheduleAutoRetry();
+  }
 })();
 </script>
 </body>
