@@ -3,6 +3,7 @@
 import { chatLinks, isVisible } from '../dom/queries.ts';
 import type { Runtime, TimerId } from '../runtime.ts';
 import { ATTR_DARK, ATTR_UI, ID_ACCOUNT } from '../theme/contract.ts';
+import { extractThreadKey } from './mru-switcher.ts';
 import { formatChordInline, type ShortcutActionId, type ShortcutBindingStore } from './shortcut-registry.ts';
 
 export const CTRL_HOLD_DELAY_MS = 200;
@@ -31,6 +32,7 @@ const UI_MARK_TO_ACTION: Readonly<Record<string, ShortcutActionId>> = {
 
 const isDarkMode = (doc: Document, win: Window): boolean =>
   doc.documentElement.hasAttribute(ATTR_DARK) ||
+  doc.documentElement.classList?.contains('__fb-dark-mode') === true ||
   Boolean(win.__fmessDark) ||
   win.matchMedia?.('(prefers-color-scheme: dark)').matches === true;
 
@@ -54,10 +56,11 @@ export function installShortcutHints(
     }
     #${ID_BADGE_LAYER} .fmess-jump-badge {
       position: fixed;
-      min-width: 20px;
-      height: 20px;
+      min-width: 22px;
+      height: 22px;
       padding: 0 5px;
       border-radius: 6px;
+      box-sizing: border-box;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -66,23 +69,36 @@ export function installShortcutHints(
       font-weight: 650;
       font-variant-numeric: tabular-nums;
       line-height: 1;
-      background: #4f46e5;
-      color: #ffffff;
-      border: 1px solid rgba(255, 255, 255, 0.22);
-      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.26), 0 1px 0 rgba(15, 23, 42, 0.2);
+      background: #ffffff;
+      color: #1e293b;
+      border: 1px solid rgba(15, 23, 42, 0.16);
+      box-shadow: 0 1.5px 0 rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08);
       pointer-events: none;
       opacity: 0;
-      transform: scale(0.95);
+      transform: translate3d(0, 0, 0) scale(0.95);
       transition: opacity 80ms var(--hb-ease), transform 80ms var(--hb-ease);
     }
+    #${ID_BADGE_LAYER} .fmess-jump-badge[data-active="1"] {
+      background: #eef2ff;
+      color: #4338ca;
+      border-color: rgba(79, 70, 229, 0.34);
+      box-shadow: 0 1.5px 0 rgba(79, 70, 229, 0.2), 0 2px 6px rgba(79, 70, 229, 0.1);
+    }
     #${ID_BADGE_LAYER}[data-dark="1"] .fmess-jump-badge {
-      background: #6366f1;
-      border-color: rgba(255, 255, 255, 0.24);
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(0, 0, 0, 0.4);
+      background: #262a33;
+      color: #f1f5f9;
+      border-color: rgba(255, 255, 255, 0.16);
+      box-shadow: 0 1.5px 0 rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.42);
+    }
+    #${ID_BADGE_LAYER}[data-dark="1"] .fmess-jump-badge[data-active="1"] {
+      background: #252842;
+      color: #c7d2fe;
+      border-color: rgba(129, 140, 248, 0.42);
+      box-shadow: 0 1.5px 0 rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.45);
     }
     #${ID_BADGE_LAYER}[data-visible="1"] .fmess-jump-badge {
       opacity: 1;
-      transform: scale(1);
+      transform: translate3d(0, 0, 0) scale(1);
       transition: opacity 125ms var(--hb-ease), transform 125ms var(--hb-ease);
     }
     [${ATTR_UI}="tooltip-kbd"] {
@@ -117,6 +133,7 @@ export function installShortcutHints(
   // --- 1. Hold-Ctrl 1–9 sidebar badges ---
   let badgeLayer: HTMLElement | null = null;
   let holdTimer: TimerId | 0 = 0;
+  let hideTimer: TimerId | 0 = 0;
   let badgesShown = false;
 
   const clearHoldTimer = (): void => {
@@ -126,13 +143,24 @@ export function installShortcutHints(
     }
   };
 
+  const clearHideTimer = (): void => {
+    if (hideTimer) {
+      rt.clearTimeout(hideTimer);
+      hideTimer = 0;
+    }
+  };
+
   const hideBadges = (): void => {
     clearHoldTimer();
     if (!badgesShown && !badgeLayer) return;
     badgesShown = false;
     if (badgeLayer) {
       badgeLayer.dataset.visible = '0';
-      badgeLayer.replaceChildren();
+      clearHideTimer();
+      hideTimer = rt.setTimeout(() => {
+        hideTimer = 0;
+        if (!badgesShown && badgeLayer) badgeLayer.replaceChildren();
+      }, 95);
     }
   };
 
@@ -140,6 +168,7 @@ export function installShortcutHints(
     if (!deps.onChatsPage() || deps.isOverlayActive()) return;
     const links = chatLinks(doc).slice(0, 9);
     if (!links.length) return;
+    clearHideTimer();
     if (!badgeLayer?.isConnected) {
       badgeLayer = doc.createElement('div');
       badgeLayer.id = ID_BADGE_LAYER;
@@ -149,15 +178,22 @@ export function installShortcutHints(
     }
     badgeLayer.dataset.dark = isDarkMode(doc, win) ? '1' : '0';
     badgeLayer.replaceChildren();
+    const activeKey = extractThreadKey(rt.loc.pathname);
     const frag = doc.createDocumentFragment();
     links.forEach((link, idx) => {
       const rect = link.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0 || rect.bottom < 0 || rect.top > win.innerHeight) return;
       const badge = doc.createElement('span');
       badge.className = 'fmess-jump-badge';
+      const linkKey = extractThreadKey(link.href || link.getAttribute('href') || '');
+      if (activeKey && linkKey === activeKey) badge.dataset.active = '1';
       badge.textContent = String(idx + 1);
-      badge.style.left = `${Math.round(rect.left + 8)}px`;
-      badge.style.top = `${Math.round(rect.top + Math.max(4, (rect.height - 20) / 2))}px`;
+      // Trailing keycap on the right edge of the row; gracefully tucks bottom-right on narrow rails.
+      const narrow = rect.width < 96;
+      const left = narrow ? Math.round(rect.right - 26) : Math.round(rect.right - 34);
+      const top = narrow ? Math.round(rect.bottom - 26) : Math.round(rect.top + Math.max(4, (rect.height - 22) / 2));
+      badge.style.left = `${left}px`;
+      badge.style.top = `${top}px`;
       frag.append(badge);
     });
     badgeLayer.append(frag);
