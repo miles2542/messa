@@ -6,6 +6,7 @@
 //! app launchers keep the icon it was installed with.
 
 use std::{
+    borrow::Cow,
     fs,
     path::PathBuf,
     sync::{Mutex, OnceLock},
@@ -113,10 +114,10 @@ pub fn splash_logo_data_uri<R: Runtime>(app: &AppHandle<R>, custom_icon: bool) -
         .clone()
 }
 
-fn small<R: Runtime>(app: &AppHandle<R>) -> Option<Image<'static>> {
+fn active_bytes<R: Runtime>(app: &AppHandle<R>) -> Cow<'static, [u8]> {
     custom(app)
-        .and_then(|bytes| Image::from_bytes(&bytes).ok())
-        .or_else(|| Image::from_bytes(icon(theme(app).as_deref())).ok())
+        .map(Cow::Owned)
+        .unwrap_or_else(|| Cow::Borrowed(icon(theme(app).as_deref())))
 }
 
 /// Asks for a .png or .ico picture, checks it and keeps a copy as the app's
@@ -191,19 +192,300 @@ pub fn reset_app_icon<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
 
 /// Shows the chosen theme's icon everywhere Messa has one.
 pub fn apply<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(image) = small(app) {
-        for window in tauri::Manager::webview_windows(app).values() {
-            let _ = window.set_icon(image.clone());
-        }
-        if let Some(tray) = app.tray_by_id("main") {
+    let bytes = active_bytes(app);
+    for window in tauri::Manager::webview_windows(app).values() {
+        apply_bytes_to_window(window, &bytes);
+    }
+    if let Some(tray) = app.tray_by_id("main") {
+        if let Ok(image) = Image::from_bytes(&bytes) {
             let _ = tray.set_icon(Some(image));
         }
     }
 }
 
-/// For a window opened after the theme was applied (Settings, calls).
+/// For a window opened after the theme was applied (Settings, calls), and for
+/// the main window on Windows so its taskbar icon gets a DPI-scaled `ICON_BIG`.
 pub fn apply_to<R: Runtime>(window: &WebviewWindow<R>) {
-    if let Some(image) = small(tauri::Manager::app_handle(window)) {
+    let bytes = active_bytes(tauri::Manager::app_handle(window));
+    apply_bytes_to_window(window, &bytes);
+}
+
+#[cfg(windows)]
+pub fn refresh_window_icons<R: Runtime>(window: &tauri::Window<R>) {
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let bytes = active_bytes(window.app_handle());
+    let _ = apply_win32_hwnd_icons(hwnd.0, &bytes);
+}
+
+#[cfg(windows)]
+pub fn release_window_icons<R: Runtime>(window: &tauri::Window<R>) {
+    if let Ok(hwnd) = window.hwnd() {
+        win32::release_hwnd(hwnd.0);
+    }
+}
+
+fn apply_bytes_to_window<R: Runtime>(window: &WebviewWindow<R>, bytes: &[u8]) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        if apply_win32_hwnd_icons(hwnd.0, bytes) {
+            return;
+        }
+    }
+    if let Ok(image) = Image::from_bytes(bytes) {
         let _ = window.set_icon(image);
+    }
+}
+
+#[cfg(windows)]
+fn apply_win32_hwnd_icons(hwnd: *mut core::ffi::c_void, bytes: &[u8]) -> bool {
+    win32::apply_hwnd(hwnd, bytes)
+}
+
+/// Picks the best ICO directory entry for a target `(width, height)` box:
+/// smallest entry >= target (highest bpp on ties), else largest entry.
+#[cfg(any(windows, test))]
+fn select_ico_entry(bytes: &[u8], target_w: i32, target_h: i32) -> Option<&[u8]> {
+    if bytes.len() < 6 || bytes[0..4] != [0, 0, 1, 0] {
+        return None;
+    }
+    let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
+    let dir_end = 6usize.checked_add(count.checked_mul(16)?)?;
+    if dir_end > bytes.len() {
+        return None;
+    }
+
+    let mut best_ge: Option<(i32, u16, &[u8])> = None;
+    let mut best_any: Option<(i32, u16, &[u8])> = None;
+
+    for i in 0..count {
+        let entry = &bytes[6 + i * 16..6 + (i + 1) * 16];
+        let w = if entry[0] == 0 { 256 } else { entry[0] as i32 };
+        let h = if entry[1] == 0 { 256 } else { entry[1] as i32 };
+        let bpp = u16::from_le_bytes([entry[6], entry[7]]);
+        let size = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
+        let offset = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
+        let Some(end) = offset.checked_add(size) else {
+            continue;
+        };
+        if size == 0 || end > bytes.len() {
+            continue;
+        }
+        let payload = &bytes[offset..end];
+        let dim = w.min(h);
+
+        if w >= target_w && h >= target_h {
+            let better = match best_ge {
+                None => true,
+                Some((bw, bbpp, _)) => dim < bw || (dim == bw && bpp > bbpp),
+            };
+            if better {
+                best_ge = Some((dim, bpp, payload));
+            }
+        }
+        let better_any = match best_any {
+            None => true,
+            Some((bw, bbpp, _)) => dim > bw || (dim == bw && bpp > bbpp),
+        };
+        if better_any {
+            best_any = Some((dim, bpp, payload));
+        }
+    }
+
+    best_ge.or(best_any).map(|(_, _, payload)| payload)
+}
+
+#[cfg(windows)]
+mod win32 {
+    use std::{
+        collections::HashMap,
+        ffi::c_void,
+        sync::{Mutex, OnceLock},
+    };
+
+    use windows_sys::Win32::UI::{
+        HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
+        WindowsAndMessaging::{
+            CreateIconFromResourceEx, DestroyIcon, GetSystemMetrics, SendMessageW, HICON, ICON_BIG,
+            ICON_SMALL, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+            WM_SETICON,
+        },
+    };
+
+    use super::select_ico_entry;
+
+    const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+
+    static OWNED_ICONS: OnceLock<Mutex<HashMap<isize, (isize, isize)>>> = OnceLock::new();
+
+    fn owned_icons() -> &'static Mutex<HashMap<isize, (isize, isize)>> {
+        OWNED_ICONS.get_or_init(|| Mutex::new(HashMap::new()))
+    }
+
+    fn icon_metrics(hwnd: *mut c_void) -> ((i32, i32), (i32, i32)) {
+        // SAFETY: Win32 metric queries accept any HWND and return 0 on failure.
+        unsafe {
+            let dpi = GetDpiForWindow(hwnd);
+            if dpi > 0 {
+                (
+                    (
+                        GetSystemMetricsForDpi(SM_CXICON, dpi),
+                        GetSystemMetricsForDpi(SM_CYICON, dpi),
+                    ),
+                    (
+                        GetSystemMetricsForDpi(SM_CXSMICON, dpi),
+                        GetSystemMetricsForDpi(SM_CYSMICON, dpi),
+                    ),
+                )
+            } else {
+                (
+                    (GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON)),
+                    (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)),
+                )
+            }
+        }
+    }
+
+    pub(super) fn create_hicon(bytes: &[u8], width: i32, height: i32) -> Option<HICON> {
+        let payload = if bytes.starts_with(PNG_SIG) {
+            bytes
+        } else {
+            select_ico_entry(bytes, width, height)?
+        };
+        let len = u32::try_from(payload.len()).ok()?;
+        // SAFETY: `payload` is a valid byte slice of length `len`; `CreateIconFromResourceEx`
+        // decodes PNG or DIB icon resources and returns a newly allocated HICON or null.
+        let hicon = unsafe {
+            CreateIconFromResourceEx(
+                payload.as_ptr(),
+                len,
+                1,
+                0x0003_0000,
+                width,
+                height,
+                LR_DEFAULTCOLOR,
+            )
+        };
+        (!hicon.is_null()).then_some(hicon)
+    }
+
+    pub(super) fn apply_hwnd(hwnd: *mut c_void, bytes: &[u8]) -> bool {
+        let ((big_w, big_h), (small_w, small_h)) = icon_metrics(hwnd);
+        let Some(big) = create_hicon(bytes, big_w, big_h) else {
+            return false;
+        };
+        let Some(small) = create_hicon(bytes, small_w, small_h) else {
+            // SAFETY: `big` was just created by `CreateIconFromResourceEx`.
+            unsafe {
+                DestroyIcon(big);
+            }
+            return false;
+        };
+
+        // SAFETY: `hwnd` is a live top-level window handle and both HICONs are valid.
+        unsafe {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, big as isize);
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small as isize);
+        }
+
+        let prev = owned_icons()
+            .lock()
+            .ok()
+            .and_then(|mut map| map.insert(hwnd as isize, (big as isize, small as isize)));
+        if let Some((old_big, old_small)) = prev {
+            // SAFETY: `old_big` and `old_small` were created by `create_hicon` and
+            // have already been replaced on `hwnd`.
+            unsafe {
+                DestroyIcon(old_big as HICON);
+                DestroyIcon(old_small as HICON);
+            }
+        }
+        true
+    }
+
+    pub(super) fn release_hwnd(hwnd: *mut c_void) {
+        let prev = owned_icons()
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&(hwnd as isize)));
+        if let Some((old_big, old_small)) = prev {
+            // SAFETY: Window is destroyed; these HICONs were created by `create_hicon`.
+            unsafe {
+                DestroyIcon(old_big as HICON);
+                DestroyIcon(old_small as HICON);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_ico(entries: &[(u8, u8, u16, &[u8])]) -> Vec<u8> {
+        let mut out = vec![0, 0, 1, 0];
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        let mut offset = 6 + entries.len() * 16;
+        for &(w, h, bpp, payload) in entries {
+            out.push(w);
+            out.push(h);
+            out.push(0);
+            out.push(0);
+            out.extend_from_slice(&1u16.to_le_bytes());
+            out.extend_from_slice(&bpp.to_le_bytes());
+            out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(offset as u32).to_le_bytes());
+            offset += payload.len();
+        }
+        for &(_, _, _, payload) in entries {
+            out.extend_from_slice(payload);
+        }
+        out
+    }
+
+    #[test]
+    fn select_ico_entry_prefers_smallest_entry_meeting_target() {
+        let ico = fake_ico(&[
+            (16, 16, 32, b"p16"),
+            (32, 32, 32, b"p32"),
+            (48, 48, 32, b"p48"),
+            (0, 0, 32, b"p256"),
+        ]);
+        assert_eq!(select_ico_entry(&ico, 48, 48), Some(b"p48".as_slice()));
+        assert_eq!(select_ico_entry(&ico, 40, 40), Some(b"p48".as_slice()));
+        assert_eq!(select_ico_entry(&ico, 24, 24), Some(b"p32".as_slice()));
+        assert_eq!(select_ico_entry(&ico, 64, 64), Some(b"p256".as_slice()));
+    }
+
+    #[test]
+    fn select_ico_entry_falls_back_to_largest_when_all_smaller() {
+        let ico = fake_ico(&[(16, 16, 32, b"p16"), (32, 32, 32, b"p32")]);
+        assert_eq!(select_ico_entry(&ico, 48, 48), Some(b"p32".as_slice()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn win32_creates_hicons_for_default_and_theme_pngs_and_ico() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon;
+
+        for theme in [None, Some("zalo"), Some("whatsapp"), Some("teams")] {
+            for (w, h) in [(48, 48), (24, 24)] {
+                let hicon = win32::create_hicon(icon(theme), w, h)
+                    .expect("expected valid HICON from bundled PNG");
+                unsafe {
+                    DestroyIcon(hicon);
+                }
+            }
+        }
+
+        let ico = include_bytes!("../icons/icon.ico");
+        for (w, h) in [(48, 48), (24, 24)] {
+            let hicon =
+                win32::create_hicon(ico, w, h).expect("expected valid HICON from bundled ICO");
+            unsafe {
+                DestroyIcon(hicon);
+            }
+        }
     }
 }
