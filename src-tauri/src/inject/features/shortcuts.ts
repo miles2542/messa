@@ -1,4 +1,4 @@
-import { chatLinks, isVisible } from '../dom/queries.ts';
+import { chatLinks, fieldWithCursor, isVisible } from '../dom/queries.ts';
 import type { Runtime } from '../runtime.ts';
 import { ATTR_UI } from '../theme/contract.ts';
 
@@ -6,6 +6,8 @@ export interface ShortcutsDeps {
   onChatsPage: () => boolean;
   isViewerOpen: () => boolean;
   onMruTab?: (event: KeyboardEvent) => boolean;
+  onToggleSidebar?: () => void;
+  onBeforeSearch?: () => boolean;
 }
 
 export interface ShortcutsHandle {
@@ -13,6 +15,7 @@ export interface ShortcutsHandle {
   newMessage: () => void;
   openChat: (index: number) => void;
   moveChat: (step: number) => void;
+  toggleSidebar: () => void;
 }
 
 const MENU_KEYS: Record<string, string> = {
@@ -35,10 +38,20 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
 
   const shortcuts: ShortcutsHandle = {
     search() {
-      const inputs = [...doc.querySelectorAll<HTMLInputElement>('input[type="search"]')];
-      const input = inputs.find(isVisible) ?? inputs.find((el) => el.closest('[role="navigation"]'));
-      input?.focus();
-      input?.select();
+      const expanded = deps.onBeforeSearch?.() ?? false;
+      const focusInput = (): boolean => {
+        const inputs = [...doc.querySelectorAll<HTMLInputElement>('input[type="search"]')];
+        const input = inputs.find(isVisible) ?? inputs.find((el) => el.closest('[role="navigation"]'));
+        if (!input) return false;
+        input.focus();
+        input.select();
+        return true;
+      };
+      if (!focusInput() && expanded) {
+        rt.requestAnimationFrame(() => {
+          focusInput();
+        });
+      }
     },
     newMessage() {
       doc.querySelector<HTMLElement>('a[href="/messages/new/"]')?.click();
@@ -50,6 +63,9 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
       const links = chatLinks(doc);
       const current = links.findIndex((link) => new URL(link.href).pathname === loc.pathname);
       links[Math.max(0, Math.min(links.length - 1, current + step))]?.click();
+    },
+    toggleSidebar() {
+      deps.onToggleSidebar?.();
     },
   };
 
@@ -219,7 +235,11 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
       let action: [keyof ShortcutsHandle, number?] | null = null;
       if (primary && !event.shiftKey && !event.altKey && event.code === 'KeyK') action = ['search'];
       else if (primary && !event.shiftKey && !event.altKey && event.code === 'KeyN') action = ['newMessage'];
-      else if (primary && !event.shiftKey && !event.altKey && /^Digit[1-9]$/.test(event.code)) {
+      else if (primary && !event.shiftKey && !event.altKey && event.code === 'KeyB' && !fieldWithCursor(doc)) {
+        action = ['toggleSidebar'];
+      } else if (primary && event.shiftKey && !event.altKey && event.code === 'KeyE') {
+        action = ['toggleSidebar'];
+      } else if (primary && !event.shiftKey && !event.altKey && /^Digit[1-9]$/.test(event.code)) {
         action = ['openChat', Number(event.code.slice(5)) - 1];
       } else if (primary && event.shiftKey && event.code === 'BracketRight') action = ['moveChat', 1];
       else if (primary && event.shiftKey && event.code === 'BracketLeft') action = ['moveChat', -1];

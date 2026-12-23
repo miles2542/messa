@@ -24,6 +24,7 @@ export interface ThemeHooksDeps {
   getCurrentAccount: () => AccountInfo | null;
   openAccountMenuAt: (x: number, y: number) => void;
   onScheduleSearchSync: () => void;
+  onToggleSidebar?: () => void;
 }
 
 export interface ThemeHooksHandle {
@@ -31,7 +32,6 @@ export interface ThemeHooksHandle {
   syncSearchBox: (placeholder?: string) => void;
 }
 
-const SIDEBAR_COLLAPSED_KEY = 'fmess.sidebarCollapsed';
 const MAX_EMOJI_PICTURES = 200;
 const REACT_ICON = 'M111 203a9.5';
 
@@ -106,60 +106,6 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
   const ResizeObserverImpl: typeof ResizeObserver | undefined =
     (win as unknown as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver ??
     (typeof ResizeObserver === 'function' ? ResizeObserver : undefined);
-
-  const getSessionStorage = (): Storage | undefined => {
-    try {
-      return (
-        (win as unknown as { sessionStorage?: Storage }).sessionStorage ??
-        (typeof sessionStorage !== 'undefined' ? sessionStorage : undefined)
-      );
-    } catch {
-      return undefined;
-    }
-  };
-  const getLocalStorage = (): Storage | undefined => {
-    try {
-      return (
-        (win as unknown as { localStorage?: Storage }).localStorage ??
-        (typeof localStorage !== 'undefined' ? localStorage : undefined)
-      );
-    } catch {
-      return undefined;
-    }
-  };
-
-  // Restore persisted sidebar-collapsed state on boot (preserved across theme teardown).
-  // Read sessionStorage first because Facebook purges localStorage shortly after boot;
-  // fall back to localStorage and mirror '1' into sessionStorage when recovered from it.
-  const readSidebarCollapsed = (): boolean => {
-    try {
-      const sessionVal = getSessionStorage()?.getItem(SIDEBAR_COLLAPSED_KEY);
-      if (sessionVal === '1') return true;
-      if (sessionVal === '0') return false;
-    } catch {}
-    try {
-      if (getLocalStorage()?.getItem(SIDEBAR_COLLAPSED_KEY) === '1') {
-        try {
-          getSessionStorage()?.setItem(SIDEBAR_COLLAPSED_KEY, '1');
-        } catch {}
-        return true;
-      }
-    } catch {}
-    return false;
-  };
-  const writeSidebarCollapsed = (collapsed: boolean): void => {
-    const value = collapsed ? '1' : '0';
-    try {
-      getSessionStorage()?.setItem(SIDEBAR_COLLAPSED_KEY, value);
-    } catch {}
-    try {
-      getLocalStorage()?.setItem(SIDEBAR_COLLAPSED_KEY, value);
-    } catch {}
-  };
-
-  if (readSidebarCollapsed()) {
-    rt.withRoot((root) => root.setAttribute(ATTR_SIDEBAR_COLLAPSED, ''));
-  }
 
   const emojiPictures = new Map<string, string>(EMOJI_PICTURES);
   const learnEmoji = (root: Element): void => {
@@ -350,8 +296,11 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
   };
 
   const toggleSidebar = (): void => {
-    const collapsed = doc.documentElement.toggleAttribute(ATTR_SIDEBAR_COLLAPSED);
-    writeSidebarCollapsed(collapsed);
+    if (deps.onToggleSidebar) {
+      deps.onToggleSidebar();
+    } else {
+      doc.documentElement.toggleAttribute(ATTR_SIDEBAR_COLLAPSED);
+    }
     refreshThemeConfig(true);
     deps.onScheduleSearchSync();
   };

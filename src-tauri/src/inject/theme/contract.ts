@@ -7,6 +7,9 @@ export const UI_MARKS = {
     'composer',
     'composer-bar',
     'chat-header',
+    'list-header',
+    'list-header-wrap',
+    'list-tabs-wrap',
     'details',
     'reactions',
     'record-cancel',
@@ -55,6 +58,8 @@ export const THEME_CONTRACT = {
     'data-fmess-name',
     'data-fmess-reacted',
     'data-fmess-sidebar-collapsed',
+    'data-fmess-sidebar-mode',
+    'data-fmess-sidebar-peek',
     'data-fmess-ui',
     'data-fmess-unread',
     // Documented external-compatibility attributes supported for custom themes.
@@ -93,6 +98,9 @@ export const THEME_CONTRACT = {
     'fmess-downloaded',
     'fmess-passkey-note',
     'fmess-scroll-indicator',
+    'fmess-sidebar-toggle',
+    'fmess-sidebar-toggle-float',
+    'fmess-sidebar-hotzone',
   ],
   hookClasses: [
     'fmess-pane-edge',
@@ -130,6 +138,8 @@ export const ATTR_UNREDACT = 'data-fmess-unredact';
 export const ATTR_REDACT_ITEM = 'data-fmess-redact-item';
 export const ATTR_UNCHECKED = 'data-fmess-unchecked';
 export const ATTR_SIDEBAR_COLLAPSED = 'data-fmess-sidebar-collapsed';
+export const ATTR_SIDEBAR_MODE = 'data-fmess-sidebar-mode';
+export const ATTR_SIDEBAR_PEEK = 'data-fmess-sidebar-peek';
 export const ATTR_HOVER = 'data-fmess-hover';
 export const ATTR_WINDOW_HOVER = 'data-fmess-window-hover';
 export const ATTR_REACTED = 'data-fmess-reacted';
@@ -159,6 +169,9 @@ export const ID_PASSKEY_NOTE = 'fmess-passkey-note';
 export const ID_SCROLL_INDICATOR = 'fmess-scroll-indicator';
 export const ID_PINNED_STYLE = 'fmess-pinned-style';
 export const ID_PINNED_FALLBACK_MENU = 'fmess-pinned-fallback-menu';
+export const ID_SIDEBAR_TOGGLE = 'fmess-sidebar-toggle';
+export const ID_SIDEBAR_TOGGLE_FLOAT = 'fmess-sidebar-toggle-float';
+export const ID_SIDEBAR_HOTZONE = 'fmess-sidebar-hotzone';
 
 export const createEmptyPerfStats = (): FMessPerfStats => ({
   markAttempts: 0,

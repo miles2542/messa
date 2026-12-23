@@ -774,7 +774,8 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     const el = cachedButton?.isConnected ? cachedButton : doc.getElementById(ID_ACCOUNT);
     if (!el || !account) return;
     const box = el.getBoundingClientRect();
-    openMenuAt(box.left, box.bottom + 6, el, fromKeyboard);
+    const visible = box.width > 0 && box.height > 0;
+    openMenuAt(visible ? box.left : 12, visible ? box.bottom + 6 : 52, el, fromKeyboard);
   };
 
   const syncButton = (force = false): void => {

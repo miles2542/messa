@@ -1324,6 +1324,22 @@
             </div>
           </div>
           <div class="row" data-row>
+            <span class="label"><span data-i18n="collapsedSidebar">Collapsed sidebar</span>
+              <span class="hint" data-i18n="collapsedSidebarHint">How the chat list behaves when collapsed (Ctrl+B or Ctrl+Shift+E).</span>
+            </span>
+            <select data-key="sidebarCollapseMode" class="native-select-hidden" aria-hidden="true" tabindex="-1">
+              <option value="" data-i18n="sidebarModeHide">Hide</option>
+              <option value="rail" data-i18n="sidebarModeRail">Avatars</option>
+              <option value="peek" data-i18n="sidebarModePeek">Hover</option>
+            </select>
+            <div class="seg" id="sidebar-collapse-seg" data-for-seg-key="sidebarCollapseMode" role="radiogroup" aria-label="Collapsed sidebar" data-i18n-label="collapsedSidebar">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="" aria-checked="false" data-i18n="sidebarModeHide">Hide</button>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="rail" aria-checked="false" data-i18n="sidebarModeRail">Avatars</button>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="peek" aria-checked="false" data-i18n="sidebarModePeek">Hover</button>
+            </div>
+          </div>
+          <div class="row" data-row>
             <span class="label"><span data-i18n="textSize">Text size</span>
               <span class="hint"><kbd data-zoom-shortcuts></kbd></span>
             </span>
@@ -1517,6 +1533,11 @@
     darkModeHint: 'Giao diện của Messenger. Tự động là theo hệ thống.',
     animations: 'Hiệu ứng chuyển động',
     animationsHint: 'Hiệu ứng chuyển cảnh và màn hình chờ của Messa. Chọn Bật để giữ hiệu ứng ngay cả khi Windows đang bật giảm chuyển động.',
+    collapsedSidebar: 'Thu gọn danh sách chat',
+    collapsedSidebarHint: 'Cách hiển thị danh sách chat khi thu gọn (Ctrl+B hoặc Ctrl+Shift+E).',
+    sidebarModeHide: 'Ẩn hẳn',
+    sidebarModeRail: 'Ảnh đại diện',
+    sidebarModePeek: 'Rê chuột',
   };
 
   let lang = window.__fmessLang ?? 'en';
@@ -1934,6 +1955,7 @@
   }
   bindSegmented(document.getElementById('dark-mode-seg'), document.querySelector('select[data-pref="darkMode"]'));
   bindSegmented(document.getElementById('motion-seg'), document.querySelector('select[data-key="motion"]'));
+  bindSegmented(document.getElementById('sidebar-collapse-seg'), document.querySelector('select[data-key="sidebarCollapseMode"]'));
 
   function applyMotionDom(motion) {
     if (motion === 'on' || motion === 'off') {
@@ -2262,7 +2284,7 @@
       const key = input.dataset.key;
       const value =
         input.type === 'checkbox' ? input.checked
-        : input.type === 'text' || key === 'language' || key === 'font' || key === 'motion' ? input.value.trim() || null
+        : input.type === 'text' || key === 'language' || key === 'font' || key === 'motion' || key === 'sidebarCollapseMode' ? input.value.trim() || null
         : Number(input.value);
       if (key === 'launchAtLogin') continue;
       settings[key] = value;

@@ -70,6 +70,12 @@ pub struct Settings {
     /// Messa's own motion preference, "on" (always animate) or "off" (always
     /// reduce); none follows the system's reduced-motion setting.
     pub motion: Option<String>,
+    /// How the left chat list collapses: none hides it completely, "rail" keeps
+    /// a slim avatar strip, "peek" reveals the avatar strip on left-edge hover.
+    pub sidebar_collapse_mode: Option<String>,
+    /// Whether the left chat list is currently collapsed (persisted by the page
+    /// via `set_sidebar_collapsed`, not edited in the Settings window).
+    pub sidebar_collapsed: bool,
 }
 
 /// In CSS pixels. Set by the page (set_pane_widths), not the Settings window.
@@ -236,6 +242,8 @@ impl Default for Settings {
             pinned_chats: BTreeMap::new(),
             language: None,
             motion: None,
+            sidebar_collapse_mode: None,
+            sidebar_collapsed: false,
         }
     }
 }
@@ -254,6 +262,14 @@ impl Settings {
             .as_deref()
             .map(str::trim)
             .filter(|font| !font.is_empty())
+    }
+}
+
+pub fn normalize_sidebar_collapse_mode(value: Option<String>) -> Option<String> {
+    match value.as_deref().map(str::trim) {
+        Some("rail") => Some("rail".into()),
+        Some("peek") => Some("peek".into()),
+        _ => None,
     }
 }
 
@@ -309,10 +325,12 @@ pub struct SettingsView {
 }
 
 pub fn init<R: Runtime>(app: &AppHandle<R>) -> Settings {
-    let settings = settings_path(app)
+    let mut settings: Settings = settings_path(app)
         .and_then(|path| fs::read(path).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    settings.sidebar_collapse_mode =
+        normalize_sidebar_collapse_mode(settings.sidebar_collapse_mode);
     app.manage(SettingsState(Mutex::new(Settings::clone(&settings))));
     app.manage(MessengerPrefsState::default());
     settings
@@ -380,13 +398,17 @@ pub fn update_settings<R: Runtime>(
             std::mem::take(&mut current.pane_widths),
             std::mem::take(&mut current.pinned_chats),
             current.custom_icon,
+            current.sidebar_collapsed,
         );
         *current = settings;
+        current.sidebar_collapse_mode =
+            normalize_sidebar_collapse_mode(current.sidebar_collapse_mode.take());
         (
             current.messenger_dark_mode,
             current.pane_widths,
             current.pinned_chats,
             current.custom_icon,
+            current.sidebar_collapsed,
         ) = kept;
     })?;
 
@@ -487,6 +509,24 @@ pub fn set_pane_widths<R: Runtime>(app: AppHandle<R>, widths: PaneWidths) -> Res
         return Ok(());
     }
     change(&app, |settings| settings.pane_widths = widths)?;
+    bump_generation();
+    Ok(())
+}
+
+/// Called by inject.js when the user toggles the left sidebar collapsed state.
+#[tauri::command]
+pub fn set_sidebar_collapsed<R: Runtime>(
+    app: AppHandle<R>,
+    window: WebviewWindow<R>,
+    collapsed: bool,
+) -> Result<(), String> {
+    if window.label() != MAIN_WINDOW {
+        return Err("unauthorized window".into());
+    }
+    if current(&app).sidebar_collapsed == collapsed {
+        return Ok(());
+    }
+    change(&app, |settings| settings.sidebar_collapsed = collapsed)?;
     bump_generation();
     Ok(())
 }
@@ -652,6 +692,8 @@ pub fn page_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> Str
         // For the notifications the page writes itself.
         "lang": Lang::from_setting(settings.language.as_deref()),
         "motion": settings.motion,
+        "sidebarCollapseMode": settings.sidebar_collapse_mode,
+        "sidebarCollapsed": settings.sidebar_collapsed,
     })
     .to_string()
 }
@@ -669,6 +711,8 @@ pub fn popup_page_settings(settings: &Settings) -> String {
         "showPinnedChats": settings.show_pinned_chats,
         "lang": Lang::from_setting(settings.language.as_deref()),
         "motion": settings.motion,
+        "sidebarCollapseMode": settings.sidebar_collapse_mode,
+        "sidebarCollapsed": settings.sidebar_collapsed,
     })
     .to_string()
 }
@@ -695,6 +739,18 @@ fn build_settings_patch_json(
     }
     if next.motion != previous.motion {
         patch.insert("motion".into(), serde_json::json!(next.motion));
+    }
+    if next.sidebar_collapse_mode != previous.sidebar_collapse_mode {
+        patch.insert(
+            "sidebarCollapseMode".into(),
+            serde_json::json!(next.sidebar_collapse_mode),
+        );
+    }
+    if next.sidebar_collapsed != previous.sidebar_collapsed {
+        patch.insert(
+            "sidebarCollapsed".into(),
+            serde_json::json!(next.sidebar_collapsed),
+        );
     }
     if language_changed {
         patch.insert(
@@ -1119,9 +1175,75 @@ mod tests {
             serde_json::json!({ "lang": "vi" })
         );
 
+        // Sidebar collapse mode change includes sidebarCollapseMode only.
+        let mut new_sidebar = base.clone();
+        new_sidebar.sidebar_collapse_mode = Some("rail".into());
+        let sidebar_delta = build_settings_patch_json(
+            &base,
+            &new_sidebar,
+            false,
+            || panic!("theme builder must not run"),
+            || panic!("font builder must not run"),
+        )
+        .expect("sidebar delta expected");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&sidebar_delta).unwrap(),
+            serde_json::json!({ "sidebarCollapseMode": "rail" })
+        );
+
         let before = generation();
         let after = bump_generation();
         assert!(after > before);
         assert_eq!(generation(), after);
+    }
+
+    #[test]
+    fn sidebar_collapse_mode_normalization_and_collapsed_serialization() {
+        assert_eq!(normalize_sidebar_collapse_mode(None), None);
+        assert_eq!(normalize_sidebar_collapse_mode(Some("".into())), None);
+        assert_eq!(normalize_sidebar_collapse_mode(Some("hidden".into())), None);
+        assert_eq!(normalize_sidebar_collapse_mode(Some("bogus".into())), None);
+        assert_eq!(
+            normalize_sidebar_collapse_mode(Some("rail".into())),
+            Some("rail".into())
+        );
+        assert_eq!(
+            normalize_sidebar_collapse_mode(Some("  peek  ".into())),
+            Some("peek".into())
+        );
+
+        // Missing sidebarCollapsed in JSON defaults to false.
+        let decoded_default: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!decoded_default.sidebar_collapsed);
+        assert_eq!(decoded_default.sidebar_collapse_mode, None);
+
+        // sidebarCollapsed: true round-trips cleanly.
+        let s = Settings {
+            sidebar_collapsed: true,
+            sidebar_collapse_mode: Some("peek".into()),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"sidebarCollapsed\":true"));
+        let decoded: Settings = serde_json::from_str(&json).unwrap();
+        assert!(decoded.sidebar_collapsed);
+        assert_eq!(decoded.sidebar_collapse_mode.as_deref(), Some("peek"));
+
+        // Patch JSON includes sidebarCollapsed when toggled.
+        let base = Settings::default();
+        let mut collapsed = base.clone();
+        collapsed.sidebar_collapsed = true;
+        let delta = build_settings_patch_json(
+            &base,
+            &collapsed,
+            false,
+            || panic!("theme builder must not run"),
+            || panic!("font builder must not run"),
+        )
+        .expect("sidebarCollapsed delta expected");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&delta).unwrap(),
+            serde_json::json!({ "sidebarCollapsed": true })
+        );
     }
 }

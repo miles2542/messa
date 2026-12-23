@@ -78,6 +78,7 @@ fn main() {
             "menu_shortcut",
             "sync_messenger_prefs",
             "set_pane_widths",
+            "set_sidebar_collapsed",
             "get_pinned_chats",
             "set_pinned_chats",
             "set_messenger_pref",
