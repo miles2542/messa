@@ -1,4 +1,4 @@
-// Hold-Ctrl 1–9 sidebar badges (200 ms hold delay, zero flicker on quick taps)
+// Hold-Ctrl 1–9 sidebar/search badges (default 140 ms hold delay, zero flicker on quick taps)
 // and live hover tooltip shortcut hints for shortcut-bound UI buttons.
 import { chatLinks, isVisible } from '../dom/queries.ts';
 import type { Runtime, TimerId } from '../runtime.ts';
@@ -6,19 +6,36 @@ import { ATTR_DARK, ATTR_UI, ID_ACCOUNT } from '../theme/contract.ts';
 import { extractThreadKey } from './mru-switcher.ts';
 import { formatChordInline, type ShortcutActionId, type ShortcutBindingStore } from './shortcut-registry.ts';
 
-export const CTRL_HOLD_DELAY_MS = 200;
+export const CTRL_HOLD_DELAY_MS = 140;
+export const MAX_CTRL_HOLD_DELAY_MS = 1000;
 export const ID_HINTS_STYLE = 'fmess-shortcut-hints-style';
 export const ID_BADGE_LAYER = 'fmess-ctrl-jump-badges';
+
+export interface JumpTargetResolution {
+  targets: HTMLElement[];
+  clipRect?: DOMRect | null;
+  suppressed?: boolean;
+}
 
 export interface ShortcutHintsDeps {
   onChatsPage: () => boolean;
   isOverlayActive: () => boolean;
-  holdDelayMs?: number;
+  holdDelayMs?: number | null;
+  resolveJumpTargets?: () => JumpTargetResolution;
 }
 
 export interface ShortcutHintsHandle {
   hideBadges: () => void;
+  setHoldDelayMs: (delayMs: number | null | undefined) => void;
   dispose: () => void;
+}
+
+export function normalizeHoldDelayMs(value: number | null | undefined): number {
+  if (value === null || value === undefined) return CTRL_HOLD_DELAY_MS;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return CTRL_HOLD_DELAY_MS;
+  if (n <= 0) return 0;
+  return Math.min(MAX_CTRL_HOLD_DELAY_MS, Math.max(1, Math.round(n)));
 }
 
 const UI_MARK_TO_ACTION: Readonly<Record<string, ShortcutActionId>> = {
@@ -44,7 +61,7 @@ export function installShortcutHints(
   deps: ShortcutHintsDeps,
 ): ShortcutHintsHandle {
   const { win, doc } = rt;
-  const holdDelayMs = deps.holdDelayMs ?? CTRL_HOLD_DELAY_MS;
+  let holdDelayMs = normalizeHoldDelayMs(deps.holdDelayMs);
 
   const style = doc.createElement('style');
   style.id = ID_HINTS_STYLE;
@@ -170,9 +187,12 @@ export function installShortcutHints(
   };
 
   const showBadges = (): void => {
-    if (!deps.onChatsPage() || deps.isOverlayActive()) return;
-    const links = chatLinks(doc).slice(0, 9);
-    if (!links.length) return;
+    if (holdDelayMs === 0 || !deps.onChatsPage() || deps.isOverlayActive()) return;
+    const resolved = deps.resolveJumpTargets?.();
+    if (resolved?.suppressed) return;
+    const targets = (resolved ? resolved.targets : chatLinks(doc)).slice(0, 9);
+    if (!targets.length) return;
+    const clipRect = resolved?.clipRect ?? null;
     clearHideTimer();
     if (!badgeLayer?.isConnected) {
       badgeLayer = doc.createElement('div');
@@ -185,8 +205,9 @@ export function installShortcutHints(
     badgeLayer.replaceChildren();
     const activeKey = extractThreadKey(rt.loc.pathname);
     const frag = doc.createDocumentFragment();
-    links.forEach((link, idx) => {
-      const rect = link.getBoundingClientRect();
+    let placed = 0;
+    targets.forEach((target, idx) => {
+      const rect = target.getBoundingClientRect();
       if (
         rect.width <= 0 ||
         rect.height <= 0 ||
@@ -197,19 +218,43 @@ export function installShortcutHints(
       ) {
         return;
       }
+      if (
+        clipRect &&
+        clipRect.width > 0 &&
+        clipRect.height > 0 &&
+        (rect.bottom <= clipRect.top + 4 || rect.top >= clipRect.bottom - 4)
+      ) {
+        return;
+      }
       const badge = doc.createElement('span');
       badge.className = 'fmess-jump-badge';
-      const linkKey = extractThreadKey(link.href || link.getAttribute('href') || '');
+      const href =
+        (target as HTMLAnchorElement).href ||
+        target.getAttribute('href') ||
+        target.querySelector<HTMLAnchorElement>('a[href*="/messages/"]')?.getAttribute('href') ||
+        '';
+      const linkKey = extractThreadKey(href);
       if (activeKey && linkKey === activeKey) badge.dataset.active = '1';
       badge.textContent = String(idx + 1);
       // Trailing keycap on the right edge of the row; gracefully tucks bottom-right on narrow rails.
       const narrow = rect.width < 96;
-      const left = narrow ? Math.round(rect.right - 26) : Math.round(rect.right - 34);
-      const top = narrow ? Math.round(rect.bottom - 26) : Math.round(rect.top + Math.max(4, (rect.height - 22) / 2));
+      const rightBound = clipRect && clipRect.width > 0 ? Math.min(rect.right, clipRect.right) : rect.right;
+      const left = Math.max(4, narrow ? Math.round(rightBound - 26) : Math.round(rightBound - 34));
+      const rawTop = narrow
+        ? Math.round(rect.bottom - 26)
+        : Math.round(rect.top + Math.max(4, (rect.height - 22) / 2));
+      const topMin = clipRect && clipRect.height > 0 ? Math.max(4, Math.round(clipRect.top + 4)) : 4;
+      const topMax =
+        clipRect && clipRect.height > 0
+          ? Math.min(win.innerHeight - 26, Math.round(clipRect.bottom - 26))
+          : win.innerHeight - 26;
+      const top = topMax >= topMin ? Math.max(topMin, Math.min(topMax, rawTop)) : rawTop;
       badge.style.left = `${left}px`;
       badge.style.top = `${top}px`;
       frag.append(badge);
+      placed += 1;
     });
+    if (!placed) return;
     badgeLayer.append(frag);
     badgesShown = true;
     // Trigger CSS transition on next frame from scale(0.95)/opacity:0 -> 1.
@@ -218,9 +263,14 @@ export function installShortcutHints(
     });
   };
 
+  const setHoldDelayMs = (delayMs: number | null | undefined): void => {
+    holdDelayMs = normalizeHoldDelayMs(delayMs);
+    if (holdDelayMs === 0) hideBadges();
+  };
+
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === 'Control' && !event.altKey && !event.shiftKey && !event.metaKey) {
-      if (event.repeat || badgesShown || holdTimer) return;
+      if (holdDelayMs === 0 || event.repeat || badgesShown || holdTimer) return;
       if (!deps.onChatsPage() || deps.isOverlayActive()) return;
       holdTimer = rt.setTimeout(() => {
         holdTimer = 0;
@@ -380,6 +430,7 @@ export function installShortcutHints(
 
   return {
     hideBadges,
+    setHoldDelayMs,
     dispose() {
       hideBadges();
       clearInjectedTooltips();

@@ -509,6 +509,58 @@ function buildSpecs(tempRoot) {
         return `png=${r.pngSize}B webp->jpeg=${r.webpTranscodedSize}B ssrf=blocked enterHold=ok`;
       },
     },
+    {
+      name: 'kb-polish-and-feedback',
+      setup(profileDir) {
+        this._profileDir = profileDir;
+        const stepsPath = path.join(tempRoot, 'kb-polish-and-feedback.steps.json');
+        const steps = [
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'kb-polish-main.js'),
+            ready: 'chats',
+          },
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'kb-polish-settings.js'),
+            ready: 'settings',
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'kb-polish-verify.js'),
+            ready: 'chats',
+          },
+        ];
+        fs.writeFileSync(stepsPath, JSON.stringify(steps, null, 2), 'utf8');
+        return stepsPath;
+      },
+      argsFor(stepsPath) {
+        return [
+          '--steps', stepsPath,
+          '--ready', 'chats',
+          '--delay', '0.5',
+          '--wait', '60',
+          '--window-size', '1200x800',
+        ];
+      },
+      verify(report) {
+        const steps = report.result?.steps;
+        if (!Array.isArray(steps) || steps.length !== 3) {
+          throw new Error(`kb-polish-and-feedback expected 3 steps, got ${steps?.length}`);
+        }
+        const s0 = steps[0].result;
+        const s1 = steps[1].result;
+        const s2 = steps[2].result;
+        if (!s0?.ok || !s1?.ok || !s2?.ok) {
+          throw new Error(`kb-polish-and-feedback step failed: ${JSON.stringify({ s0, s1, s2 })}`);
+        }
+        const saved = JSON.parse(fs.readFileSync(path.join(this._profileDir, 'settings.json'), 'utf8'));
+        if (saved.shortcutHintDelayMs !== 0 || saved.hideSidebarToggle !== true) {
+          throw new Error(`unexpected persisted settings.json: ${JSON.stringify(saved)}`);
+        }
+        return `searchBadges=${s0.searchBadgeCount}, toast=ok/fail-silent, delayOff=0, hideToggle=true`;
+      },
+    },
   ];
 }
 

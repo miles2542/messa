@@ -2,6 +2,7 @@
 // desktop features, and applies user themes/settings at document start.
 import { createActivityTracker } from './dom/activity.ts';
 import { createMarker } from './dom/marks.ts';
+import { chatLinks, isVisible } from './dom/queries.ts';
 import { createSurfaceTracker } from './dom/surfaces.ts';
 import { installAccount, type QuickSettingKey } from './facebook/account.ts';
 import { installFacebookModules, type MessageNotificationMeta } from './facebook/modules.ts';
@@ -13,6 +14,7 @@ import {
   type DndResume,
   type QuickToggleId,
 } from './facebook/quick-toggles.ts';
+import { installActionToast } from './features/action-toast.ts';
 import { hasBlockingOverlay, installComposerFocus } from './features/composer-focus.ts';
 import { installContextMenu } from './features/contextmenu.ts';
 import { installDownloads } from './features/downloads.ts';
@@ -32,7 +34,7 @@ import { installSelection } from './features/selection.ts';
 import { installShortcutHints } from './features/shortcut-hints.ts';
 import { createShortcutModal } from './features/shortcut-modal.ts';
 import { createShortcutStore, formatChordInline } from './features/shortcut-registry.ts';
-import { installShortcuts } from './features/shortcuts.ts';
+import { getSearchResultTargets, installShortcuts, isSearchCardVisible } from './features/shortcuts.ts';
 import { installSidebar } from './features/sidebar.ts';
 import { installSplash } from './features/splash.ts';
 import { installTitlebar } from './features/titlebar.ts';
@@ -42,7 +44,7 @@ import { installLayout } from './features/layout.ts';
 import type { FMessSettings } from './globals.ts';
 import { createRuntime, int64 } from './runtime.ts';
 import { installTheme } from './theme/apply.ts';
-import { ATTR_LIST_PANE } from './theme/contract.ts';
+import { ATTR_LIST_PANE, ATTR_UI, ID_PINNED_FALLBACK_MENU } from './theme/contract.ts';
 import { installThemeHooks } from './theme/hooks.ts';
 
 function readInitialShowPinned(settings: FMessSettings): boolean {
@@ -272,6 +274,33 @@ function boot(): void {
     rt.invoke('set_privacy_toggle', { key, value }).catch(() => {});
   };
 
+  const actionToast = installActionToast(rt, { isViewerOpen: viewer.isViewerOpen });
+  if (rt.win.__fmessDebug) rt.win.__fmessActionToast = actionToast;
+
+  const formatDndToast = (ms: number, paused = false): string => {
+    if (ms === 0) {
+      return paused
+        ? rt.say('Do Not Disturb paused', 'Đã tạm dừng Không làm phiền')
+        : rt.say('Do Not Disturb off', 'Đã tắt Không làm phiền');
+    }
+    if (ms < 0) return rt.say('Do Not Disturb on', 'Đã bật Không làm phiền');
+    const minutes = Math.round(ms / 60_000);
+    if (minutes < 60) {
+      return rt.say(
+        `Do Not Disturb on for ${minutes} min`,
+        `Đã bật Không làm phiền trong ${minutes} phút`,
+      );
+    }
+    const hours = Math.round(ms / 3_600_000);
+    if (hours === 1) return rt.say('Do Not Disturb on for 1 hour', 'Đã bật Không làm phiền trong 1 giờ');
+    return rt.say(
+      `Do Not Disturb on for ${hours} hours`,
+      `Đã bật Không làm phiền trong ${hours} giờ`,
+    );
+  };
+
+  let hideShortcutBadges: () => void = () => {};
+
   const shortcuts = installShortcuts(rt, {
     store: shortcutStore,
     onChatsPage: routes.onChatsPage,
@@ -280,6 +309,8 @@ function boot(): void {
     onMruTab: mruSwitcher.handleTabKeyDown,
     onToggleSidebar: sidebar.toggle,
     onBeforeSearch: sidebar.expandForSearch,
+    onAfterSearchSelect: sidebar.collapseSearchIfExpanded,
+    onHideShortcutBadges: () => hideShortcutBadges(),
     onFocusComposer: composerFocus.focusComposer,
     onViewerZoom: (dir) => {
       if (dir === 'in') viewer.zoomIn();
@@ -290,21 +321,76 @@ function boot(): void {
     onToggleRedact: () => setQuickSetting('redactMode', !Boolean(rt.win.__fmessSettings?.redactMode)),
     onToggleSounds: () => {
       const next = !(prefs.getPrefs()?.soundsOn ?? true);
-      void rt.win.__fmessSetMessengerPref?.('soundsOn', next);
+      void rt.win.__fmessSetMessengerPref?.('soundsOn', next).then((ok) => {
+        if (!ok) return;
+        actionToast.show(
+          next
+            ? rt.say('Notification sounds on', 'Đã bật âm thanh thông báo')
+            : rt.say('Notification sounds off', 'Đã tắt âm thanh thông báo'),
+          { icon: next ? 'sound-on' : 'sound-off' },
+        );
+      });
+    },
+    onChatMuteResult: (muted) => {
+      actionToast.show(
+        muted
+          ? rt.say('Chat muted', 'Đã tắt thông báo đoạn chat')
+          : rt.say('Chat unmuted', 'Đã bật thông báo đoạn chat'),
+        { icon: muted ? 'mute' : 'unmute' },
+      );
     },
     onToggleShortcutModal: shortcutModal.toggle,
     getUnreadLinks: (links) => getUnreadLinks(links),
   });
 
-  installShortcutHints(rt, shortcutStore, {
+  const hasShortcutHintsBlockingOverlay = (): boolean => {
+    const doc = rt.doc;
+    const searchCard = doc.querySelector<HTMLElement>(`[${ATTR_UI}="search-card"]`);
+    const searchOpen = Boolean(searchCard && isVisible(searchCard));
+    if (!searchOpen) return hasBlockingOverlay(doc);
+    if (doc.querySelector('#fmess-account-menu[data-open="1"]')) return true;
+    if (doc.querySelector('#fmess-mru-switcher[data-open="1"]')) return true;
+    if (doc.querySelector('#fmess-shortcut-modal[data-open="1"]')) return true;
+    if (doc.getElementById(ID_PINNED_FALLBACK_MENU)) return true;
+    const overlays = doc.querySelectorAll(
+      `[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [${ATTR_UI}="edit-composer"]`,
+    );
+    for (const el of overlays) {
+      if (
+        el.closest?.(
+          '#fmess-account-menu[data-open="0"], #fmess-shortcut-modal[data-open="0"], #fmess-mru-switcher[data-open="0"]',
+        )
+      ) {
+        continue;
+      }
+      if (el.getAttribute('role') === 'listbox' && searchCard?.contains(el)) continue;
+      if (isVisible(el)) return true;
+    }
+    return false;
+  };
+
+  const shortcutHints = installShortcutHints(rt, shortcutStore, {
     onChatsPage: routes.onChatsPage,
+    holdDelayMs: settings.shortcutHintDelayMs,
     isOverlayActive: () =>
       rt.doc.hidden ||
       viewer.isViewerOpen() ||
       shortcutModal.isOpen() ||
       mruSwitcher.isActive() ||
-      hasBlockingOverlay(rt.doc),
+      hasShortcutHintsBlockingOverlay(),
+    resolveJumpTargets: () => {
+      if (isSearchCardVisible(rt.doc)) {
+        const targets = getSearchResultTargets(rt.doc);
+        if (!targets.length) return { targets: [], suppressed: true };
+        const scroller = rt.doc.querySelector<HTMLElement>(`[${ATTR_UI}="search-scroller"]`);
+        const card = rt.doc.querySelector<HTMLElement>(`[${ATTR_UI}="search-card"]`);
+        const clipEl = scroller && isVisible(scroller) ? scroller : card;
+        return { targets, clipRect: clipEl ? clipEl.getBoundingClientRect() : null };
+      }
+      return { targets: chatLinks(rt.doc) };
+    },
   });
+  hideShortcutBadges = shortcutHints.hideBadges;
 
   // 12. Notifications & fallback notifier
   const notifications = installNotifications(rt, {
@@ -369,7 +455,11 @@ function boot(): void {
         void rt.win.__fmessSetMessengerPref?.('darkMode', mode);
       },
       setMuteFor(ms: number) {
-        void rt.win.__fmessSetMessengerPref?.('muteFor', ms);
+        void rt.win.__fmessSetMessengerPref?.('muteFor', ms).then((ok) => {
+          if (!ok) return;
+          const paused = ms === 0 && Boolean(rt.win.__fmessSettings?.dndResume);
+          actionToast.show(formatDndToast(ms, paused), { icon: 'dnd' });
+        });
       },
       setDndResume(resume: DndResume | null) {
         if (rt.win.__fmessSettings) rt.win.__fmessSettings.dndResume = resume;
@@ -396,7 +486,10 @@ function boot(): void {
     if (rt.win.__fmessSettings) rt.win.__fmessSettings.dndResume = null;
     rt.invoke('set_dnd_resume', { resume: null }).catch(() => {});
     if (muteMs !== null) {
-      void rt.win.__fmessSetMessengerPref?.('muteFor', muteMs);
+      void rt.win.__fmessSetMessengerPref?.('muteFor', muteMs).then((ok) => {
+        if (!ok) return;
+        actionToast.show(rt.say('Do Not Disturb resumed', 'Đã bật lại Không làm phiền'), { icon: 'dnd' });
+      });
     }
   };
   rt.onCurrentUserReady(() => {
@@ -458,6 +551,8 @@ function boot(): void {
     }
     if ('motion' in next) applyMotionPref(next.motion);
     if ('sidebarCollapseMode' in next) sidebar.setMode(next.sidebarCollapseMode);
+    if ('hideSidebarToggle' in next) sidebar.setHideToggle(Boolean(next.hideSidebarToggle));
+    if ('shortcutHintDelayMs' in next) shortcutHints.setHoldDelayMs(next.shortcutHintDelayMs);
     if ('sidebarCollapsed' in next && typeof next.sidebarCollapsed === 'boolean') {
       sidebar.syncCollapsedFromSettings(next.sidebarCollapsed);
     }

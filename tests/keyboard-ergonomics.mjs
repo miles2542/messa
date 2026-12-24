@@ -3,8 +3,14 @@
 // `node tests/keyboard-ergonomics.mjs`
 import assert from 'node:assert/strict';
 import { findComposerTextbox } from '../src-tauri/src/inject/dom/queries.ts';
+import { installMessengerPrefs } from '../src-tauri/src/inject/facebook/prefs.ts';
+import { installActionToast, ID_ACTION_TOAST } from '../src-tauri/src/inject/features/action-toast.ts';
 import { hasBlockingOverlay, installComposerFocus } from '../src-tauri/src/inject/features/composer-focus.ts';
-import { installShortcutHints } from '../src-tauri/src/inject/features/shortcut-hints.ts';
+import {
+  CTRL_HOLD_DELAY_MS,
+  installShortcutHints,
+  normalizeHoldDelayMs,
+} from '../src-tauri/src/inject/features/shortcut-hints.ts';
 import {
   createShortcutStore,
   eventToChord,
@@ -14,7 +20,12 @@ import {
   isReservedChord,
   SHORTCUT_DEFS,
 } from '../src-tauri/src/inject/features/shortcut-registry.ts';
-import { installShortcuts } from '../src-tauri/src/inject/features/shortcuts.ts';
+import {
+  getSearchResultTargets,
+  installShortcuts,
+  isSearchCardVisible,
+} from '../src-tauri/src/inject/features/shortcuts.ts';
+import { installSidebar } from '../src-tauri/src/inject/features/sidebar.ts';
 
 class FakeEl {
   constructor(tag = 'div', attrs = {}) {
@@ -22,8 +33,19 @@ class FakeEl {
     this.attrs = new Map(Object.entries(attrs));
     this.children = [];
     this.parentElement = null;
-    this.style = {};
+    this.style = {
+      setProperty(k, v) {
+        this[k] = String(v);
+      },
+      removeProperty(k) {
+        delete this[k];
+      },
+    };
     this.dataset = {};
+    this._innerHTML = '';
+    this.classList = {
+      contains: (cls) => (this.className || '').split(/\s+/).includes(cls),
+    };
     this.id = attrs.id ?? '';
     this.className = attrs.class ?? '';
     this.href = attrs.href ?? '';
@@ -46,6 +68,14 @@ class FakeEl {
   set textContent(v) {
     this._text = String(v ?? '');
     if (v === '') this.children = [];
+  }
+
+  get innerHTML() {
+    return this._innerHTML;
+  }
+
+  set innerHTML(v) {
+    this._innerHTML = String(v ?? '');
   }
 
   get isContentEditable() {
@@ -88,6 +118,14 @@ class FakeEl {
     return node;
   }
 
+  prepend(...nodes) {
+    for (let i = nodes.length - 1; i >= 0; i -= 1) {
+      const n = nodes[i];
+      n.parentElement = this;
+      this.children.unshift(n);
+    }
+  }
+
   replaceChildren(...nodes) {
     for (const c of this.children) c.parentElement = null;
     this.children = [];
@@ -104,6 +142,9 @@ class FakeEl {
   click() {
     this.clicked += 1;
   }
+
+  addEventListener() {}
+  removeEventListener() {}
 
   focus() {
     this.focused += 1;
@@ -275,6 +316,15 @@ function createFakeEnv(pathname = '/messages/t/101/') {
     dispatch(type, event = {}) {
       for (const fn of [...(winListeners.get(type) ?? [])]) fn(event);
     },
+    matchMedia: () => ({ matches: false }),
+    localStorage: (() => {
+      const map = new Map();
+      return {
+        getItem: (k) => (map.has(k) ? map.get(k) : null),
+        setItem: (k, v) => map.set(k, String(v)),
+        removeItem: (k) => map.delete(k),
+      };
+    })(),
   };
 
   const loc = { pathname };
@@ -290,6 +340,10 @@ function createFakeEnv(pathname = '/messages/t/101/') {
     clearTimeout(id) {
       timers.delete(id);
     },
+    setInterval() {
+      return nextTimerId++;
+    },
+    clearInterval() {},
     requestAnimationFrame(fn) {
       fn();
       return 1;
@@ -639,6 +693,362 @@ function keyEvent(props) {
   env.win.dispatch('scroll', {});
   env.flushTimers();
   assert.equal(env.doc.querySelectorAll('.fmess-jump-badge').length, 0);
+}
+
+// ---------------------------------------------------------------------------
+// 5. Hold-Ctrl delay configuration (140 ms default, 0 = Off, clamping, live update)
+// ---------------------------------------------------------------------------
+{
+  assert.equal(CTRL_HOLD_DELAY_MS, 140);
+  assert.equal(normalizeHoldDelayMs(undefined), 140);
+  assert.equal(normalizeHoldDelayMs(null), 140);
+  assert.equal(normalizeHoldDelayMs(0), 0);
+  assert.equal(normalizeHoldDelayMs(-20), 0);
+  assert.equal(normalizeHoldDelayMs(60), 60);
+  assert.equal(normalizeHoldDelayMs(1500), 1000);
+
+  const env = createFakeEnv('/messages/t/101/');
+  const grid = env.attach(env.doc.body, new FakeEl('div', { role: 'grid' }));
+  for (let i = 1; i <= 2; i += 1) {
+    const row = env.attach(grid, new FakeEl('div', { role: 'row' }));
+    env.attach(row, new FakeEl('a', { href: `https://www.facebook.com/messages/t/${i}/` }));
+  }
+  const store = createShortcutStore();
+  const hints = installShortcutHints(env.rt, store, {
+    onChatsPage: () => true,
+    isOverlayActive: () => false,
+    holdDelayMs: 60,
+  });
+
+  // Custom 60 ms delay is passed to setTimeout
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, code: 'ControlLeft', key: 'Control' }));
+  const scheduled = [...env.timers.values()];
+  assert.equal(scheduled.length, 1);
+  assert.equal(scheduled[0].ms, 60);
+  env.flushTimers();
+  assert.equal(env.doc.querySelectorAll('.fmess-jump-badge').length, 2);
+
+  // Live setHoldDelayMs(0) turns badges Off immediately and blocks future triggers
+  hints.setHoldDelayMs(0);
+  env.flushTimers();
+  assert.equal(env.doc.querySelectorAll('.fmess-jump-badge').length, 0);
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, code: 'ControlLeft', key: 'Control' }));
+  assert.equal(env.timers.size, 0);
+  env.flushTimers();
+  assert.equal(env.doc.querySelectorAll('.fmess-jump-badge').length, 0);
+
+  // Live setHoldDelayMs(220) re-enables with updated delay
+  hints.setHoldDelayMs(220);
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, code: 'ControlLeft', key: 'Control' }));
+  assert.equal([...env.timers.values()][0]?.ms, 220);
+  env.flushTimers();
+  assert.equal(env.doc.querySelectorAll('.fmess-jump-badge').length, 2);
+  hints.dispose();
+}
+
+// ---------------------------------------------------------------------------
+// 6. Search-result Ctrl+1..9 & Hold-Ctrl badges (thread filter, clipping, fallback)
+// ---------------------------------------------------------------------------
+{
+  const env = createFakeEnv('/messages/t/101/');
+  const grid = env.attach(env.doc.body, new FakeEl('div', { role: 'grid' }));
+  const mainLinks = ['101', '102'].map((id, i) => {
+    const row = env.attach(grid, new FakeEl('div', { role: 'row' }));
+    const a = env.attach(row, new FakeEl('a', { href: `https://www.facebook.com/messages/t/${id}/` }));
+    a.rect = { left: 10, top: 80 + i * 56, width: 320, height: 52, right: 330, bottom: 132 + i * 56 };
+    return a;
+  });
+
+  // Active search card with scroller, 2 visible thread options, 1 "Search messages for..." SVG row,
+  // 1 disabled header option, and 1 off-screen scrolled thread option.
+  const card = env.attach(env.doc.body, new FakeEl('div', { 'data-fmess-ui': 'search-card' }));
+  card.rect = { left: 0, top: 100, width: 360, height: 400, right: 360, bottom: 500 };
+  const scroller = env.attach(card, new FakeEl('div', { 'data-fmess-ui': 'search-scroller' }));
+  scroller.rect = { left: 0, top: 150, width: 360, height: 350, right: 360, bottom: 500 };
+  const listbox = env.attach(scroller, new FakeEl('ul', { role: 'listbox' }));
+  listbox.rect = { left: 0, top: 150, width: 360, height: 600, right: 360, bottom: 750 };
+
+  const opt1 = env.attach(listbox, new FakeEl('li', { role: 'option' }));
+  opt1.rect = { left: 6, top: 160, width: 348, height: 52, right: 354, bottom: 212 };
+  const opt1Link = env.attach(opt1, new FakeEl('a', { role: 'none', href: '#' }));
+  env.attach(opt1Link, new FakeEl('img', { src: 'avatar1.png' }));
+
+  const opt2 = env.attach(listbox, new FakeEl('li', { role: 'option' }));
+  opt2.rect = { left: 6, top: 216, width: 348, height: 52, right: 354, bottom: 268 };
+  const opt2Link = env.attach(opt2, new FakeEl('a', { role: 'none', href: '#' }));
+  env.attach(opt2Link, new FakeEl('img', { src: 'avatar2.png' }));
+
+  // "Search messages for ..." action row: 0 imgs, 1 svg magnifying glass
+  const actionRow = env.attach(listbox, new FakeEl('li', { role: 'option' }));
+  actionRow.rect = { left: 6, top: 272, width: 348, height: 48, right: 354, bottom: 320 };
+  const actionLink = env.attach(actionRow, new FakeEl('a', { role: 'none', href: '#' }));
+  env.attach(actionLink, new FakeEl('svg'));
+
+  // Disabled heading option
+  const disabledRow = env.attach(listbox, new FakeEl('li', { role: 'option', 'aria-disabled': 'true' }));
+  disabledRow.rect = { left: 6, top: 324, width: 348, height: 32, right: 354, bottom: 356 };
+  env.attach(disabledRow, new FakeEl('img', { src: 'x.png' }));
+
+  // Off-screen scrolled thread option (below scroller bottom 500)
+  const offscreenOpt = env.attach(listbox, new FakeEl('li', { role: 'option' }));
+  offscreenOpt.rect = { left: 6, top: 540, width: 348, height: 52, right: 354, bottom: 592 };
+  env.attach(offscreenOpt, new FakeEl('img', { src: 'avatar3.png' }));
+
+  assert.equal(isSearchCardVisible(env.doc), true);
+  const targets = getSearchResultTargets(env.doc);
+  assert.equal(targets.length, 2);
+  assert.equal(targets[0], opt1);
+  assert.equal(targets[1], opt2);
+
+  // Ctrl+2 clicks opt2 (or its anchor), hides badges, and invokes onAfterSearchSelect
+  const store = createShortcutStore();
+  let hideCalls = 0;
+  let afterSearchSelectCalls = 0;
+  installShortcuts(env.rt, {
+    store,
+    onChatsPage: () => true,
+    isViewerOpen: () => false,
+    onHideShortcutBadges: () => {
+      hideCalls += 1;
+    },
+    onAfterSearchSelect: () => {
+      afterSearchSelectCalls += 1;
+    },
+  });
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, code: 'Digit2', key: '2' }));
+  assert.equal(opt2.clicked + opt2Link.clicked, 1);
+  assert.equal(mainLinks[1].clicked, 0);
+  assert.equal(hideCalls, 1);
+  assert.equal(afterSearchSelectCalls, 1);
+
+  // Shortcut hints route to search targets when open, suppress when open with 0 thread results
+  const hints = installShortcutHints(env.rt, store, {
+    onChatsPage: () => true,
+    isOverlayActive: () => false,
+    resolveJumpTargets: () => {
+      if (isSearchCardVisible(env.doc)) {
+        const res = getSearchResultTargets(env.doc);
+        if (res.length > 0) return { targets: res, clipRect: scroller.getBoundingClientRect() };
+        return { targets: [], suppressed: true };
+      }
+      return { targets: mainLinks };
+    },
+  });
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, code: 'ControlLeft', key: 'Control' }));
+  env.flushTimers();
+  assert.equal(env.doc.querySelectorAll('.fmess-jump-badge').length, 2);
+  env.win.dispatch('keyup', keyEvent({ code: 'ControlLeft', key: 'Control' }));
+  env.flushTimers();
+
+  // Remove thread results while card stays visible -> badges suppressed, Ctrl+1 falls back to main list
+  opt1.remove();
+  opt2.remove();
+  assert.equal(getSearchResultTargets(env.doc).length, 0);
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, code: 'ControlLeft', key: 'Control' }));
+  env.flushTimers();
+  assert.equal(env.doc.querySelectorAll('.fmess-jump-badge').length, 0);
+
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, code: 'Digit1', key: '1' }));
+  assert.equal(mainLinks[0].clicked, 1);
+  hints.dispose();
+}
+
+// ---------------------------------------------------------------------------
+// 7. Action confirmation toast (show/replace/auto-dismiss, viewer suppression, dark)
+// ---------------------------------------------------------------------------
+{
+  const env = createFakeEnv('/messages/t/101/');
+  const main = env.attach(env.doc.body, new FakeEl('div', { role: 'main' }));
+  main.rect = { left: 360, top: 0, width: 920, height: 800, right: 1280, bottom: 800 };
+  const header = env.attach(main, new FakeEl('div', { 'data-fmess-ui': 'chat-header' }));
+  header.rect = { left: 360, top: 0, width: 920, height: 56, right: 1280, bottom: 56 };
+
+  let viewerOpen = false;
+  const toast = installActionToast(env.rt, { isViewerOpen: () => viewerOpen });
+
+  // Show renders pill with role=status & aria-live=polite
+  toast.show('Notification sounds off', { icon: 'sound-off' });
+  const pill = env.doc.getElementById(ID_ACTION_TOAST);
+  assert.ok(pill);
+  assert.equal(pill.getAttribute('role'), 'status');
+  assert.equal(pill.getAttribute('aria-live'), 'polite');
+  assert.equal(pill.dataset.visible, '1');
+  assert.ok(pill.textContent.includes('Notification sounds off'));
+
+  // Subsequent show replaces text without stacking
+  toast.show('Notification sounds on', { icon: 'sound-on', durationMs: 1200 });
+  assert.equal(env.doc.querySelectorAll(`#${ID_ACTION_TOAST}`).length, 1);
+  assert.ok(pill.textContent.includes('Notification sounds on'));
+
+  // Dark mode reflected on pill
+  env.doc.documentElement.setAttribute('data-fmess-dark', '');
+  toast.show('Chat muted', { icon: 'mute' });
+  assert.equal(pill.dataset.dark, '1');
+
+  // Auto-dismiss on timer flush (first flush triggers hide, second removes pill)
+  env.flushTimers();
+  assert.equal(pill.dataset.visible, '0');
+  env.flushTimers();
+  assert.equal(env.doc.getElementById(ID_ACTION_TOAST), null);
+
+  // Viewer open suppresses toast
+  viewerOpen = true;
+  toast.show('Should not show', { icon: 'check' });
+  assert.equal(env.doc.getElementById(ID_ACTION_TOAST), null);
+
+  toast.dispose();
+  assert.equal(env.doc.getElementById(ID_ACTION_TOAST), null);
+}
+
+// ---------------------------------------------------------------------------
+// 8. Verified-success __fmessSetMessengerPref & muteCurrentChat SVG verification
+// ---------------------------------------------------------------------------
+{
+  const env = createFakeEnv('/messages/t/101/');
+  let shouldFail = false;
+  let commitModule = {
+    commit: () => (shouldFail ? Promise.reject(new Error('network')) : Promise.resolve()),
+  };
+  let relayEnv = {};
+  const resolveMod = (name) => {
+    if (name === 'MWInboxSettingsDialog.entrypoint') return { root: { load: () => Promise.resolve() } };
+    if (name === 'MWChatChangeSoundsSettingMutation') return commitModule;
+    if (name === 'CometRelayEnvironment') return relayEnv;
+    return null;
+  };
+  env.win.require = resolveMod;
+  env.rt.loadModules = (names) => Promise.resolve(names.map(resolveMod));
+  env.win.requireLazy = (names, cb) => {
+    void env.rt.loadModules(names).then((resolved) => cb(...resolved));
+  };
+
+  const prevMatchMedia = globalThis.matchMedia;
+  const prevMO = globalThis.MutationObserver;
+  globalThis.matchMedia = () => ({ matches: false, addEventListener: () => {} });
+  globalThis.MutationObserver = class {
+    observe() {}
+    disconnect() {}
+  };
+  try {
+    const prefsHandle = installMessengerPrefs(env.rt, {
+      soundController: {
+        installAudioOverrides() {},
+        wrapSoundPlayer: () => false,
+        shouldRing: async () => false,
+        getLastSound: () => ({ at: 0, played: Promise.resolve(false) }),
+      },
+    });
+
+    // Success returns true and updates pref
+    const ok1 = await env.win.__fmessSetMessengerPref('soundsOn', false);
+    assert.equal(ok1, true);
+    assert.equal(prefsHandle.getPrefs()?.soundsOn, false);
+
+    // Mutation failure rolls back optimistic state and returns false
+    shouldFail = true;
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      const ok2 = await env.win.__fmessSetMessengerPref('soundsOn', true);
+      assert.equal(ok2, false);
+      assert.equal(prefsHandle.getPrefs()?.soundsOn, false);
+    } finally {
+      console.warn = origWarn;
+    }
+
+    // Missing module returns false and preserves state
+    commitModule = null;
+    relayEnv = null;
+    console.warn = () => {};
+    try {
+      const ok3 = await env.win.__fmessSetMessengerPref('soundsOn', true);
+      assert.equal(ok3, false);
+      assert.equal(prefsHandle.getPrefs()?.soundsOn, false);
+    } finally {
+      console.warn = origWarn;
+    }
+  } finally {
+    if (prevMatchMedia === undefined) delete globalThis.matchMedia;
+    else globalThis.matchMedia = prevMatchMedia;
+    if (prevMO === undefined) delete globalThis.MutationObserver;
+    else globalThis.MutationObserver = prevMO;
+  }
+}
+
+{
+  // muteCurrentChat verifies SVG path flip before firing onChatMuteResult
+  const env = createFakeEnv('/messages/t/101/');
+  const details = env.attach(env.doc.body, new FakeEl('div', { 'data-fmess-ui': 'details' }));
+  const muteBtn = env.attach(details, new FakeEl('div', { role: 'button', 'data-fmess-ui': 'details-mute' }));
+  const svg = env.attach(muteBtn, new FakeEl('svg'));
+  const pathEl = env.attach(svg, new FakeEl('path', { d: 'M2.5 6a5.5 5.5 0 0 1 11 0v2.053' }));
+
+  const results = [];
+  const store = createShortcutStore();
+  installShortcuts(env.rt, {
+    store,
+    onChatsPage: () => true,
+    isViewerOpen: () => false,
+    onChatMuteResult: (muted) => results.push(muted),
+  });
+
+  // Click without SVG flip -> no callback even after timers flush
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, altKey: true, code: 'KeyM', key: 'm' }));
+  for (let i = 0; i < 40; i += 1) env.flushTimers();
+  assert.deepEqual(results, []);
+
+  // Click with SVG path flipping to muted -> callback fires with true
+  muteBtn.click = () => {
+    muteBtn.clicked += 1;
+    pathEl.setAttribute('d', 'M2.5 6c0-.322.028-.637.081-.943');
+  };
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, altKey: true, code: 'KeyM', key: 'm' }));
+  env.flushTimers();
+  assert.deepEqual(results, [true]);
+}
+
+// ---------------------------------------------------------------------------
+// 9. Sidebar hideSidebarToggle & collapseSearchIfExpanded
+// ---------------------------------------------------------------------------
+{
+  const env = createFakeEnv('/messages/t/101/');
+  env.rt.withRoot = (fn) => fn(env.doc.documentElement);
+  const nav = env.attach(env.doc.body, new FakeEl('div', { role: 'navigation' }));
+  nav.rect = { left: 0, top: 0, width: 360, height: 800, right: 360, bottom: 800 };
+  const sidebar = installSidebar(
+    env.rt,
+    { hideSidebarToggle: true, sidebarCollapsed: false, sidebarCollapseMode: 'hidden' },
+    {
+      onChatsPage: () => true,
+      getBandPx: () => 0,
+      hasTopBand: () => false,
+      onPersistCollapsed: () => {},
+    },
+  );
+  sidebar.syncUi();
+
+  // Keyboard toggle still works when toggle buttons are hidden, and floating button stays hidden
+  assert.equal(sidebar.isCollapsed(), false);
+  sidebar.toggle();
+  assert.equal(sidebar.isCollapsed(), true);
+  const initialFloat = env.doc.getElementById('fmess-sidebar-toggle-float');
+  assert.ok(!initialFloat || initialFloat.hidden === true);
+
+  // Temporary search expansion collapses back cleanly via collapseSearchIfExpanded()
+  assert.equal(sidebar.expandForSearch(), true);
+  assert.equal(sidebar.isCollapsed(), false);
+  sidebar.collapseSearchIfExpanded();
+  assert.equal(sidebar.isCollapsed(), true);
+
+  // Live setHideToggle(false) restores floating toggle while collapsed
+  sidebar.setHideToggle(false);
+  const floatBtn = env.doc.getElementById('fmess-sidebar-toggle-float');
+  assert.ok(floatBtn);
+  assert.equal(floatBtn.hidden, false);
+
+  // Re-hiding hides floating toggle again
+  sidebar.setHideToggle(true);
+  assert.equal(floatBtn.hidden, true);
 }
 
 console.log('PASS keyboard-ergonomics');
