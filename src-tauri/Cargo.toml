@@ -31,8 +31,9 @@ fontdb = "0.24"
 ttf-parser = "0.25"
 
 [profile.release]
-codegen-units = 1
-lto = true
+# ThinLTO parallelizes release optimization across CI cores while keeping the
+# stripped Windows binary close to Fat LTO size.
+lto = "thin"
 opt-level = "s"
 panic = "abort"
 strip = true
