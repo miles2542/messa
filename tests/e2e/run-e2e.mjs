@@ -489,6 +489,26 @@ function buildSpecs(tempRoot) {
         return `rows=${s0.shortcutRows}, badges=${s0.badgesShown}, closedMenuEsc+redactReload=ok`;
       },
     },
+    {
+      name: 'link-previews',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'link-previews.js'),
+        '--ready', 'chats',
+        '--delay', '0.5',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (!r || r.pngMime !== 'image/png' || r.webpTranscodedMime !== 'image/jpeg') {
+          throw new Error(`unexpected link-previews result: ${JSON.stringify(r)}`);
+        }
+        if (!r.ssrfBlocked || !r.e2eeEnterHeldAndReplayed) {
+          throw new Error(`security/enter-hold check failed: ${JSON.stringify(r)}`);
+        }
+        return `png=${r.pngSize}B webp->jpeg=${r.webpTranscodedSize}B ssrf=blocked enterHold=ok`;
+      },
+    },
   ];
 }
 

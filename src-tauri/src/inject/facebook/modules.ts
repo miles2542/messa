@@ -14,6 +14,8 @@ export interface FacebookModulesDeps {
   pageMessages: Map<string, MessageNotificationMeta>;
   int64: (value: unknown) => bigint;
   wrapPinnedThreadListFactory: (factory: (...args: unknown[]) => unknown) => (...args: unknown[]) => unknown;
+  wrapExternalLinkUtil?: (exports: Record<string, unknown>) => boolean;
+  wrapOembedIframeContainer?: (exports: Record<string, unknown>) => boolean;
 }
 
 const extractCurrentUser = (obj: Record<string, unknown>): { userId: string; name: string } | null => {
@@ -123,6 +125,12 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
           React.createElement(Provider, props, React.createElement(ReadSetter), props.children);
       };
       return true;
+    },
+    MAWExternalLinkUtil(exports) {
+      return deps.wrapExternalLinkUtil?.(exports) ?? false;
+    },
+    'MAWOembedIframeContainer.react'(exports) {
+      return deps.wrapOembedIframeContainer?.(exports) ?? false;
     },
   };
 

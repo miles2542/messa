@@ -106,6 +106,7 @@ fn main() {
             "install_update",
             "check_connection",
             "open_messages",
+            "fetch_og_preview",
         ]),
     ))
     .expect("failed to run tauri-build");

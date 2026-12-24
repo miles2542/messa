@@ -16,6 +16,7 @@ import {
 import { hasBlockingOverlay, installComposerFocus } from './features/composer-focus.ts';
 import { installContextMenu } from './features/contextmenu.ts';
 import { installDownloads } from './features/downloads.ts';
+import { installLinkPreviews } from './features/link-previews.ts';
 import { createMruSwitcher } from './features/mru-switcher.ts';
 import { installNotificationReply } from './features/notification-reply.ts';
 import { installNotifications } from './features/notifications.ts';
@@ -110,6 +111,9 @@ function boot(): void {
   let syncAccountMenu: () => void = () => {};
   let syncSidebarUi: () => void = () => {};
   let onSidebarRouteChange: () => void = () => {};
+  let onLinkPreviewsRouteChange: () => void = () => {};
+  let wrapExternalLinkUtil: (exports: Record<string, unknown>) => boolean = () => false;
+  let wrapOembedIframeContainer: (exports: Record<string, unknown>) => boolean = () => false;
   let toggleAccountMenu: () => void = () => {};
   let getUnreadLinks: (links: HTMLAnchorElement[]) => Promise<HTMLAnchorElement[]> | HTMLAnchorElement[] = () => [];
   let viewerIsOpen: () => boolean = () => false;
@@ -137,6 +141,8 @@ function boot(): void {
     pageMessages,
     int64,
     wrapPinnedThreadListFactory: (factory) => wrapPinnedFactory(factory),
+    wrapExternalLinkUtil: (exports) => wrapExternalLinkUtil(exports),
+    wrapOembedIframeContainer: (exports) => wrapOembedIframeContainer(exports),
   });
 
   // 3. Privacy (block typing, hide avatars, redact mode)
@@ -192,11 +198,16 @@ function boot(): void {
     surfaces.scheduleSync();
     onMruRouteChange(rt.loc.pathname);
     onSidebarRouteChange();
+    onLinkPreviewsRouteChange();
   };
 
-  // 8. Context menus & selection/spellcheck/double-click reply
+  // 8. Context menus, selection/spellcheck/double-click reply & E2EE link previews
   installContextMenu(rt, { onChatsPage: routes.onChatsPage });
   const selection = installSelection(rt, settings);
+  const linkPreviews = installLinkPreviews(rt);
+  wrapExternalLinkUtil = linkPreviews.wrapExternalLinkUtil;
+  wrapOembedIframeContainer = linkPreviews.wrapOembedIframeContainer;
+  onLinkPreviewsRouteChange = linkPreviews.onRouteChange;
 
   // 9. Overlay scrollbars
   const scrollbars = installScrollbars(rt);
