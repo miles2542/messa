@@ -120,6 +120,8 @@ fn main() {
             settings::set_pane_widths,
             settings::set_sidebar_collapsed,
             settings::set_privacy_toggle,
+            settings::set_quick_toggles,
+            settings::set_dnd_resume,
             settings::set_shortcut_bindings,
             settings::get_pinned_chats,
             settings::set_pinned_chats,
@@ -158,6 +160,7 @@ fn main() {
                 settings.messenger_dark_mode.as_deref(),
             ));
             webview::create_main_window(handle, &settings)?;
+            settings::schedule_dnd_resume_on_boot(handle, settings.dnd_resume.clone());
             menu::install(handle)?;
             if icon::has_override(&settings) {
                 icon::apply(handle);

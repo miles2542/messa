@@ -3,9 +3,16 @@
 import { createActivityTracker } from './dom/activity.ts';
 import { createMarker } from './dom/marks.ts';
 import { createSurfaceTracker } from './dom/surfaces.ts';
-import { installAccount } from './facebook/account.ts';
+import { installAccount, type QuickSettingKey } from './facebook/account.ts';
 import { installFacebookModules, type MessageNotificationMeta } from './facebook/modules.ts';
 import { createSoundController, installMessengerPrefs } from './facebook/prefs.ts';
+import {
+  computeOverdueResumeMuteMs,
+  normalizeQuickToggles,
+  type DarkModePref,
+  type DndResume,
+  type QuickToggleId,
+} from './facebook/quick-toggles.ts';
 import { hasBlockingOverlay, installComposerFocus } from './features/composer-focus.ts';
 import { installContextMenu } from './features/contextmenu.ts';
 import { installDownloads } from './features/downloads.ts';
@@ -100,6 +107,7 @@ function boot(): void {
   let onMruRouteChange: (pathname: string) => void = () => {};
   let onSearchInputChange: (placeholder: string) => void = () => {};
   let syncAccountButton: (force?: boolean) => void = () => {};
+  let syncAccountMenu: () => void = () => {};
   let syncSidebarUi: () => void = () => {};
   let onSidebarRouteChange: () => void = () => {};
   let toggleAccountMenu: () => void = () => {};
@@ -238,7 +246,7 @@ function boot(): void {
   onMruRouteChange = mruSwitcher.recordRoute;
   mruSwitcher.recordRoute(rt.loc.pathname);
 
-  const setPrivacySetting = (key: 'redactMode' | 'blockTyping' | 'hideAvatars', value: boolean): void => {
+  const setQuickSetting = (key: QuickSettingKey, value: boolean): void => {
     if (key === 'redactMode') {
       privacy.setRedactMode(value);
       mruSwitcher.syncPrivacy();
@@ -249,6 +257,7 @@ function boot(): void {
       mruSwitcher.syncPrivacy();
     }
     if (rt.win.__fmessSettings) rt.win.__fmessSettings[key] = value;
+    syncAccountMenu();
     rt.invoke('set_privacy_toggle', { key, value }).catch(() => {});
   };
 
@@ -267,7 +276,7 @@ function boot(): void {
       else viewer.resetZoom(true);
     },
     onToggleAccountMenu: () => toggleAccountMenu(),
-    onToggleRedact: () => setPrivacySetting('redactMode', !Boolean(rt.win.__fmessSettings?.redactMode)),
+    onToggleRedact: () => setQuickSetting('redactMode', !Boolean(rt.win.__fmessSettings?.redactMode)),
     onToggleSounds: () => {
       const next = !(prefs.getPrefs()?.soundsOn ?? true);
       void rt.win.__fmessSetMessengerPref?.('soundsOn', next);
@@ -332,16 +341,60 @@ function boot(): void {
       getRedactMode: () => Boolean(rt.win.__fmessSettings?.redactMode),
       getBlockTyping: () => Boolean(rt.win.__fmessSettings?.blockTyping),
       getHideAvatars: () => Boolean(rt.win.__fmessSettings?.hideAvatars),
+      getNotifications: () => rt.win.__fmessSettings?.notifications !== false,
       getSoundsOn: () => prefs.getPrefs()?.soundsOn,
-      setSetting: setPrivacySetting,
+      getMuteUntil: () => prefs.getPrefs()?.muteUntil,
+      getDarkMode: () => prefs.getPrefs()?.darkMode,
+      getDndResume: () => rt.win.__fmessSettings?.dndResume ?? null,
+      getVisibleToggles: () => {
+        const raw = rt.win.__fmessSettings?.quickToggles;
+        return Array.isArray(raw) && raw.length > 0 ? normalizeQuickToggles(raw) : null;
+      },
+      setSetting: setQuickSetting,
       setSoundsOn(value) {
         void rt.win.__fmessSetMessengerPref?.('soundsOn', value);
+      },
+      setDarkMode(mode: DarkModePref) {
+        void rt.win.__fmessSetMessengerPref?.('darkMode', mode);
+      },
+      setMuteFor(ms: number) {
+        void rt.win.__fmessSetMessengerPref?.('muteFor', ms);
+      },
+      setDndResume(resume: DndResume | null) {
+        if (rt.win.__fmessSettings) rt.win.__fmessSettings.dndResume = resume;
+        rt.invoke('set_dnd_resume', { resume }).catch(() => {});
+      },
+      setVisibleToggles(ids: QuickToggleId[]) {
+        if (rt.win.__fmessSettings) rt.win.__fmessSettings.quickToggles = [...ids];
+        rt.invoke('set_quick_toggles', { toggles: ids }).catch(() => {});
       },
     },
   });
   syncAccountButton = account.syncButton;
+  syncAccountMenu = account.syncMenu;
   toggleAccountMenu = account.toggleMenuFromKeyboard;
-  rt.onCurrentUserReady(() => account.syncButton(true));
+  prefs.subscribe(() => account.syncMenu());
+
+  let overdueResumeChecked = false;
+  const applyOverdueDndResume = (): void => {
+    if (overdueResumeChecked || rt.win.opener) return;
+    const resume = rt.win.__fmessSettings?.dndResume;
+    if (!resume || resume.resumeAtMs > Date.now()) return;
+    overdueResumeChecked = true;
+    const muteMs = computeOverdueResumeMuteMs(resume, Date.now());
+    if (rt.win.__fmessSettings) rt.win.__fmessSettings.dndResume = null;
+    rt.invoke('set_dnd_resume', { resume: null }).catch(() => {});
+    if (muteMs !== null) {
+      void rt.win.__fmessSetMessengerPref?.('muteFor', muteMs);
+    }
+  };
+  rt.onCurrentUserReady(() => {
+    account.syncButton(true);
+    applyOverdueDndResume();
+  });
+  if (!rt.win.opener) {
+    rt.win.addEventListener('load', () => rt.setTimeout(applyOverdueDndResume, 2500));
+  }
 
   // 17. Theme hooks (buttons, search box, quick reactions)
   const themeHooks = installThemeHooks(rt, {
@@ -421,6 +474,17 @@ function boot(): void {
     }
     if (rt.win.__fmessSettings) {
       Object.assign(rt.win.__fmessSettings, next);
+    }
+    if (
+      'redactMode' in next ||
+      'blockTyping' in next ||
+      'hideAvatars' in next ||
+      'notifications' in next ||
+      'quickToggles' in next ||
+      'dndResume' in next ||
+      'lang' in next
+    ) {
+      account.syncMenu();
     }
     if ('showPinnedChats' in next) {
       try {

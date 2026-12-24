@@ -80,6 +80,8 @@ fn main() {
             "set_pane_widths",
             "set_sidebar_collapsed",
             "set_privacy_toggle",
+            "set_quick_toggles",
+            "set_dnd_resume",
             "set_shortcut_bindings",
             "get_pinned_chats",
             "set_pinned_chats",

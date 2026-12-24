@@ -286,6 +286,10 @@ function buildSpecs(tempRoot) {
     },
     {
       name: 'ui-redesign',
+      setup(profileDir) {
+        this._profileDir = profileDir;
+        return profileDir;
+      },
       args: [
         '--probe', path.join(SPECS_DIR, 'ui-redesign.js'),
         '--ready', 'chats',
@@ -295,10 +299,14 @@ function buildSpecs(tempRoot) {
       ],
       verify(report) {
         const r = report.result;
-        if (!r || !r.splashGone || r.customIcon !== false || r.quickToggleCount !== 3 || !r.threeDotInjectedAndTornDown) {
+        if (!r || !r.splashGone || r.customIcon !== false || r.quickToggleCount !== 4 || !r.threeDotInjectedAndTornDown) {
           throw new Error(`ui-redesign check failed: ${JSON.stringify(r)}`);
         }
-        return `splashGone=true, quickToggles=${r.quickToggleCount}, threeDotTeardown=ok`;
+        const saved = JSON.parse(fs.readFileSync(path.join(this._profileDir, 'settings.json'), 'utf8'));
+        if (!Array.isArray(saved.quickToggles) || !saved.quickToggles.includes('notifications')) {
+          throw new Error(`expected quickToggles with notifications in settings.json, got ${JSON.stringify(saved.quickToggles)}`);
+        }
+        return `splashGone=true, quickToggles=${r.quickToggleCount}+dndTimer+persisted, threeDotTeardown=ok`;
       },
     },
     {

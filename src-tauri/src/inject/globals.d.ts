@@ -10,11 +10,17 @@ export interface FMessFontFace {
   style?: string;
 }
 
+export interface FMessDndResume {
+  resumeAtMs: number;
+  restoreMuteUntil: number;
+}
+
 export interface FMessSettings {
   lang?: string;
   motion?: 'on' | 'off' | null;
   sidebarCollapseMode?: 'rail' | 'peek' | null;
   sidebarCollapsed?: boolean;
+  notifications?: boolean;
   blockTyping?: boolean;
   hideAvatars?: boolean;
   redactMode?: boolean;
@@ -26,6 +32,8 @@ export interface FMessSettings {
   font?: string | null;
   fontFaces?: FMessFontFace[];
   shortcutBindings?: Record<string, string>;
+  quickToggles?: string[] | null;
+  dndResume?: FMessDndResume | null;
 }
 
 export interface FMessListenerLogEntry {
