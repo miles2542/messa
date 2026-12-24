@@ -85,6 +85,11 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
+          shared-key: release-win
+          # Tag refs cannot share caches with future tags; only save when running
+          # on main (e.g. workflow_dispatch from main) so future runs hit the cache
+          # without wasting ~40s uploading unreadable tag-scoped caches.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - name: Verify Tauri CLI binary
         run: pnpm exec tauri --version
@@ -140,17 +145,17 @@ jobs:
           gh release upload "$TAG" stable/* --clobber --repo "${{ github.repository }}"
 
       # Windows also as one .exe that runs without installing, for computers
-      # that don't allow installing software. Rebuild the messa crate with
-      # MESSA_PORTABLE=1 so update prompts open the portable download URL.
-      - name: Build and attach the portable Windows app
+      # that don't allow installing software. Portable mode is detected at
+      # runtime (see src-tauri/src/update.rs), so we reuse the release binary
+      # already built by tauri-action without a second Cargo build.
+      - name: Attach the portable Windows app
         if: runner.os == 'Windows'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MESSA_PORTABLE: '1'
           TAG: ${{ needs.create-release.outputs.tag }}
         run: |
-          cargo build --release --manifest-path src-tauri/Cargo.toml
+          test -f src-tauri/target/release/messa.exe || { echo "Missing release messa.exe"; exit 1; }
           mkdir -p portable
           cp src-tauri/target/release/messa.exe portable/Messa-windows-portable.exe
           ls -la portable
