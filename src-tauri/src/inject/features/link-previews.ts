@@ -1,7 +1,7 @@
 // Universal E2EE link social previews (OG cards) + cold-start iframe race fix
 // + fast Ctrl+V + Enter race guard for /messages/e2ee/t/... routes.
 import { findComposerTextbox, isVisible } from '../dom/queries.ts';
-import type { Runtime, TimerId } from '../runtime.ts';
+import { int64Key, type Runtime, type TimerId } from '../runtime.ts';
 import { hasBlockingOverlay } from './composer-focus.ts';
 
 export const SENTINEL_PREFIX = 'messa-og://';
@@ -14,6 +14,7 @@ export const IFRAME_LOAD_SETTLE_MS = 50;
 export const IFRAME_LOAD_TIMEOUT_MS = 2500;
 export const PASTE_DEBOUNCE_WINDOW_MS = 180;
 export const DRAFT_READY_MIN_MS = 130;
+export const POST_FETCH_SETTLE_MS = 60;
 export const HOLD_HINT_DELAY_MS = 120;
 export const HOLD_CEILING_MS = 1800;
 export const MAX_TRANSCODE_WIDTH = 1200;
@@ -21,7 +22,7 @@ export const TRANSCODE_JPEG_QUALITY = 0.88;
 
 const BLOCKED_META_HOSTS = ['facebook.com', 'messenger.com', 'fb.com', 'fbcdn.net', 'fbsbx.com'];
 const URL_IN_TEXT_RE =
-  /(?:https?:\/\/[^\s<>"']+|(?:^|[\s(])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|io|dev|app|co|ai|gg|me|edu|gov|tv|info|biz|uk|de|fr|jp|vn|ca|au|xyz|tech|site|online|news|blog|pages|dpdns\.org)(?:\/[^\s<>"']*)?)/i;
+  /(?:https?:\/\/[^\s<>"']+|(?:^|[\s(])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|io|dev|app|co|ai|gg|me|edu|gov|tv|info|biz|uk|de|fr|jp|vn|ca|au|xyz|tech|site|online|news|blog|pages)(?:\/[^\s<>"']*)?)/i;
 
 const HINT_STYLE_ID = 'fmess-link-preview-hint-style';
 const HINT_EL_ID = 'fmess-link-preview-hint';
@@ -49,6 +50,7 @@ export interface LinkPreviewsDeps {
   now?: () => number;
   pasteDebounceWindowMs?: number;
   draftReadyMinMs?: number;
+  postFetchSettleMs?: number;
   holdHintDelayMs?: number;
   holdCeilingMs?: number;
   iframeLoadSettleMs?: number;
@@ -250,6 +252,7 @@ export function installLinkPreviews(rt: Runtime, deps: LinkPreviewsDeps = {}): L
   const overlayCheck = deps.hasBlockingOverlay ?? hasBlockingOverlay;
   const pasteDebounceWindowMs = deps.pasteDebounceWindowMs ?? PASTE_DEBOUNCE_WINDOW_MS;
   const draftReadyMinMs = deps.draftReadyMinMs ?? DRAFT_READY_MIN_MS;
+  const postFetchSettleMs = deps.postFetchSettleMs ?? POST_FETCH_SETTLE_MS;
   const holdHintDelayMs = deps.holdHintDelayMs ?? HOLD_HINT_DELAY_MS;
   const holdCeilingMs = deps.holdCeilingMs ?? HOLD_CEILING_MS;
   const iframeLoadSettleMs = deps.iframeLoadSettleMs ?? IFRAME_LOAD_SETTLE_MS;
@@ -264,6 +267,7 @@ export function installLinkPreviews(rt: Runtime, deps: LinkPreviewsDeps = {}): L
 
   // In-flight preview tracking shared between module wrappers and the Enter guard.
   let activeFetches = 0;
+  let lastFetchFinishedAt = 0;
   const settleWaiters = new Set<() => void>();
 
   const notifySettleWaiters = (): void => {
@@ -278,7 +282,10 @@ export function installLinkPreviews(rt: Runtime, deps: LinkPreviewsDeps = {}): L
     activeFetches += 1;
     return promise.finally(() => {
       activeFetches = Math.max(0, activeFetches - 1);
-      if (activeFetches === 0) notifySettleWaiters();
+      if (activeFetches === 0) {
+        lastFetchFinishedAt = nowFn();
+        notifySettleWaiters();
+      }
     });
   };
 
@@ -434,20 +441,21 @@ export function installLinkPreviews(rt: Runtime, deps: LinkPreviewsDeps = {}): L
           }
 
           const blob = await buildImageBlob(result);
-          const resolvedUrl = result.url || targetUrl;
-          const thumbKey = blob ? result.imageUrl || resolvedUrl : undefined;
+          const thumbKey = blob ? result.imageUrl || targetUrl : undefined;
 
           if (blob) {
             if (thumbKey) blobCache.set(thumbKey, blob, OG_POSITIVE_TTL_MS, finishNow);
-            blobCache.set(resolvedUrl, blob, OG_POSITIVE_TTL_MS, finishNow);
             blobCache.set(targetUrl, blob, OG_POSITIVE_TTL_MS, finishNow);
+            if (result.url && result.url !== targetUrl) {
+              blobCache.set(result.url, blob, OG_POSITIVE_TTL_MS, finishNow);
+            }
           }
 
           const payload: OembedPayload = {
             title: result.title,
             author_name: result.subtitle || undefined,
             thumbnail_url: thumbKey,
-            url: resolvedUrl,
+            url: targetUrl,
             type: 'link',
           };
           ogCache.set(targetUrl, payload, OG_POSITIVE_TTL_MS, finishNow);
@@ -634,7 +642,6 @@ export function installLinkPreviews(rt: Runtime, deps: LinkPreviewsDeps = {}): L
       el.id = HINT_EL_ID;
       el.setAttribute('role', 'status');
       el.setAttribute('aria-live', 'polite');
-      el.setAttribute('data-fmess-ui', 'link-preview-hint');
       el.textContent = rt.say(
         'Fetching link preview… Press Enter to send now',
         'Đang tải xem trước liên kết… Nhấn Enter để gửi ngay',
@@ -665,14 +672,16 @@ export function installLinkPreviews(rt: Runtime, deps: LinkPreviewsDeps = {}): L
   const isPreviewLoadingInDom = (composer: HTMLElement): boolean => {
     try {
       const main = composer.closest?.('[role="main"]') ?? doc;
-      // Meta's MWXLinkPreviewLoadingIndicator renders a progressbar near the composer when loading.
-      const bars = main.querySelectorAll?.('[role="progressbar"]');
+      // Meta's MWXLinkPreviewLoadingIndicator / FDSGlimmer renders loading indicators above the composer.
+      const bars = main.querySelectorAll?.(
+        '[role="progressbar"], [data-visualcompletion="loading-state"], [aria-busy="true"]',
+      );
       if (!bars) return false;
       const compRect = composer.getBoundingClientRect();
       for (const bar of bars) {
         if (!isVisible(bar)) continue;
         const r = bar.getBoundingClientRect();
-        // Only count progressbars directly above/adjacent to the composer (within 140px).
+        // Only count loading indicators directly above/adjacent to the composer (within 140px).
         if (Math.abs(compRect.top - r.bottom) <= 140 && r.bottom <= compRect.bottom) {
           return true;
         }
@@ -683,10 +692,12 @@ export function installLinkPreviews(rt: Runtime, deps: LinkPreviewsDeps = {}): L
 
   const hasCurrentDraftId = (): boolean => {
     try {
+      const threadId = /^\/messages\/e2ee\/t\/(\d+)/.exec(loc.pathname)?.[1];
+      if (!threadId) return false;
       const mod = win.require?.('MWPComposerDraftMessages');
-      if (typeof mod?.getNonEmptyDraftMessageKey === 'function') {
-        const key = mod.getNonEmptyDraftMessageKey();
-        if (key != null) return true;
+      if (typeof mod?.getDraftMessage === 'function') {
+        const draft = mod.getDraftMessage(int64Key(threadId));
+        return Boolean(draft?.id);
       }
     } catch {}
     return false;
@@ -881,12 +892,15 @@ export function installLinkPreviews(rt: Runtime, deps: LinkPreviewsDeps = {}): L
         return;
       }
       const curNow = nowFn();
+      const elapsed = lastEditAt > 0 ? curNow - lastEditAt : draftReadyMinMs;
       const draftReady =
-        lastEditAt === 0 || curNow - lastEditAt >= draftReadyMinMs || hasCurrentDraftId();
+        elapsed >= draftReadyMinMs && (hasCurrentDraftId() || elapsed >= draftReadyMinMs + 120);
       const fetchesDone = activeFetches === 0;
+      const fetchSettled =
+        lastFetchFinishedAt === 0 || curNow - lastFetchFinishedAt >= postFetchSettleMs;
       const domDone = !isPreviewLoadingInDom(composer);
 
-      if (draftReady && fetchesDone && domDone) {
+      if (draftReady && fetchesDone && fetchSettled && domDone) {
         finishAndSend();
       }
     };
@@ -932,6 +946,7 @@ export function installLinkPreviews(rt: Runtime, deps: LinkPreviewsDeps = {}): L
   const onRouteChange = (): void => {
     cancelPendingHold();
     lastEditAt = 0;
+    lastFetchFinishedAt = 0;
     lastSeenUrl = null;
     dismissedUrls.clear();
   };

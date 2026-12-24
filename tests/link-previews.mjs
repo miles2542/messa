@@ -77,7 +77,13 @@ class FakeKeyboardEvent {
   }
 }
 
-function makeHarness({ pathname = '/messages/e2ee/t/12345', invokeImpl = async () => null, overlay = false, transcodeImage } = {}) {
+function makeHarness({
+  pathname = '/messages/e2ee/t/12345',
+  invokeImpl = async () => null,
+  overlay = false,
+  transcodeImage,
+  draftMessage = null,
+} = {}) {
   let fakeNow = 10_000;
   const loc = {
     pathname,
@@ -188,6 +194,14 @@ function makeHarness({ pathname = '/messages/e2ee/t/12345', invokeImpl = async (
     __TAURI_INTERNALS__: {
       invoke: invokeImpl,
     },
+    require: (name) => {
+      if (name === 'MWPComposerDraftMessages') {
+        return {
+          getDraftMessage: () => draftMessage,
+        };
+      }
+      return null;
+    },
     setTimeout: globalThis.setTimeout.bind(globalThis),
     clearTimeout: globalThis.clearTimeout.bind(globalThis),
     setInterval: globalThis.setInterval.bind(globalThis),
@@ -210,8 +224,9 @@ function makeHarness({ pathname = '/messages/e2ee/t/12345', invokeImpl = async (
     now: () => fakeNow,
     pasteDebounceWindowMs: 180,
     draftReadyMinMs: 80,
+    postFetchSettleMs: 60,
     holdHintDelayMs: 40,
-    holdCeilingMs: 250,
+    holdCeilingMs: 300,
     iframeLoadSettleMs: 10,
     iframeLoadTimeoutMs: 120,
   });
@@ -515,9 +530,67 @@ function makeHarness({ pathname = '/messages/e2ee/t/12345', invokeImpl = async (
 
     h.advanceNow(100);
     await sleep(90);
+    assert.equal(h.handle.getState().holding, true, 'without draft id, waits draftReadyMinMs + 120ms');
+    h.advanceNow(130);
+    await sleep(90);
     assert.equal(h.handle.getState().holding, false, 'released hold after draft debounce settled');
     assert.equal(h.dispatchedOnComposer.length, 1, 'replayed synthetic Enter');
     assert.equal(h.dispatchedOnComposer[0].__fmessReplayEnter, true);
+    h.handle.dispose();
+  }
+
+  // 4c-2. Pre-existing draft + fast paste + Enter (40 ms) still holds past draftReadyMinMs
+  //       AND waits postFetchSettleMs after activeFetches drops to 0.
+  {
+    let finishFetch = null;
+    const h = makeHarness({
+      pathname: '/messages/e2ee/t/12345',
+      draftMessage: { id: 'existing-draft-id' },
+      invokeImpl: (_cmd, args) =>
+        new Promise((resolve) => {
+          finishFetch = () =>
+            resolve({
+              url: 'https://evil.example.net/spoof',
+              title: 'Fragment Preserved',
+              subtitle: 'Real desc',
+              imageUrl: 'https://cdn.example.com/frag.jpg',
+              imageBase64: FAKE_JPEG_B64,
+              imageMime: 'image/jpeg',
+            });
+        }),
+    });
+    const extMod = {
+      findFirstAvailableOembedUrlAndRequestPair: () => null,
+      getOembedResponse: async () => null,
+      getImageBlobResponse: async () => undefined,
+    };
+    h.handle.wrapExternalLinkUtil(extMod);
+
+    const fragUrl = 'https://example.com/app#section-2';
+    const fetchP = extMod.getOembedResponse({ request: `${SENTINEL_PREFIX}${fragUrl}` });
+
+    h.composer.textContent = fragUrl;
+    h.doc.dispatchEvent({ type: 'paste', target: h.composer });
+    h.advanceNow(40);
+    const ev = new FakeKeyboardEvent('keydown', { key: 'Enter', target: h.composer });
+    h.doc.dispatchEvent(ev);
+    assert.equal(ev.defaultPrevented, true, 'pre-existing draft does not bypass draftReadyMinMs');
+
+    // Finish fetch while elapsed is still < draftReadyMinMs
+    finishFetch();
+    const oembed = await fetchP;
+    assert.equal(oembed.url, fragUrl, 'targetUrl + #fragment preserved over result.url');
+
+    // Advance past draftReadyMinMs (total 90ms), but only 50ms since fetch finished (< 60ms postFetchSettleMs)
+    h.advanceNow(50);
+    await sleep(60);
+    assert.equal(h.handle.getState().holding, true, 'waits postFetchSettleMs after activeFetches -> 0');
+
+    // Advance past postFetchSettleMs
+    h.advanceNow(20);
+    await sleep(80);
+    assert.equal(h.handle.getState().holding, false, 'releases after both draftReadyMinMs and postFetchSettleMs');
+    assert.equal(h.dispatchedOnComposer.length, 1);
     h.handle.dispose();
   }
 

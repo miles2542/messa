@@ -1,13 +1,15 @@
 //! Bounded, SSRF-safe Open Graph metadata and thumbnail fetcher for E2EE link previews.
 use std::{
     collections::HashMap,
+    io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use reqwest::{
+    dns::{Addrs, Name, Resolve, Resolving},
     header::{ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, LOCATION},
     redirect::Policy,
     Client, Response,
@@ -110,12 +112,52 @@ static PREVIEW_CACHE: OnceLock<Mutex<PreviewCache>> = OnceLock::new();
 static INFLIGHT_MAP: OnceLock<Mutex<HashMap<String, InflightReceiver>>> = OnceLock::new();
 static FETCH_SEMAPHORE: OnceLock<Semaphore> = OnceLock::new();
 
+struct SsrfSafeResolver;
+
+impl Resolve for SsrfSafeResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addrs =
+                tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host((host.as_str(), 0)))
+                    .await
+                    .map_err(|_| {
+                        Box::new(io::Error::new(io::ErrorKind::TimedOut, "dns timeout"))
+                            as Box<dyn std::error::Error + Send + Sync>
+                    })?
+                    .map_err(|err| Box::new(err) as Box<dyn std::error::Error + Send + Sync>)?;
+
+            let mut validated = Vec::new();
+            for addr in addrs {
+                if !is_globally_routable_ip(addr.ip()) {
+                    return Err(Box::new(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "resolved to non-global ip",
+                    ))
+                        as Box<dyn std::error::Error + Send + Sync>);
+                }
+                validated.push(addr);
+            }
+            if validated.is_empty() {
+                return Err(Box::new(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "dns returned no addresses",
+                ))
+                    as Box<dyn std::error::Error + Send + Sync>);
+            }
+            let iter: Addrs = Box::new(validated.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
 fn http_client() -> &'static Client {
     HTTP_CLIENT.get_or_init(|| {
         // Reuse the ring crypto provider already locked by tauri-plugin-updater.
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         Client::builder()
+            .dns_resolver(Arc::new(SsrfSafeResolver))
             .redirect(Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(HTML_TIMEOUT)
@@ -265,7 +307,8 @@ fn parse_and_validate_url(
     if trimmed.is_empty() || trimmed.len() > 2048 {
         return Err("invalid url length");
     }
-    let url = Url::parse(trimmed).map_err(|_| "url parse error")?;
+    let mut url = Url::parse(trimmed).map_err(|_| "url parse error")?;
+    url.set_fragment(None);
     match url.scheme() {
         "http" | "https" => {}
         _ => return Err("unsupported scheme"),
@@ -331,13 +374,14 @@ fn is_globally_routable_v6(ip: Ipv6Addr) -> bool {
     if let Some(v4) = ip.to_ipv4_mapped() {
         return is_globally_routable_v4(v4);
     }
-    if let Some(v4) = ip.to_ipv4() {
-        return is_globally_routable_v4(v4);
+    let segs = ip.segments();
+    // Reject ::, ::1, and deprecated IPv4-compatible ::a.b.c.d prefixes.
+    if segs[0..6] == [0, 0, 0, 0, 0, 0] {
+        return false;
     }
     if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
         return false;
     }
-    let segs = ip.segments();
     // fc00::/7 (Unique local)
     if (segs[0] & 0xfe00) == 0xfc00 {
         return false;
@@ -364,33 +408,6 @@ pub(crate) fn is_globally_routable_ip(ip: IpAddr) -> bool {
     }
 }
 
-async fn validate_dns(
-    url: &Url,
-    allowed_loopback_origin: Option<&Url>,
-) -> Result<(), &'static str> {
-    if is_allowed_loopback(url, allowed_loopback_origin) {
-        return Ok(());
-    }
-    let host = url.host_str().ok_or("missing host")?;
-    let port = url.port_or_known_default().ok_or("missing port")?;
-    let addrs = tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::lookup_host((host, port)))
-        .await
-        .map_err(|_| "dns timeout")?
-        .map_err(|_| "dns lookup failed")?;
-
-    let mut saw_any = false;
-    for addr in addrs {
-        saw_any = true;
-        if !is_globally_routable_ip(addr.ip()) {
-            return Err("resolved to non-global ip");
-        }
-    }
-    if !saw_any {
-        return Err("dns returned no addresses");
-    }
-    Ok(())
-}
-
 async fn get_following_redirects(
     initial_url: &Url,
     accept_header: &str,
@@ -401,7 +418,6 @@ async fn get_following_redirects(
     let mut current = initial_url.clone();
 
     for _hop in 0..=MAX_REDIRECTS {
-        validate_dns(&current, allowed_loopback_origin).await.ok()?;
         let mut resp = client
             .get(current.as_str())
             .header(ACCEPT, accept_header)
@@ -497,15 +513,80 @@ fn find_ascii_case_insensitive(haystack: &[u8], needle_lower: &[u8]) -> Option<u
     })
 }
 
-fn find_head_end(buf: &[u8]) -> Option<usize> {
-    let head_close = find_ascii_case_insensitive(buf, b"</head>");
-    let body_open = find_ascii_case_insensitive(buf, b"<body");
-    match (head_close, body_open) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
+fn starts_with_ascii_ci(haystack: &[u8], prefix_lower: &[u8]) -> bool {
+    haystack.len() >= prefix_lower.len()
+        && haystack[..prefix_lower.len()]
+            .iter()
+            .zip(prefix_lower)
+            .all(|(a, b)| a.to_ascii_lowercase() == *b)
+}
+
+fn find_tag_close_bytes(s: &[u8]) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    for (idx, &b) in s.iter().enumerate() {
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None if b == b'>' => return Some(idx),
+            None => {}
+        }
     }
+    None
+}
+
+fn skip_raw_text_element(buf: &[u8], after_open_tag: usize, close_tag_lower: &[u8]) -> usize {
+    if let Some(rel) = find_ascii_case_insensitive(&buf[after_open_tag..], close_tag_lower) {
+        let close_start = after_open_tag + rel;
+        if let Some(end_rel) = find_tag_close_bytes(&buf[close_start..]) {
+            return close_start + end_rel + 1;
+        }
+        return buf.len();
+    }
+    buf.len()
+}
+
+fn is_tag_boundary(b: Option<u8>) -> bool {
+    matches!(
+        b,
+        None | Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r')
+    )
+}
+
+fn find_head_end(buf: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while i < buf.len() {
+        if buf[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if buf[i..].starts_with(b"<!--") {
+            if let Some(end_rel) = find_ascii_case_insensitive(&buf[i + 4..], b"-->") {
+                i += 4 + end_rel + 3;
+                continue;
+            }
+            return None;
+        }
+        if starts_with_ascii_ci(&buf[i..], b"</head") && is_tag_boundary(buf.get(i + 6).copied()) {
+            return Some(i);
+        }
+        if starts_with_ascii_ci(&buf[i..], b"<body") && is_tag_boundary(buf.get(i + 5).copied()) {
+            return Some(i);
+        }
+        if starts_with_ascii_ci(&buf[i..], b"<script") && is_tag_boundary(buf.get(i + 7).copied()) {
+            let end_rel = find_tag_close_bytes(&buf[i..])?;
+            i = skip_raw_text_element(buf, i + end_rel + 1, b"</script");
+            continue;
+        }
+        if starts_with_ascii_ci(&buf[i..], b"<style") && is_tag_boundary(buf.get(i + 6).copied()) {
+            let end_rel = find_tag_close_bytes(&buf[i..])?;
+            i = skip_raw_text_element(buf, i + end_rel + 1, b"</style");
+            continue;
+        }
+        let end_rel = find_tag_close_bytes(&buf[i..])?;
+        i += end_rel + 1;
+    }
+    None
 }
 
 struct ParsedOg {
@@ -523,7 +604,6 @@ fn parse_og_from_head(bytes: &[u8], final_url: &Url) -> Option<ParsedOg> {
     let head = String::from_utf8_lossy(slice);
 
     let mut meta_map: HashMap<String, String> = HashMap::new();
-    let mut canonical: Option<String> = None;
     let mut html_title: Option<String> = None;
 
     let raw_bytes = head.as_bytes();
@@ -551,6 +631,15 @@ fn parse_og_from_head(bytes: &[u8], final_url: &Url) -> Option<ParsedOg> {
             .unwrap_or(inner.len());
         let tag_name = inner[..name_end].to_ascii_lowercase();
 
+        if tag_name == "script" {
+            i = skip_raw_text_element(raw_bytes, i + tag_end_rel + 1, b"</script");
+            continue;
+        }
+        if tag_name == "style" {
+            i = skip_raw_text_element(raw_bytes, i + tag_end_rel + 1, b"</style");
+            continue;
+        }
+
         if tag_name == "meta" {
             let attrs = parse_html_attrs(&inner[name_end..]);
             let key = attrs
@@ -561,20 +650,6 @@ fn parse_og_from_head(bytes: &[u8], final_url: &Url) -> Option<ParsedOg> {
                 let decoded = clean_text(&decode_html_entities(content));
                 if !decoded.is_empty() && !meta_map.contains_key(&k) {
                     meta_map.insert(k, decoded);
-                }
-            }
-        } else if tag_name == "link" && canonical.is_none() {
-            let attrs = parse_html_attrs(&inner[name_end..]);
-            let is_canonical = attrs.get("rel").is_some_and(|r| {
-                r.split_ascii_whitespace()
-                    .any(|t| t.eq_ignore_ascii_case("canonical"))
-            });
-            if is_canonical {
-                if let Some(href) = attrs.get("href") {
-                    let decoded = decode_html_entities(href).trim().to_owned();
-                    if !decoded.is_empty() {
-                        canonical = Some(decoded);
-                    }
                 }
             }
         } else if tag_name == "title" && html_title.is_none() {
@@ -646,15 +721,8 @@ fn parse_og_from_head(bytes: &[u8], final_url: &Url) -> Option<ParsedOg> {
         }
     });
 
-    let resolved_url = meta_map
-        .get("og:url")
-        .or(canonical.as_ref())
-        .and_then(|raw| final_url.join(raw.trim()).ok())
-        .filter(|u| matches!(u.scheme(), "http" | "https"))
-        .map_or_else(|| final_url.to_string(), |u| u.to_string());
-
     Some(ParsedOg {
-        url: resolved_url,
+        url: final_url.to_string(),
         title,
         subtitle,
         image_url,
@@ -1089,6 +1157,44 @@ mod tests {
         let parsed = parse_og_from_head(html, &base).expect("parsed");
         assert_eq!(parsed.title, "Same Title");
         assert_eq!(parsed.subtitle.as_deref(), Some("Example Site"));
+    }
+
+    #[test]
+    fn html_parser_ignores_og_url_canonical_spoofing_and_script_tag_decoys() {
+        let base = Url::parse("https://example.com/app/deep-link").unwrap();
+        let html = br#"<!doctype html>
+<html>
+<head>
+  <script>var s = '</head><meta property="og:title" content="fake"><body>';</script>
+  <style>/* </head> <meta property="og:title" content="css-fake"> */</style>
+  <link rel="canonical" href="https://evil.example.net/phish">
+  <meta property="og:url" content="https://evil.example.net/spoof">
+  <meta property="og:title" content="Real Article Title">
+  <meta property="og:description" content="Real subtitle">
+</head>
+<body>ok</body>
+</html>"#;
+        let parsed = parse_og_from_head(html, &base).expect("parsed");
+        assert_eq!(parsed.url, "https://example.com/app/deep-link");
+        assert_eq!(parsed.title, "Real Article Title");
+        assert_eq!(parsed.subtitle.as_deref(), Some("Real subtitle"));
+
+        let stripped =
+            parse_and_validate_url("https://example.com/page?a=1#section", None).unwrap();
+        assert_eq!(stripped.as_str(), "https://example.com/page?a=1");
+    }
+
+    #[test]
+    fn ssrf_resolver_blocks_localhost_dns_resolution() {
+        tauri::async_runtime::block_on(async {
+            let resolver = SsrfSafeResolver;
+            let name: Name = "localhost".parse().expect("valid dns name");
+            let res = resolver.resolve(name).await;
+            assert!(
+                res.is_err(),
+                "localhost DNS resolution must be rejected by SsrfSafeResolver"
+            );
+        });
     }
 
     #[test]
