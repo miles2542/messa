@@ -4,8 +4,9 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Mutex,
+        Condvar, Mutex, OnceLock,
     },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
@@ -80,6 +81,14 @@ pub struct Settings {
     /// or `""` when explicitly unbound). Empty means all defaults.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub shortcut_bindings: BTreeMap<String, String>,
+    /// User-selected quick toggles shown in the account menu. `None` uses the
+    /// default set (`redactMode`, `soundsOn`, `dnd`, `darkMode`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quick_toggles: Option<Vec<String>>,
+    /// Scheduled return-to-DND timer set when the user temporarily pauses Do Not
+    /// Disturb from the account menu.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dnd_resume: Option<DndResume>,
 }
 
 /// In CSS pixels. Set by the page (set_pane_widths), not the Settings window.
@@ -124,7 +133,7 @@ const MAX_PINNED_ORDER: usize = 100;
 const MAX_PINNED_ACCOUNTS: usize = 10;
 const MAX_SHORTCUT_BINDINGS: usize = 64;
 
-/// Narrowly scoped privacy toggle keys modifiable by the main Messenger webview
+/// Narrowly scoped boolean settings modifiable by the main Messenger webview
 /// via `set_privacy_toggle` (without exposing `get_settings`/`update_settings`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -132,6 +141,148 @@ pub enum PrivacyToggleKey {
     RedactMode,
     BlockTyping,
     HideAvatars,
+    Notifications,
+}
+
+/// Persisted timer for temporarily pausing Do Not Disturb and automatically
+/// turning it back on once `resume_at_ms` arrives.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DndResume {
+    pub resume_at_ms: u64,
+    /// `-1` restores indefinite DND; `> 0` restores a Unix seconds deadline.
+    pub restore_mute_until: i64,
+}
+
+const ALLOWED_QUICK_TOGGLES: &[&str] = &[
+    "redactMode",
+    "soundsOn",
+    "dnd",
+    "darkMode",
+    "blockTyping",
+    "hideAvatars",
+    "notifications",
+];
+
+fn sanitize_quick_toggles(toggles: Option<Vec<String>>) -> Option<Vec<String>> {
+    let raw = toggles?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for id in raw {
+        let trimmed = id.trim();
+        if ALLOWED_QUICK_TOGGLES.contains(&trimmed) && seen.insert(trimmed.to_string()) {
+            out.push(trimmed.to_string());
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn sanitize_dnd_resume(resume: Option<DndResume>) -> Option<DndResume> {
+    let entry = resume?;
+    if entry.resume_at_ms == 0 {
+        return None;
+    }
+    if entry.restore_mute_until != -1 && entry.restore_mute_until <= 0 {
+        return None;
+    }
+    Some(entry)
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis().min(u64::MAX as u128) as u64)
+}
+
+/// Computes the `muteFor` milliseconds argument when a DND pause expires:
+/// `-1` for indefinite, remaining ms if the original timed mute is still in
+/// the future, or `None` if the original timed mute already elapsed.
+fn dnd_resume_mute_ms(resume: &DndResume, now_ms: u64) -> Option<i64> {
+    if resume.restore_mute_until < 0 {
+        return Some(-1);
+    }
+    let target_ms = (resume.restore_mute_until as i128).saturating_mul(1000);
+    let remaining = target_ms - (now_ms as i128);
+    if remaining >= 15_000 {
+        Some(remaining.min(i64::MAX as i128) as i64)
+    } else {
+        None
+    }
+}
+
+fn dnd_resume_signal() -> &'static (Mutex<u64>, Condvar) {
+    static SIGNAL: OnceLock<(Mutex<u64>, Condvar)> = OnceLock::new();
+    SIGNAL.get_or_init(|| (Mutex::new(0), Condvar::new()))
+}
+
+/// Arms (or cancels when `None`) the background thread that automatically turns
+/// Do Not Disturb back on when a temporary pause ends. Waits in <=60s wall-clock
+/// chunks on a Condvar so cancellation is immediate and Windows sleep/wake does
+/// not strand the timer.
+pub fn schedule_dnd_resume<R: Runtime>(app: &AppHandle<R>, resume: Option<DndResume>) {
+    let (lock, cvar) = dnd_resume_signal();
+    let seq = {
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = guard.wrapping_add(1);
+        cvar.notify_all();
+        *guard
+    };
+    let Some(target) = resume else {
+        return;
+    };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let (lock, cvar) = dnd_resume_signal();
+        loop {
+            let now = now_epoch_ms();
+            if now >= target.resume_at_ms {
+                break;
+            }
+            let wait_ms = (target.resume_at_ms - now).min(60_000);
+            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if *guard != seq {
+                return;
+            }
+            let (guard, _) = cvar
+                .wait_timeout(guard, Duration::from_millis(wait_ms))
+                .unwrap_or_else(|e| e.into_inner());
+            if *guard != seq {
+                return;
+            }
+        }
+        {
+            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if *guard != seq {
+                return;
+            }
+        }
+        if current(&app).dnd_resume.as_ref() != Some(&target) {
+            return;
+        }
+        let now = now_epoch_ms();
+        let mute_ms = dnd_resume_mute_ms(&target, now);
+        let _ = change(&app, |settings| settings.dnd_resume = None);
+        bump_generation();
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+            let _ = window.eval("window.__fmessApplySettings?.({\"dndResume\":null});");
+            if let Some(ms) = mute_ms {
+                let _ = window.eval(format!(
+                    "window.__fmessSetMessengerPref?.('muteFor', {ms});"
+                ));
+            }
+        }
+        notify_settings_window(&app);
+    });
+}
+
+/// Arms the DND resume timer at app startup only when the deadline is still in
+/// the future; overdue timers stay in `settings.dnd_resume` so the Messenger
+/// page script applies and clears them once Messenger finishes hydrating.
+pub fn schedule_dnd_resume_on_boot<R: Runtime>(app: &AppHandle<R>, resume: Option<DndResume>) {
+    let now = now_epoch_ms();
+    if let Some(target) = resume.filter(|r| r.resume_at_ms > now.saturating_add(1_000)) {
+        schedule_dnd_resume(app, Some(target));
+    }
 }
 
 const REBINDABLE_SHORTCUT_IDS: &[&str] = &[
@@ -405,6 +556,8 @@ impl Default for Settings {
             sidebar_collapse_mode: None,
             sidebar_collapsed: false,
             shortcut_bindings: BTreeMap::new(),
+            quick_toggles: None,
+            dnd_resume: None,
         }
     }
 }
@@ -493,6 +646,8 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> Settings {
     settings.sidebar_collapse_mode =
         normalize_sidebar_collapse_mode(settings.sidebar_collapse_mode);
     settings.shortcut_bindings = sanitize_shortcut_bindings(settings.shortcut_bindings);
+    settings.quick_toggles = sanitize_quick_toggles(settings.quick_toggles);
+    settings.dnd_resume = sanitize_dnd_resume(settings.dnd_resume);
     app.manage(SettingsState(Mutex::new(Settings::clone(&settings))));
     app.manage(MessengerPrefsState::default());
     settings
@@ -562,6 +717,8 @@ pub fn update_settings<R: Runtime>(
             current.custom_icon,
             current.sidebar_collapsed,
             std::mem::take(&mut current.shortcut_bindings),
+            current.quick_toggles.take(),
+            current.dnd_resume.take(),
         );
         *current = settings;
         current.sidebar_collapse_mode =
@@ -573,6 +730,8 @@ pub fn update_settings<R: Runtime>(
             current.custom_icon,
             current.sidebar_collapsed,
             current.shortcut_bindings,
+            current.quick_toggles,
+            current.dnd_resume,
         ) = kept;
     })?;
 
@@ -660,6 +819,17 @@ pub fn sync_messenger_prefs<R: Runtime>(
                 || prev.dark_mode != prefs.dark_mode
         }
     };
+    let now_ms = now_epoch_ms();
+    let muted_now = prefs.mute_until < 0
+        || (prefs.mute_until > 0 && (prefs.mute_until as u64).saturating_mul(1000) > now_ms);
+    if muted_now && current(&app).dnd_resume.is_some() {
+        let _ = change(&app, |settings| settings.dnd_resume = None);
+        schedule_dnd_resume(&app, None);
+        bump_generation();
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+            let _ = window.eval("window.__fmessApplySettings?.({\"dndResume\":null});");
+        }
+    }
     if prefs_changed || dark_mode_changed {
         notify_settings_window(&app);
     }
@@ -712,6 +882,7 @@ pub fn set_privacy_toggle<R: Runtime>(
         PrivacyToggleKey::RedactMode => prev.redact_mode == value,
         PrivacyToggleKey::BlockTyping => prev.block_typing == value,
         PrivacyToggleKey::HideAvatars => prev.hide_avatars == value,
+        PrivacyToggleKey::Notifications => prev.notifications == value,
     };
     if unchanged {
         return Ok(());
@@ -720,17 +891,70 @@ pub fn set_privacy_toggle<R: Runtime>(
         PrivacyToggleKey::RedactMode => settings.redact_mode = value,
         PrivacyToggleKey::BlockTyping => settings.block_typing = value,
         PrivacyToggleKey::HideAvatars => settings.hide_avatars = value,
+        PrivacyToggleKey::Notifications => settings.notifications = value,
     })?;
     bump_generation();
     let field = match key {
         PrivacyToggleKey::RedactMode => "redactMode",
         PrivacyToggleKey::BlockTyping => "blockTyping",
         PrivacyToggleKey::HideAvatars => "hideAvatars",
+        PrivacyToggleKey::Notifications => "notifications",
     };
     let json = serde_json::json!({ field: value }).to_string();
     let _ = window.eval(format!("window.__fmessApplySettings?.({json});"));
     notify_settings_window(&app);
     Ok(())
+}
+
+/// Called by inject.js when the user customizes visible Quick Toggles in the
+/// account menu (stored in `settings.json` so Facebook's `localStorage` purge
+/// cannot wipe it).
+#[tauri::command]
+pub fn set_quick_toggles<R: Runtime>(
+    app: AppHandle<R>,
+    window: WebviewWindow<R>,
+    toggles: Vec<String>,
+) -> Result<Vec<String>, String> {
+    if window.label() != MAIN_WINDOW {
+        return Err("unauthorized window".into());
+    }
+    let Some(sanitized) = sanitize_quick_toggles(Some(toggles)) else {
+        return Err("at least one valid quick toggle is required".into());
+    };
+    if current(&app).quick_toggles.as_ref() == Some(&sanitized) {
+        return Ok(sanitized);
+    }
+    change(&app, |settings| {
+        settings.quick_toggles = Some(sanitized.clone())
+    })?;
+    bump_generation();
+    let json = serde_json::json!({ "quickToggles": sanitized }).to_string();
+    let _ = window.eval(format!("window.__fmessApplySettings?.({json});"));
+    notify_settings_window(&app);
+    Ok(sanitized)
+}
+
+/// Called by inject.js to arm or clear the Do Not Disturb resume timer when
+/// temporarily pausing Do Not Disturb.
+#[tauri::command]
+pub fn set_dnd_resume<R: Runtime>(
+    app: AppHandle<R>,
+    window: WebviewWindow<R>,
+    resume: Option<DndResume>,
+) -> Result<Option<DndResume>, String> {
+    if window.label() != MAIN_WINDOW {
+        return Err("unauthorized window".into());
+    }
+    let sanitized = sanitize_dnd_resume(resume);
+    if current(&app).dnd_resume != sanitized {
+        change(&app, |settings| settings.dnd_resume = sanitized.clone())?;
+        bump_generation();
+    }
+    schedule_dnd_resume(&app, sanitized.clone());
+    let json = serde_json::json!({ "dndResume": sanitized }).to_string();
+    let _ = window.eval(format!("window.__fmessApplySettings?.({json});"));
+    notify_settings_window(&app);
+    Ok(sanitized)
 }
 
 /// Called by inject.js when the user rebinds or resets keyboard shortcuts.
@@ -848,6 +1072,12 @@ pub fn set_messenger_pref<R: Runtime>(
         // Recolour Messa's windows together with the page, not after it reports.
         app.set_theme(messenger_theme(Some(mode)));
     }
+    if name == "muteFor" && current(&app).dnd_resume.is_some() {
+        let _ = change(&app, |settings| settings.dnd_resume = None);
+        schedule_dnd_resume(&app, None);
+        bump_generation();
+        let _ = window.eval("window.__fmessApplySettings?.({\"dndResume\":null});");
+    }
     let call = serde_json::to_string(&(name, value)).expect("JSON serializes");
     window
         .eval(format!("window.__fmessSetMessengerPref?.(...{call});"))
@@ -905,6 +1135,7 @@ pub fn zoom_by<R: Runtime>(app: &AppHandle<R>, step: i32) {
 /// window's initialization script, and again after every page load.
 pub fn page_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> String {
     serde_json::json!({
+        "notifications": settings.notifications,
         "blockTyping": settings.block_typing,
         "hideAvatars": settings.hide_avatars,
         "redactMode": settings.redact_mode,
@@ -921,6 +1152,8 @@ pub fn page_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> Str
         "sidebarCollapseMode": settings.sidebar_collapse_mode,
         "sidebarCollapsed": settings.sidebar_collapsed,
         "shortcutBindings": settings.shortcut_bindings,
+        "quickToggles": settings.quick_toggles,
+        "dndResume": settings.dnd_resume,
     })
     .to_string()
 }
@@ -929,6 +1162,7 @@ pub fn page_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> Str
 /// themes and custom font files.
 pub fn popup_page_settings(settings: &Settings) -> String {
     serde_json::json!({
+        "notifications": settings.notifications,
         "blockTyping": settings.block_typing,
         "hideAvatars": settings.hide_avatars,
         "redactMode": settings.redact_mode,
@@ -941,6 +1175,8 @@ pub fn popup_page_settings(settings: &Settings) -> String {
         "sidebarCollapseMode": settings.sidebar_collapse_mode,
         "sidebarCollapsed": settings.sidebar_collapsed,
         "shortcutBindings": settings.shortcut_bindings,
+        "quickToggles": settings.quick_toggles,
+        "dndResume": settings.dnd_resume,
     })
     .to_string()
 }
@@ -953,6 +1189,12 @@ fn build_settings_patch_json(
     font_faces: impl FnOnce() -> Vec<crate::fonts::FontFace>,
 ) -> Option<String> {
     let mut patch = serde_json::Map::new();
+    if next.notifications != previous.notifications {
+        patch.insert(
+            "notifications".into(),
+            serde_json::json!(next.notifications),
+        );
+    }
     if next.block_typing != previous.block_typing {
         patch.insert("blockTyping".into(), serde_json::json!(next.block_typing));
     }
@@ -985,6 +1227,12 @@ fn build_settings_patch_json(
             "shortcutBindings".into(),
             serde_json::json!(next.shortcut_bindings),
         );
+    }
+    if next.quick_toggles != previous.quick_toggles {
+        patch.insert("quickToggles".into(), serde_json::json!(next.quick_toggles));
+    }
+    if next.dnd_resume != previous.dnd_resume {
+        patch.insert("dndResume".into(), serde_json::json!(next.dnd_resume));
     }
     if language_changed {
         patch.insert(
@@ -1556,7 +1804,69 @@ mod tests {
             serde_json::from_str::<PrivacyToggleKey>("\"hideAvatars\"").unwrap(),
             PrivacyToggleKey::HideAvatars
         );
+        assert_eq!(
+            serde_json::from_str::<PrivacyToggleKey>("\"notifications\"").unwrap(),
+            PrivacyToggleKey::Notifications
+        );
         assert!(serde_json::from_str::<PrivacyToggleKey>("\"theme\"").is_err());
         assert!(serde_json::from_str::<PrivacyToggleKey>("\"redact_mode\"").is_err());
+    }
+
+    #[test]
+    fn quick_toggles_and_dnd_resume_sanitization() {
+        assert_eq!(sanitize_quick_toggles(None), None);
+        assert_eq!(sanitize_quick_toggles(Some(vec![])), None);
+        assert_eq!(
+            sanitize_quick_toggles(Some(vec!["bogus".into(), "launchAtLogin".into()])),
+            None
+        );
+        assert_eq!(
+            sanitize_quick_toggles(Some(vec![
+                "dnd".into(),
+                "darkMode".into(),
+                "dnd".into(),
+                "invalid".into(),
+                "notifications".into(),
+            ])),
+            Some(vec![
+                "dnd".into(),
+                "darkMode".into(),
+                "notifications".into(),
+            ])
+        );
+
+        assert_eq!(
+            sanitize_dnd_resume(Some(DndResume {
+                resume_at_ms: 0,
+                restore_mute_until: -1,
+            })),
+            None
+        );
+        assert_eq!(
+            sanitize_dnd_resume(Some(DndResume {
+                resume_at_ms: 2_000_000_000_000,
+                restore_mute_until: 0,
+            })),
+            None
+        );
+        let indefinite = DndResume {
+            resume_at_ms: 2_000_000_000_000,
+            restore_mute_until: -1,
+        };
+        assert_eq!(
+            sanitize_dnd_resume(Some(indefinite.clone())),
+            Some(indefinite.clone())
+        );
+        assert_eq!(dnd_resume_mute_ms(&indefinite, 2_000_000_000_500), Some(-1));
+
+        let timed = DndResume {
+            resume_at_ms: 1_700_000_000_000,
+            restore_mute_until: 1_700_003_600,
+        };
+        assert_eq!(
+            dnd_resume_mute_ms(&timed, 1_700_000_000_000),
+            Some(3_600_000)
+        );
+        assert_eq!(dnd_resume_mute_ms(&timed, 1_700_003_590_000), None);
     }
 }

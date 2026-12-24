@@ -183,6 +183,7 @@ export function createSoundController(env: SoundControllerEnv): SoundController 
 export interface MessengerPrefsHandle {
   isMuted: () => boolean;
   getPrefs: () => MessengerPrefs | null;
+  subscribe: (listener: (prefs: MessengerPrefs) => void) => () => void;
 }
 
 const FAST_PREF_MODULES = ['CometDarkMode', 'LSDatabaseSingleton'];
@@ -209,6 +210,15 @@ export function installMessengerPrefs(
   let dialogLoadPromise: Promise<void> | null = null;
   let fullLoadTimer: ReturnType<typeof rt.setTimeout> | 0 = 0;
   let lastFocusReportAt = 0;
+  const listeners = new Set<(prefs: MessengerPrefs) => void>();
+
+  const notifyListeners = (prefs: MessengerPrefs): void => {
+    for (const fn of [...listeners]) {
+      try {
+        fn(prefs);
+      } catch {}
+    }
+  };
 
   const isMuted = (): boolean => {
     const until = messengerPrefs?.muteUntil ?? 0;
@@ -312,6 +322,7 @@ export function installMessengerPrefs(
     if (!prefs) return false;
     messengerPrefs = prefs;
     syncDark();
+    notifyListeners(prefs);
     if (!isMuted() && !clearedLocalMute) clearLocalMute().catch(() => {});
     const json = JSON.stringify(prefs);
     if (json === reportedPrefs) return true;
@@ -401,6 +412,7 @@ export function installMessengerPrefs(
         const prevSoundsOn = messengerPrefs?.soundsOn;
         if (messengerPrefs) messengerPrefs = { ...messengerPrefs, soundsOn: nextSoundsOn };
         else messengerPrefs = { soundsOn: nextSoundsOn, activeStatusOn: null, muteUntil: 0, darkMode: 'USE_SYSTEM' };
+        notifyListeners(messengerPrefs);
         try {
           await loadPreferences();
           await rt.loadModules(['CometRelayEnvironment']);
@@ -410,18 +422,49 @@ export function installMessengerPrefs(
         } catch (err) {
           if (messengerPrefs && prevSoundsOn !== undefined) {
             messengerPrefs = { ...messengerPrefs, soundsOn: prevSoundsOn };
+            notifyListeners(messengerPrefs);
           }
           throw err;
         }
       } else if (name === 'darkMode') {
-        if (win.__fmessSetDarkMode) {
-          win.__fmessSetDarkMode(String(value));
-        } else {
-          await rt.loadModules(['CometDarkMode']);
-          win.require?.('CometDarkMode').saveDarkModeSetting(value, { onRevert() {} });
+        const nextMode = String(value);
+        const prevMode = messengerPrefs?.darkMode;
+        if (messengerPrefs) messengerPrefs = { ...messengerPrefs, darkMode: nextMode };
+        else messengerPrefs = { soundsOn: true, activeStatusOn: null, muteUntil: 0, darkMode: nextMode };
+        syncDark();
+        notifyListeners(messengerPrefs);
+        win.__TAURI_INTERNALS__?.invoke('sync_messenger_prefs', { prefs: messengerPrefs }).catch(() => {});
+        try {
+          if (win.__fmessSetDarkMode) {
+            win.__fmessSetDarkMode(nextMode);
+          } else {
+            await rt.loadModules(['CometDarkMode']);
+            win.require?.('CometDarkMode').saveDarkModeSetting(nextMode, { onRevert() {} });
+          }
+        } catch (err) {
+          if (messengerPrefs && prevMode !== undefined) {
+            messengerPrefs = { ...messengerPrefs, darkMode: prevMode };
+            syncDark();
+            notifyListeners(messengerPrefs);
+          }
+          throw err;
         }
       } else if (name === 'muteFor') {
-        await muteFor(Number(value));
+        const ms = Number(value);
+        const nextMuteUntil = ms === 0 ? 0 : ms < 0 ? -1 : Math.floor((Date.now() + ms) / 1000);
+        const prevMuteUntil = messengerPrefs?.muteUntil;
+        if (messengerPrefs) messengerPrefs = { ...messengerPrefs, muteUntil: nextMuteUntil };
+        else messengerPrefs = { soundsOn: true, activeStatusOn: null, muteUntil: nextMuteUntil, darkMode: 'USE_SYSTEM' };
+        notifyListeners(messengerPrefs);
+        try {
+          await muteFor(ms);
+        } catch (err) {
+          if (messengerPrefs && prevMuteUntil !== undefined) {
+            messengerPrefs = { ...messengerPrefs, muteUntil: prevMuteUntil };
+            notifyListeners(messengerPrefs);
+          }
+          throw err;
+        }
       }
     } catch (error) {
       console.warn('[Messa] could not change', name, error);
@@ -464,5 +507,11 @@ export function installMessengerPrefs(
   return {
     isMuted,
     getPrefs: () => messengerPrefs,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
   };
 }

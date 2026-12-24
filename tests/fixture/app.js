@@ -543,6 +543,9 @@
     ['300003', { id: I64.of_string('300003'), name: 'Carol Unread' }],
   ]);
 
+  let globalMuteUntil = I64.zero;
+  let soundsOnPref = true;
+
   const db = {
     tables: {
       threads: {
@@ -565,7 +568,7 @@
         }),
       },
       notification_settings: {
-        get: async () => ({ globalMuteUntil: I64.zero }),
+        get: async () => ({ globalMuteUntil }),
       },
     },
     runInTransaction: async (fn) => fn({}),
@@ -742,6 +745,57 @@
 
   window.__d('LSDatabaseSingleton', [], (_g, _r, _rd, _rl, _m, exports) => {
     exports.LSDatabaseSingleton = Promise.resolve(db);
+  });
+
+  window.__d('MWInboxSettingsDialog.entrypoint', [], (_g, _r, _rd, _rl, _m, exports) => {
+    exports.root = { load: () => Promise.resolve() };
+  });
+
+  window.__d('ServerTime', [], (_g, _r, _rd, _rl, _m, exports) => {
+    exports.getMillis = () => Date.now();
+  });
+
+  window.__d('LSFactory', [], (_g, _r, _rd, _rl, _m, exports) => {
+    exports.default = (tx) => tx;
+  });
+
+  window.__d('LSOptimisticallyUpdateGlobalMuteUntilStoredProcedure', [], (_g, _r, _rd, _rl, _m, exports) => {
+    exports.default = (_store, args) => {
+      if (args && args.globalMuteUntil) globalMuteUntil = args.globalMuteUntil;
+    };
+  });
+
+  window.__d('MessengerNotificationsWriter', [], (_g, _r, _rd, _rl, _m, exports) => {
+    exports.updateMute = (_userId, untilSec) => {
+      if (typeof untilSec === 'number') {
+        globalMuteUntil = untilSec === 0 ? I64.zero : untilSec < 0 ? I64.neg_one : I64.of_float(untilSec);
+      }
+    };
+  });
+
+  window.__d('CometRelayEnvironment', [], (_g, _r, _rd, _rl, m) => {
+    m.exports = {};
+  });
+
+  window.__d('relay-runtime', [], (_g, _r, _rd, _rl, _m, exports) => {
+    exports.fetchQuery = () => ({
+      toPromise: () => Promise.resolve({ viewer: { chat_sounds_on: soundsOnPref } }),
+    });
+  });
+
+  window.__d('resolveActiveStatus', [], (_g, _r, _rd, _rl, _m, exports) => {
+    exports.default = () => true;
+  });
+
+  window.__d('useCometHomeChatSettingsQuery.graphql', [], (_g, _r, _rd, _rl, m) => {
+    m.exports = {};
+  });
+
+  window.__d('MWChatChangeSoundsSettingMutation', [], (_g, _r, _rd, _rl, _m, exports) => {
+    exports.commit = (_env, vars) => {
+      if (vars && typeof vars.sounds_on === 'boolean') soundsOnPref = vars.sounds_on;
+      return Promise.resolve();
+    };
   });
 
   window.__d('MWLSPinnedThreadUtils', [], (_g, _r, _rd, _rl, _m, exports) => {
