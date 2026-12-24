@@ -37,6 +37,8 @@ export interface FMessSettings {
   shortcutBindings?: Record<string, string>;
   quickToggles?: string[] | null;
   dndResume?: FMessDndResume | null;
+  composerFormatting?: boolean;
+  composerAutoWrapSymbols?: string[];
 }
 
 export interface FMessListenerLogEntry {

@@ -41,6 +41,8 @@ Press `Ctrl+/` anytime in Messa to view every shortcut or click any shortcut to 
 | `Ctrl+Alt+B` | Toggle chat details |
 | `Ctrl+Alt+M` | Mute current chat |
 | `Ctrl+Alt+V` / `A` / `S` / `G` / `E` | Voice clip / attach file / stickers / GIFs / emoji |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+Shift+S` | Bold / italic / strikethrough in message box |
+| ``Ctrl+` `` / ``Ctrl+Shift+` `` / `Ctrl+Shift+.` | Inline code / code block / quote in message box |
 | `Ctrl+Shift+A` | Open account menu |
 | `Ctrl+Shift+X` | Toggle Redact Mode |
 | `Ctrl+Shift+M` | Toggle notification sounds |

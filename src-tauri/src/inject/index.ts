@@ -16,6 +16,13 @@ import {
 } from './facebook/quick-toggles.ts';
 import { installActionToast } from './features/action-toast.ts';
 import { hasBlockingOverlay, installComposerFocus } from './features/composer-focus.ts';
+import {
+  applyComposerFormat,
+  findActiveFormattingTextbox,
+  handleAutoWrapKeyDown,
+  normalizeAutoWrapSymbols,
+  type AutoWrapSymbol,
+} from './features/composer-format.ts';
 import { installContextMenu } from './features/contextmenu.ts';
 import { installDownloads } from './features/downloads.ts';
 import { installLinkPreviews } from './features/link-previews.ts';
@@ -230,11 +237,16 @@ function boot(): void {
   rt.withRoot(routes.syncRoute);
 
   // 11. Shortcut store, modal, left sidebar collapse, composer auto-refocus, MRU switcher & keyboard shortcuts
+  let composerFormattingEnabled = settings.composerFormatting !== false;
+  let autoWrapSymbols: Set<AutoWrapSymbol> = normalizeAutoWrapSymbols(settings.composerAutoWrapSymbols);
+
   const shortcutStore = createShortcutStore(settings.shortcutBindings, (nextBindings) => {
     if (rt.win.__fmessSettings) rt.win.__fmessSettings.shortcutBindings = nextBindings;
     rt.invoke('set_shortcut_bindings', { bindings: nextBindings }).catch(() => {});
   });
-  const shortcutModal = createShortcutModal(rt, shortcutStore);
+  const shortcutModal = createShortcutModal(rt, shortcutStore, {
+    isComposerFormattingEnabled: () => composerFormattingEnabled,
+  });
   const sidebar = installSidebar(rt, settings, {
     onChatsPage: routes.onChatsPage,
     onScheduleSearchSync: marker.scheduleSearchSync,
@@ -347,6 +359,10 @@ function boot(): void {
       );
     },
     onToggleShortcutModal: shortcutModal.toggle,
+    isComposerFocused: () => Boolean(findActiveFormattingTextbox(rt.doc)),
+    isComposerFormattingEnabled: () => composerFormattingEnabled,
+    onFormatComposer: (kind) => applyComposerFormat(rt, kind),
+    onComposerKeyDown: (event) => handleAutoWrapKeyDown(rt, event, autoWrapSymbols),
     getUnreadLinks: (links) => getUnreadLinks(links),
   });
 
@@ -564,6 +580,13 @@ function boot(): void {
       sidebar.syncCollapsedFromSettings(next.sidebarCollapsed);
     }
     if ('shortcutBindings' in next) shortcutStore.replaceOverrides(next.shortcutBindings);
+    if ('composerFormatting' in next) {
+      composerFormattingEnabled = next.composerFormatting !== false;
+      if (shortcutModal.isOpen()) shortcutModal.render();
+    }
+    if ('composerAutoWrapSymbols' in next) {
+      autoWrapSymbols = normalizeAutoWrapSymbols(next.composerAutoWrapSymbols);
+    }
     if ('hideAvatars' in next) {
       privacy.setHideAvatars(Boolean(next.hideAvatars));
       mruSwitcher.syncPrivacy();
