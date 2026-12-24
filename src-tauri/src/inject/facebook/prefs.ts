@@ -480,6 +480,7 @@ export function installMessengerPrefs(
         }
       } else if (name === 'muteFor') {
         const ms = Number(value);
+        if (!Number.isFinite(ms)) throw new Error('invalid muteFor duration');
         const hadPrefs = messengerPrefs !== null;
         const nextMuteUntil = ms === 0 ? 0 : ms < 0 ? -1 : Math.floor((Date.now() + ms) / 1000);
         const prevMuteUntil = messengerPrefs?.muteUntil;

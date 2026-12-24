@@ -284,14 +284,21 @@ function boot(): void {
         : rt.say('Do Not Disturb off', 'Đã tắt Không làm phiền');
     }
     if (ms < 0) return rt.say('Do Not Disturb on', 'Đã bật Không làm phiền');
-    const minutes = Math.round(ms / 60_000);
+    const minutes = Math.max(1, Math.round(ms / 60_000));
     if (minutes < 60) {
       return rt.say(
         `Do Not Disturb on for ${minutes} min`,
         `Đã bật Không làm phiền trong ${minutes} phút`,
       );
     }
-    const hours = Math.round(ms / 3_600_000);
+    const hours = Math.floor(minutes / 60);
+    const remMin = minutes % 60;
+    if (remMin > 0) {
+      return rt.say(
+        `Do Not Disturb on for ${hours}h ${remMin}m`,
+        `Đã bật Không làm phiền trong ${hours} giờ ${remMin} phút`,
+      );
+    }
     if (hours === 1) return rt.say('Do Not Disturb on for 1 hour', 'Đã bật Không làm phiền trong 1 giờ');
     return rt.say(
       `Do Not Disturb on for ${hours} hours`,

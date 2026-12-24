@@ -169,7 +169,10 @@ export function installActionToast(rt: Runtime, deps?: ActionToastDeps): ActionT
     const mainRect = main?.getBoundingClientRect();
     const anchorRect =
       headerRect && headerRect.width > 0 ? headerRect : mainRect && mainRect.width > 0 ? mainRect : null;
-    const centerX = anchorRect ? Math.round(anchorRect.left + anchorRect.width / 2) : Math.round(vw / 2);
+    const rawCenterX = anchorRect ? anchorRect.left + anchorRect.width / 2 : vw / 2;
+    const measuredW = el.getBoundingClientRect().width;
+    const halfW = Math.min((measuredW > 0 ? measuredW : 160) / 2, Math.max(0, (vw - 32) / 2));
+    const centerX = Math.round(Math.max(halfW + 12, Math.min(vw - halfW - 12, rawCenterX)));
 
     let bandPx = 0;
     try {

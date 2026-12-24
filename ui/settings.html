@@ -1200,6 +1200,7 @@
               <option value="220" data-i18n="shortcutDelayStandard">Standard (220 ms)</option>
               <option value="350" data-i18n="shortcutDelaySlow">Slow (350 ms)</option>
               <option value="0" data-i18n="off">Off</option>
+              <option value="" data-custom-delay hidden></option>
             </select>
             <div class="dd" data-for-select="shortcutHintDelayMs"></div>
           </div>
@@ -2199,7 +2200,21 @@
       if (input.type === 'text' && input === document.activeElement) continue;
       if (input === fontSelect) continue;
       if (input.type === 'checkbox') input.checked = Boolean(value);
-      else input.value = String(value ?? '');
+      else if (input.dataset.key === 'shortcutHintDelayMs') {
+        const customOpt = input.querySelector('[data-custom-delay]');
+        const normalized = value === 140 || value == null ? '' : String(value);
+        const isPreset = normalized === '' || ['0', '60', '220', '350'].includes(normalized);
+        if (customOpt) {
+          if (isPreset) {
+            customOpt.value = '';
+            customOpt.textContent = '';
+          } else {
+            customOpt.value = normalized;
+            customOpt.textContent = `${normalized} ms`;
+          }
+        }
+        input.value = normalized;
+      } else input.value = String(value ?? '');
     }
     fillFonts(view.font);
     showFont();

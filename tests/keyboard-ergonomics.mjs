@@ -997,6 +997,15 @@ function keyEvent(props) {
   for (let i = 0; i < 40; i += 1) env.flushTimers();
   assert.deepEqual(results, []);
 
+  // Thread switch during mute poll must cancel confirmation even if next thread is already muted
+  env.win.dispatch('keydown', keyEvent({ ctrlKey: true, altKey: true, code: 'KeyM', key: 'm' }));
+  env.rt.loc.pathname = '/messages/t/202/';
+  pathEl.setAttribute('d', 'M2.5 6c0-.322.028-.637.081-.943');
+  for (let i = 0; i < 5; i += 1) env.flushTimers();
+  assert.deepEqual(results, []);
+  env.rt.loc.pathname = '/messages/t/101/';
+  pathEl.setAttribute('d', 'M2.5 6a5.5 5.5 0 0 1 11 0v2.053');
+
   // Click with SVG path flipping to muted -> callback fires with true
   muteBtn.click = () => {
     muteBtn.clicked += 1;
@@ -1015,17 +1024,20 @@ function keyEvent(props) {
   env.rt.withRoot = (fn) => fn(env.doc.documentElement);
   const nav = env.attach(env.doc.body, new FakeEl('div', { role: 'navigation' }));
   nav.rect = { left: 0, top: 0, width: 360, height: 800, right: 360, bottom: 800 };
+  const header = env.attach(env.doc.body, new FakeEl('div', { 'data-fmess-ui': 'chat-header' }));
+  const headerRow = env.attach(header, new FakeEl('div'));
+  env.attach(headerRow, new FakeEl('h2', { _text: 'Chat Title' }));
   const sidebar = installSidebar(
     env.rt,
     { hideSidebarToggle: true, sidebarCollapsed: false, sidebarCollapseMode: 'hidden' },
-    {
-      onChatsPage: () => true,
-      getBandPx: () => 0,
-      hasTopBand: () => false,
-      onPersistCollapsed: () => {},
-    },
+    { onChatsPage: () => true },
   );
   sidebar.syncUi();
+
+  // Header toggle button is mounted but hidden while hideSidebarToggle is true
+  const headerBtn = env.doc.getElementById('fmess-sidebar-toggle');
+  assert.ok(headerBtn);
+  assert.equal(headerBtn.hidden, true);
 
   // Keyboard toggle still works when toggle buttons are hidden, and floating button stays hidden
   assert.equal(sidebar.isCollapsed(), false);
@@ -1040,8 +1052,11 @@ function keyEvent(props) {
   sidebar.collapseSearchIfExpanded();
   assert.equal(sidebar.isCollapsed(), true);
 
-  // Live setHideToggle(false) restores floating toggle while collapsed
+  // Live setHideToggle(false) restores header button (and float when header absent)
   sidebar.setHideToggle(false);
+  assert.equal(headerBtn.hidden, false);
+  header.remove();
+  sidebar.syncUi();
   const floatBtn = env.doc.getElementById('fmess-sidebar-toggle-float');
   assert.ok(floatBtn);
   assert.equal(floatBtn.hidden, false);

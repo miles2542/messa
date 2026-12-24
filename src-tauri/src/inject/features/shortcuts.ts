@@ -337,6 +337,7 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
           400,
           (btn) => {
             const beforeMuted = readDetailsMuteState(doc);
+            const initialThread = extractThreadKey(loc.pathname);
             btn.click();
             if (beforeMuted === null || !deps.onChatMuteResult) return;
             const seq = ++muteWatchSeq;
@@ -347,6 +348,7 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
               [...doc.querySelectorAll('[role="dialog"], [role="alertdialog"]')].some(isVisible);
             const pollMute = (): void => {
               if (seq !== muteWatchSeq) return;
+              if (extractThreadKey(loc.pathname) !== initialThread) return;
               const current = readDetailsMuteState(doc);
               if (current !== null && current !== beforeMuted) {
                 deps.onChatMuteResult?.(current);
