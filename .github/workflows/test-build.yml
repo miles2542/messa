@@ -31,7 +31,7 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
       - run: pnpm install --frozen-lockfile
-      - run: pnpm tauri build --bundles nsis
+      - run: pnpm tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
       - name: Collect the installer and the app
         shell: bash
         run: |
@@ -68,7 +68,7 @@ jobs:
       - name: Build Linux AppImage and binary
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
-        run: pnpm tauri build --bundles appimage
+        run: pnpm tauri build --bundles appimage --config '{"bundle":{"createUpdaterArtifacts":false}}'
       - name: Collect Linux AppImage, raw binary, icon, desktop entry, and checksums
         shell: bash
         run: |
