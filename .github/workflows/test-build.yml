@@ -1,11 +1,11 @@
-name: Windows test build
+name: Test build
 
-# A Windows build of a branch, to try a change before it is released: the
-# installer and messa.exe (runs without installing), kept as this run's
-# artifact for 14 days. No release and no update files, so no signing key.
+# Ad-hoc Windows + Linux builds of a branch, to try a change before it is
+# released. Kept as this run's artifacts for 14 days. No release and no update
+# files, so no signing key.
 # It runs when a pull request has the "test build" label (and again on each
-# push while it has it), or by hand: Actions → Windows test build → Run
-# workflow, on any branch.
+# push while it has it), or by hand: Actions → Test build → Run workflow,
+# on any branch.
 on:
   workflow_dispatch:
   pull_request:
@@ -42,5 +42,60 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Messa-windows-${{ github.event.pull_request.number && format('pr{0}', github.event.pull_request.number) || github.ref_name }}
+          path: out/
+          retention-days: 14
+
+  build-linux:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'test build')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev libssl-dev
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+          shared-key: test-build-linux
+      - run: pnpm install --frozen-lockfile
+      - name: Build Linux AppImage and binary
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: pnpm tauri build --bundles appimage
+      - name: Collect Linux AppImage, raw binary, icon, desktop entry, and checksums
+        shell: bash
+        run: |
+          mkdir -p out
+          appimage=$(ls src-tauri/target/release/bundle/appimage/*.AppImage | head -1)
+          test -f "$appimage" || { echo "Missing AppImage"; exit 1; }
+          test -f src-tauri/target/release/messa || { echo "Missing release messa binary"; exit 1; }
+          cp "$appimage" out/Messa-linux-x86_64.AppImage
+          cp src-tauri/target/release/messa out/messa
+          chmod +x out/Messa-linux-x86_64.AppImage out/messa
+          cp src-tauri/icons/128x128@2x.png out/messa.png
+          cat <<'EOF' > out/messa.desktop
+          [Desktop Entry]
+          Type=Application
+          Name=Messa
+          Comment=Unofficial desktop client for Messenger on the web
+          Exec=messa
+          Icon=messa
+          Terminal=false
+          Categories=Network;InstantMessaging;
+          StartupWMClass=messa
+          EOF
+          (cd out && sha256sum Messa-linux-x86_64.AppImage messa messa.png messa.desktop > SHA256SUMS.txt)
+          ls -la out
+          cat out/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Messa-linux-x86_64
           path: out/
           retention-days: 14
