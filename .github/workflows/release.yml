@@ -21,6 +21,7 @@ jobs:
     outputs:
       id: ${{ steps.release.outputs.id }}
       tag: ${{ steps.release.outputs.tag }}
+      skip: ${{ steps.release.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
       - id: release
@@ -44,6 +45,17 @@ jobs:
             *) echo "Release tag must start with 'v' (got '$TAG')"; exit 1 ;;
           esac
 
+          # Publishing a workflow_dispatch draft creates the git tag, which
+          # triggers `on: push: tags: ['v*']`. Skip cleanly if $TAG is already
+          # published so we never create a duplicate draft or clobber assets.
+          published_id=$(gh api "repos/$REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\" and (.draft | not)) | .id" | head -1)
+          if [ -n "$published_id" ]; then
+            echo "Release $TAG is already published (id=$published_id); skipping redundant rebuild."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           # A re-run uses the draft that is already there.
           draft_id() { gh api "repos/$REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\" and .draft) | .id" | head -1; }
           id=$(draft_id)
@@ -61,11 +73,13 @@ jobs:
               --jq .id)
           fi
           [ -n "$id" ] || { echo "No draft release for $TAG"; exit 1; }
+          echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "id=$id" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
   build:
     needs: create-release
+    if: needs.create-release.outputs.skip != 'true'
     permissions:
       contents: write
     strategy:
@@ -165,6 +179,7 @@ jobs:
   # installers, and portable binary before it is published.
   check:
     needs: [create-release, build]
+    if: needs.create-release.outputs.skip != 'true'
     permissions:
       contents: write
     runs-on: ubuntu-latest

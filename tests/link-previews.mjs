@@ -472,6 +472,12 @@ function makeHarness({
 // 4. Fast Ctrl+V + Enter race guard state machine
 {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitUntil = async (pred, timeoutMs = 400) => {
+    const deadline = Date.now() + timeoutMs;
+    while (!pred() && Date.now() < deadline) {
+      await sleep(10);
+    }
+  };
 
   // 4a. Non-E2EE route passthrough
   {
@@ -532,7 +538,7 @@ function makeHarness({
     await sleep(90);
     assert.equal(h.handle.getState().holding, true, 'without draft id, waits draftReadyMinMs + 120ms');
     h.advanceNow(130);
-    await sleep(90);
+    await waitUntil(() => !h.handle.getState().holding && h.dispatchedOnComposer.length === 1);
     assert.equal(h.handle.getState().holding, false, 'released hold after draft debounce settled');
     assert.equal(h.dispatchedOnComposer.length, 1, 'replayed synthetic Enter');
     assert.equal(h.dispatchedOnComposer[0].__fmessReplayEnter, true);
@@ -588,7 +594,7 @@ function makeHarness({
 
     // Advance past postFetchSettleMs
     h.advanceNow(20);
-    await sleep(80);
+    await waitUntil(() => !h.handle.getState().holding && h.dispatchedOnComposer.length === 1);
     assert.equal(h.handle.getState().holding, false, 'releases after both draftReadyMinMs and postFetchSettleMs');
     assert.equal(h.dispatchedOnComposer.length, 1);
     h.handle.dispose();
