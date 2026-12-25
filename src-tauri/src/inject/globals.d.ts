@@ -27,6 +27,7 @@ export interface FMessSettings {
   spellCheck?: boolean;
   showPinnedChats?: boolean;
   warmChats?: boolean;
+  e2eeLinkPreviews?: boolean;
   paneWidths?: Record<string, number | null | undefined>;
   theme?: FMessThemeConfig | null;
   font?: string | null;

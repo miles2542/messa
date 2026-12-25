@@ -31,6 +31,7 @@
     "allow-show-download",
     "allow-restart-for-stuck-chats",
     "allow-set-window-chrome",
+    "allow-fetch-og-preview",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize"
   ]

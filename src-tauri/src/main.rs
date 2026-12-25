@@ -10,6 +10,7 @@ mod icon;
 mod links;
 mod menu;
 mod notify;
+mod og_preview;
 mod preflight;
 #[cfg(debug_assertions)]
 mod probe;
@@ -132,6 +133,7 @@ fn main() {
             webview::set_window_chrome,
             webview::open_messages,
             preflight::check_connection,
+            og_preview::fetch_og_preview,
             themes::list_themes,
             themes::add_theme,
             themes::remove_theme,

@@ -53,6 +53,17 @@ const AVATARS = new Map([
 
 const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#0866ff"/></svg>`;
 
+const OG_TEST_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAPElEQVR4nO3QsQkAQAgEwRMM7L8WC3y+go3MdhDTg61kJ7m7/u9SO0BMhEyETIRMhEyETIRMhEyETBTyAPsgAyIvzdxNAAAAAElFTkSuQmCC',
+  'base64',
+);
+const OG_TEST_WEBP = Buffer.from(
+  'UklGRqYAAABXRUJQVlA4IJoAAACwBQCdASogACAAPkkQjkUikNCN+CgEhLYATplCOBvFvx0/ICsKAefF5E8gclC05Q15ko189AAA/v5aWQqHUT47xlQtZhKMGf/dkFIRV8LyS33sIawlOMl0vyyX90a/sXQ2Lvp6YvmJbpogW9YUwKiwnz9zGuTXBCHQCCPfgdT3cRqv1CEQ7Qtf2QrRm6wvpV9+t+k5CmPKAAAA',
+  'base64',
+);
+const OG_TEST_HTML = `<!doctype html><html><head><meta property="og:title" content="Synthetic OG Page"><meta property="og:description" content="Fixture Open Graph subtitle"><meta property="og:image" content="/og-test.png"></head><body>ok</body></html>`;
+const OG_TEST_WEBP_HTML = `<!doctype html><html><head><meta property="og:title" content="Synthetic WebP OG"><meta property="og:description" content="Fixture WebP subtitle"><meta property="og:image" content="/og-test.webp"></head><body>ok</body></html>`;
+
 function isAppRoute(pathname) {
   return (
     pathname === '/messages/' ||
@@ -126,6 +137,26 @@ export async function startFixtureServer({ port = 0, host = '127.0.0.1' } = {}) 
 
     if (pathname === '/favicon.ico') {
       send(res, 200, 'image/svg+xml', FAVICON_SVG);
+      return;
+    }
+
+    if (pathname === '/og-test') {
+      send(res, 200, 'text/html; charset=utf-8', OG_TEST_HTML);
+      return;
+    }
+
+    if (pathname === '/og-test-webp') {
+      send(res, 200, 'text/html; charset=utf-8', OG_TEST_WEBP_HTML);
+      return;
+    }
+
+    if (pathname === '/og-test.png') {
+      send(res, 200, 'image/png', OG_TEST_PNG);
+      return;
+    }
+
+    if (pathname === '/og-test.webp') {
+      send(res, 200, 'image/webp', OG_TEST_WEBP);
       return;
     }
 
