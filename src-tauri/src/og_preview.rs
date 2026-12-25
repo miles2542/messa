@@ -15,7 +15,7 @@ use reqwest::{
     Client, Response,
 };
 use serde::Serialize;
-use tauri::Url;
+use tauri::{Runtime, Url, WebviewWindow};
 use tokio::sync::{watch, Semaphore};
 
 const MAX_REDIRECTS: usize = 5;
@@ -207,7 +207,13 @@ impl Drop for InflightGuard {
 }
 
 #[tauri::command]
-pub async fn fetch_og_preview(url: String) -> Result<Option<OgPreviewResult>, String> {
+pub async fn fetch_og_preview<R: Runtime>(
+    window: WebviewWindow<R>,
+    url: String,
+) -> Result<Option<OgPreviewResult>, String> {
+    if window.label() != crate::MAIN_WINDOW {
+        return Err("unauthorized window".into());
+    }
     #[cfg(debug_assertions)]
     let allowed_origin = crate::test_env::active().map(|env| env.url.clone());
     #[cfg(not(debug_assertions))]
