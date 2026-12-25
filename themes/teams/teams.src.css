@@ -231,6 +231,9 @@ html[data-fmess-chats]::before {
 html[data-fmess-chats]:not([data-fmess-media]) {
   --fmess-window-buttons: settings -53 8 32, account -12 8 32, sidebar 108 8 32;
 }
+html[data-fmess-chats][data-fmess-hide-sidebar-toggle]:not([data-fmess-media]) {
+  --fmess-window-buttons: settings -53 8 32, account -12 8 32;
+}
 /* "…" and your picture with Teams' "available" dot, in one masked layer. */
 html[data-fmess-chats] body::before {
   content: "";
@@ -270,6 +273,9 @@ html[data-fmess-chats] body::after {
 }
 html[data-fmess-chats][data-fmess-sidebar-collapsed] body::after {
   -webkit-mask-image: {{icon:panel-left-text-20-regular}};
+}
+html[data-fmess-chats][data-fmess-hide-sidebar-toggle] body::after {
+  display: none !important;
 }
 /* The strip Messa drags the window by (macOS) covers the whole band, with
    a hole for the search field; "…" and the picture take their own clicks. */

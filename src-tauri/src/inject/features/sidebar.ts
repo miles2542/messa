@@ -3,6 +3,7 @@ import type { FMessSettings } from '../globals.ts';
 import type { Runtime } from '../runtime.ts';
 import {
   ATTR_CHATS,
+  ATTR_HIDE_SIDEBAR_TOGGLE,
   ATTR_LIST_PANE,
   ATTR_RESIZING,
   ATTR_SIDEBAR_COLLAPSED,
@@ -219,6 +220,11 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       } else {
         peeking = false;
         root.removeAttribute(ATTR_SIDEBAR_PEEK);
+      }
+      if (hideToggle) {
+        root.setAttribute(ATTR_HIDE_SIDEBAR_TOGGLE, '');
+      } else {
+        root.removeAttribute(ATTR_HIDE_SIDEBAR_TOGGLE);
       }
     });
     syncListInert();
@@ -742,6 +748,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     const next = Boolean(hidden);
     if (next === hideToggle) return;
     hideToggle = next;
+    syncRootAttributes();
     syncUi();
   };
 
