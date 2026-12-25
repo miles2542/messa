@@ -26,7 +26,88 @@ export interface ShortcutsDeps {
   onToggleRedact?: () => void;
   onToggleSounds?: () => void;
   onToggleShortcutModal?: () => void;
+  onAfterSearchSelect?: () => void;
+  onHideShortcutBadges?: () => void;
+  onChatMuteResult?: (muted: boolean) => void;
   getUnreadLinks?: (links: HTMLAnchorElement[]) => Promise<HTMLAnchorElement[]> | HTMLAnchorElement[];
+}
+
+const SEARCH_ICON_PREFIX = 'M7.5 1a6.5 6.5 0 1 0 3.835 1';
+const MUTE_BELL_UNMUTED_PREFIX = 'M2.5 6a5.5';
+const MUTE_BELL_MUTED_PREFIX = 'M2.5 6c0-.322';
+
+export function isSearchCardVisible(doc: Document): boolean {
+  const card = doc.querySelector<HTMLElement>(`[${ATTR_UI}="search-card"]`);
+  return Boolean(card && isVisible(card));
+}
+
+function findActiveSearchListbox(doc: Document, card: HTMLElement): HTMLElement | null {
+  const inputs = [...doc.querySelectorAll<HTMLInputElement>('input[type="search"]')];
+  for (const input of inputs) {
+    if (!isVisible(input)) continue;
+    const controlsId = input.getAttribute('aria-controls')?.trim().split(/\s+/)[0];
+    if (!controlsId) continue;
+    const controlled = doc.getElementById(controlsId);
+    if (controlled && isVisible(controlled) && card.contains(controlled)) return controlled;
+  }
+  const fallback = card.querySelector<HTMLElement>('[role="listbox"]');
+  return fallback && isVisible(fallback) ? fallback : null;
+}
+
+function isThreadSearchOption(el: HTMLElement): boolean {
+  if (el.getAttribute('aria-disabled') === 'true') return false;
+  if (el.querySelector('h1, h2, h3, h4, [role="heading"]')) return false;
+  const hasThreadHref = Boolean(el.matches('a[href*="/messages/"]') || el.querySelector('a[href*="/messages/"]'));
+  if (hasThreadHref) return true;
+  const hasAvatar = Boolean(el.querySelector('img, svg image'));
+  if (hasAvatar) return true;
+  // Exclude action rows like "Search messages for ..." which render an icon SVG without an avatar.
+  const svgs = el.querySelectorAll('svg');
+  for (const svg of svgs) {
+    const d = svg.querySelector('path')?.getAttribute('d') ?? '';
+    if (d.startsWith(SEARCH_ICON_PREFIX)) return false;
+  }
+  if (svgs.length > 0) return false;
+  return true;
+}
+
+export function getSearchResultTargets(doc: Document): HTMLElement[] {
+  const card = doc.querySelector<HTMLElement>(`[${ATTR_UI}="search-card"]`);
+  if (!card || !isVisible(card)) return [];
+  const listbox = findActiveSearchListbox(doc, card);
+  if (!listbox) return [];
+  const scroller = doc.querySelector<HTMLElement>(`[${ATTR_UI}="search-scroller"]`);
+  const clipEl = scroller && isVisible(scroller) ? scroller : card;
+  const clipRect = clipEl.getBoundingClientRect();
+  const hasClip = clipRect.width > 0 && clipRect.height > 0;
+  const results: HTMLElement[] = [];
+  for (const option of listbox.querySelectorAll<HTMLElement>('[role="option"]')) {
+    if (!isVisible(option) || !isThreadSearchOption(option)) continue;
+    const rect = option.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    if (
+      hasClip &&
+      (rect.bottom <= clipRect.top + 4 ||
+        rect.top >= clipRect.bottom - 4 ||
+        rect.right <= clipRect.left ||
+        rect.left >= clipRect.right)
+    ) {
+      continue;
+    }
+    results.push(option);
+  }
+  return results;
+}
+
+function readDetailsMuteState(doc: Document): boolean | null {
+  const details = doc.querySelector(`[${ATTR_UI}="details"]`);
+  const btn =
+    details?.querySelector<HTMLElement>(`[${ATTR_UI}="details-mute"]`) ??
+    doc.querySelector<HTMLElement>(`[${ATTR_UI}="details-mute"]`);
+  const d = btn?.querySelector('svg path')?.getAttribute('d') ?? '';
+  if (d.startsWith(MUTE_BELL_MUTED_PREFIX)) return true;
+  if (d.startsWith(MUTE_BELL_UNMUTED_PREFIX)) return false;
+  return null;
 }
 
 export interface ShortcutsHandle {
@@ -67,6 +148,7 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
   const { win, doc, loc } = rt;
   const store = deps.store ?? createShortcutStore();
   let unreadSeq = 0;
+  let muteWatchSeq = 0;
 
   const waitForElement = <T extends Element>(
     find: () => T | null,
@@ -141,6 +223,16 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
       doc.querySelector<HTMLElement>('a[href="/messages/new/"]')?.click();
     },
     openChat(index: number) {
+      const searchTargets = getSearchResultTargets(doc);
+      if (searchTargets.length > 0) {
+        const target = searchTargets[index];
+        if (!target) return;
+        const clickable = target.querySelector<HTMLElement>('a[href*="/messages/"], a, [role="button"]') ?? target;
+        clickable.click();
+        deps.onHideShortcutBadges?.();
+        deps.onAfterSearchSelect?.();
+        return;
+      }
       chatLinks(doc)[index]?.click();
     },
     moveChat(step: number) {
@@ -244,7 +336,40 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
           },
           400,
           (btn) => {
+            const beforeMuted = readDetailsMuteState(doc);
+            const initialThread = extractThreadKey(loc.pathname);
             btn.click();
+            if (beforeMuted === null || !deps.onChatMuteResult) return;
+            const seq = ++muteWatchSeq;
+            const startAt = Date.now();
+            let sawDialog = false;
+            let dialogClosedAt = 0;
+            const hasVisibleDialog = (): boolean =>
+              [...doc.querySelectorAll('[role="dialog"], [role="alertdialog"]')].some(isVisible);
+            const pollMute = (): void => {
+              if (seq !== muteWatchSeq) return;
+              if (extractThreadKey(loc.pathname) !== initialThread) return;
+              const current = readDetailsMuteState(doc);
+              if (current !== null && current !== beforeMuted) {
+                deps.onChatMuteResult?.(current);
+                return;
+              }
+              const now = Date.now();
+              const dialogOpen = hasVisibleDialog();
+              if (dialogOpen) {
+                sawDialog = true;
+                dialogClosedAt = 0;
+                if (now - startAt < 60_000) rt.setTimeout(pollMute, 120);
+                return;
+              }
+              if (sawDialog) {
+                if (!dialogClosedAt) dialogClosedAt = now;
+                if (now - dialogClosedAt < 1500) rt.setTimeout(pollMute, 120);
+                return;
+              }
+              if (now - startAt < 2500) rt.setTimeout(pollMute, 120);
+            };
+            rt.setTimeout(pollMute, 120);
           },
         );
       });

@@ -1190,6 +1190,20 @@
             </span>
             <span class="switch"><input type="checkbox" data-key="closeToTray"><span></span></span>
           </label>
+          <div class="row" data-row>
+            <span class="label"><span data-i18n="shortcutHintDelay">Shortcut badge delay</span>
+              <span class="hint" data-i18n="shortcutHintDelayHint">How long to hold Ctrl before chat numbers appear.</span>
+            </span>
+            <select data-key="shortcutHintDelayMs" class="native-select-hidden" aria-hidden="true" tabindex="-1">
+              <option value="60" data-i18n="shortcutDelayFast">Fast (60 ms)</option>
+              <option value="" data-i18n="shortcutDelayDefault">Default (140 ms)</option>
+              <option value="220" data-i18n="shortcutDelayStandard">Standard (220 ms)</option>
+              <option value="350" data-i18n="shortcutDelaySlow">Slow (350 ms)</option>
+              <option value="0" data-i18n="off">Off</option>
+              <option value="" data-custom-delay hidden></option>
+            </select>
+            <div class="dd" data-for-select="shortcutHintDelayMs"></div>
+          </div>
         </div>
       </section>
 
@@ -1352,6 +1366,12 @@
               <button type="button" class="seg-btn" role="radio" data-seg-value="peek" aria-checked="false" data-i18n="sidebarModePeek">Hover</button>
             </div>
           </div>
+          <label class="row" data-row>
+            <span class="label"><span data-i18n="hideSidebarToggle">Hide sidebar button</span>
+              <span class="hint" data-i18n="hideSidebarToggleHint">Hides the sidebar toggle button in the chat header. Keyboard shortcuts still work.</span>
+            </span>
+            <span class="switch"><input type="checkbox" data-key="hideSidebarToggle"><span></span></span>
+          </label>
           <div class="row" data-row>
             <span class="label"><span data-i18n="textSize">Text size</span>
               <span class="hint"><kbd data-zoom-shortcuts></kbd></span>
@@ -1551,6 +1571,14 @@
     sidebarModeHide: 'Ẩn hẳn',
     sidebarModeRail: 'Ảnh đại diện',
     sidebarModePeek: 'Rê chuột',
+    hideSidebarToggle: 'Ẩn nút thu gọn danh sách chat',
+    hideSidebarToggleHint: 'Ẩn nút thu gọn ở thanh tiêu đề đoạn chat. Phím tắt vẫn hoạt động bình thường.',
+    shortcutHintDelay: 'Độ trễ hiện số phím tắt',
+    shortcutHintDelayHint: 'Thời gian giữ phím Ctrl trước khi hiện số thứ tự đoạn chat.',
+    shortcutDelayFast: 'Nhanh (60 ms)',
+    shortcutDelayDefault: 'Mặc định (140 ms)',
+    shortcutDelayStandard: 'Vừa (220 ms)',
+    shortcutDelaySlow: 'Chậm (350 ms)',
   };
 
   let lang = window.__fmessLang ?? 'en';
@@ -2172,7 +2200,21 @@
       if (input.type === 'text' && input === document.activeElement) continue;
       if (input === fontSelect) continue;
       if (input.type === 'checkbox') input.checked = Boolean(value);
-      else input.value = String(value ?? '');
+      else if (input.dataset.key === 'shortcutHintDelayMs') {
+        const customOpt = input.querySelector('[data-custom-delay]');
+        const normalized = value === 140 || value == null ? '' : String(value);
+        const isPreset = normalized === '' || ['0', '60', '220', '350'].includes(normalized);
+        if (customOpt) {
+          if (isPreset) {
+            customOpt.value = '';
+            customOpt.textContent = '';
+          } else {
+            customOpt.value = normalized;
+            customOpt.textContent = `${normalized} ms`;
+          }
+        }
+        input.value = normalized;
+      } else input.value = String(value ?? '');
     }
     fillFonts(view.font);
     showFont();
@@ -2333,6 +2375,7 @@
       const key = input.dataset.key;
       const value =
         input.type === 'checkbox' ? input.checked
+        : key === 'shortcutHintDelayMs' ? (input.value === '' ? null : Number(input.value))
         : input.type === 'text' || key === 'language' || key === 'font' || key === 'motion' || key === 'sidebarCollapseMode' ? input.value.trim() || null
         : Number(input.value);
       if (key === 'launchAtLogin') continue;

@@ -63,6 +63,7 @@ export const THEME_CONTRACT = {
     'data-fmess-sidebar-collapsed',
     'data-fmess-sidebar-mode',
     'data-fmess-sidebar-peek',
+    'data-fmess-hide-sidebar-toggle',
     'data-fmess-ui',
     'data-fmess-unread',
     // Documented external-compatibility attributes supported for custom themes.
@@ -143,6 +144,7 @@ export const ATTR_UNCHECKED = 'data-fmess-unchecked';
 export const ATTR_SIDEBAR_COLLAPSED = 'data-fmess-sidebar-collapsed';
 export const ATTR_SIDEBAR_MODE = 'data-fmess-sidebar-mode';
 export const ATTR_SIDEBAR_PEEK = 'data-fmess-sidebar-peek';
+export const ATTR_HIDE_SIDEBAR_TOGGLE = 'data-fmess-hide-sidebar-toggle';
 export const ATTR_HOVER = 'data-fmess-hover';
 export const ATTR_WINDOW_HOVER = 'data-fmess-window-hover';
 export const ATTR_REACTED = 'data-fmess-reacted';

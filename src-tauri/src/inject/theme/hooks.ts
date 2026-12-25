@@ -2,6 +2,7 @@ import type { AccountInfo } from '../facebook/account.ts';
 import type { Runtime } from '../runtime.ts';
 import {
   ATTR_CHATS,
+  ATTR_HIDE_SIDEBAR_TOGGLE,
   ATTR_HOVER,
   ATTR_MEDIA,
   ATTR_REACTED,
@@ -283,9 +284,11 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
 
   const windowButtonAt = (x: number, y: number): ThemeButton | null => {
     if (!windowButtonSpecs.length) return null;
+    const hideSidebarBtn = Boolean(doc.documentElement?.hasAttribute(ATTR_HIDE_SIDEBAR_TOGGLE));
     const width = viewportW || win.innerWidth;
     const height = viewportH || win.innerHeight;
     for (const spec of windowButtonSpecs) {
+      if (hideSidebarBtn && spec.name === 'sidebar') continue;
       const left = spec.left < 0 ? width + spec.left - spec.size : spec.left;
       const top = spec.top < 0 ? height + spec.top - spec.size : spec.top;
       if (x >= left && x <= left + spec.size && y >= top && y <= top + spec.size) {

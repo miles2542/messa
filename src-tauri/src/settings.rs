@@ -77,6 +77,12 @@ pub struct Settings {
     /// Whether the left chat list is currently collapsed (persisted by the page
     /// via `set_sidebar_collapsed`, not edited in the Settings window).
     pub sidebar_collapsed: bool,
+    /// Hide the sidebar collapse button in the chat header; shortcuts still work.
+    pub hide_sidebar_toggle: bool,
+    /// Hold-Ctrl delay in milliseconds before 1–9 chat shortcut badges appear.
+    /// `None` uses the default (140 ms); `Some(0)` disables badges.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut_hint_delay_ms: Option<u32>,
     /// User-customized keyboard shortcut overrides (`action-id` -> canonical chord,
     /// or `""` when explicitly unbound). Empty means all defaults.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -132,6 +138,11 @@ const MAX_PINNED_CHATS: usize = 50;
 const MAX_PINNED_ORDER: usize = 100;
 const MAX_PINNED_ACCOUNTS: usize = 10;
 const MAX_SHORTCUT_BINDINGS: usize = 64;
+const MAX_SHORTCUT_HINT_DELAY_MS: u32 = 1000;
+
+pub fn sanitize_shortcut_hint_delay_ms(value: Option<u32>) -> Option<u32> {
+    value.map(|ms| ms.min(MAX_SHORTCUT_HINT_DELAY_MS))
+}
 
 /// Narrowly scoped boolean settings modifiable by the main Messenger webview
 /// via `set_privacy_toggle` (without exposing `get_settings`/`update_settings`).
@@ -555,6 +566,8 @@ impl Default for Settings {
             motion: None,
             sidebar_collapse_mode: None,
             sidebar_collapsed: false,
+            hide_sidebar_toggle: false,
+            shortcut_hint_delay_ms: None,
             shortcut_bindings: BTreeMap::new(),
             quick_toggles: None,
             dnd_resume: None,
@@ -645,6 +658,8 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> Settings {
         .unwrap_or_default();
     settings.sidebar_collapse_mode =
         normalize_sidebar_collapse_mode(settings.sidebar_collapse_mode);
+    settings.shortcut_hint_delay_ms =
+        sanitize_shortcut_hint_delay_ms(settings.shortcut_hint_delay_ms);
     settings.shortcut_bindings = sanitize_shortcut_bindings(settings.shortcut_bindings);
     settings.quick_toggles = sanitize_quick_toggles(settings.quick_toggles);
     settings.dnd_resume = sanitize_dnd_resume(settings.dnd_resume);
@@ -723,6 +738,8 @@ pub fn update_settings<R: Runtime>(
         *current = settings;
         current.sidebar_collapse_mode =
             normalize_sidebar_collapse_mode(current.sidebar_collapse_mode.take());
+        current.shortcut_hint_delay_ms =
+            sanitize_shortcut_hint_delay_ms(current.shortcut_hint_delay_ms.take());
         (
             current.messenger_dark_mode,
             current.pane_widths,
@@ -1151,6 +1168,8 @@ pub fn page_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> Str
         "motion": settings.motion,
         "sidebarCollapseMode": settings.sidebar_collapse_mode,
         "sidebarCollapsed": settings.sidebar_collapsed,
+        "hideSidebarToggle": settings.hide_sidebar_toggle,
+        "shortcutHintDelayMs": settings.shortcut_hint_delay_ms,
         "shortcutBindings": settings.shortcut_bindings,
         "quickToggles": settings.quick_toggles,
         "dndResume": settings.dnd_resume,
@@ -1174,6 +1193,8 @@ pub fn popup_page_settings(settings: &Settings) -> String {
         "motion": settings.motion,
         "sidebarCollapseMode": settings.sidebar_collapse_mode,
         "sidebarCollapsed": settings.sidebar_collapsed,
+        "hideSidebarToggle": settings.hide_sidebar_toggle,
+        "shortcutHintDelayMs": settings.shortcut_hint_delay_ms,
         "shortcutBindings": settings.shortcut_bindings,
         "quickToggles": settings.quick_toggles,
         "dndResume": settings.dnd_resume,
@@ -1220,6 +1241,18 @@ fn build_settings_patch_json(
         patch.insert(
             "sidebarCollapsed".into(),
             serde_json::json!(next.sidebar_collapsed),
+        );
+    }
+    if next.hide_sidebar_toggle != previous.hide_sidebar_toggle {
+        patch.insert(
+            "hideSidebarToggle".into(),
+            serde_json::json!(next.hide_sidebar_toggle),
+        );
+    }
+    if next.shortcut_hint_delay_ms != previous.shortcut_hint_delay_ms {
+        patch.insert(
+            "shortcutHintDelayMs".into(),
+            serde_json::json!(next.shortcut_hint_delay_ms),
         );
     }
     if next.shortcut_bindings != previous.shortcut_bindings {
@@ -1868,5 +1901,69 @@ mod tests {
             Some(3_600_000)
         );
         assert_eq!(dnd_resume_mute_ms(&timed, 1_700_003_590_000), None);
+    }
+
+    #[test]
+    fn shortcut_hint_delay_and_hide_sidebar_toggle_roundtrip_and_patch() {
+        let def = Settings::default();
+        assert_eq!(def.shortcut_hint_delay_ms, None);
+        assert!(!def.hide_sidebar_toggle);
+
+        // Sanitizer clamps >1000 to 1000 and preserves 0 (Off) and None (default).
+        assert_eq!(sanitize_shortcut_hint_delay_ms(None), None);
+        assert_eq!(sanitize_shortcut_hint_delay_ms(Some(0)), Some(0));
+        assert_eq!(sanitize_shortcut_hint_delay_ms(Some(60)), Some(60));
+        assert_eq!(sanitize_shortcut_hint_delay_ms(Some(1000)), Some(1000));
+        assert_eq!(sanitize_shortcut_hint_delay_ms(Some(1500)), Some(1000));
+
+        // Serde omits shortcutHintDelayMs when None, preserves Some(0) and hideSidebarToggle.
+        let def_json = serde_json::to_string(&def).unwrap();
+        assert!(!def_json.contains("shortcutHintDelayMs"));
+        let decoded_empty: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(decoded_empty.shortcut_hint_delay_ms, None);
+        assert!(!decoded_empty.hide_sidebar_toggle);
+
+        let off = Settings {
+            shortcut_hint_delay_ms: Some(0),
+            hide_sidebar_toggle: true,
+            ..Default::default()
+        };
+        let off_json = serde_json::to_string(&off).unwrap();
+        assert!(off_json.contains("\"shortcutHintDelayMs\":0"));
+        assert!(off_json.contains("\"hideSidebarToggle\":true"));
+        let decoded_off: Settings = serde_json::from_str(&off_json).unwrap();
+        assert_eq!(decoded_off.shortcut_hint_delay_ms, Some(0));
+        assert!(decoded_off.hide_sidebar_toggle);
+
+        // Minimal delta patches only emit changed fields.
+        let mut with_delay = def.clone();
+        with_delay.shortcut_hint_delay_ms = Some(60);
+        let delay_delta = build_settings_patch_json(
+            &def,
+            &with_delay,
+            false,
+            || panic!("theme builder must not run"),
+            || panic!("font builder must not run"),
+        )
+        .expect("shortcutHintDelayMs delta expected");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&delay_delta).unwrap(),
+            serde_json::json!({ "shortcutHintDelayMs": 60 })
+        );
+
+        let mut with_hidden = def.clone();
+        with_hidden.hide_sidebar_toggle = true;
+        let hidden_delta = build_settings_patch_json(
+            &def,
+            &with_hidden,
+            false,
+            || panic!("theme builder must not run"),
+            || panic!("font builder must not run"),
+        )
+        .expect("hideSidebarToggle delta expected");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&hidden_delta).unwrap(),
+            serde_json::json!({ "hideSidebarToggle": true })
+        );
     }
 }

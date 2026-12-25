@@ -3,6 +3,7 @@ import type { FMessSettings } from '../globals.ts';
 import type { Runtime } from '../runtime.ts';
 import {
   ATTR_CHATS,
+  ATTR_HIDE_SIDEBAR_TOGGLE,
   ATTR_LIST_PANE,
   ATTR_RESIZING,
   ATTR_SIDEBAR_COLLAPSED,
@@ -35,7 +36,9 @@ export interface SidebarHandle {
   syncCollapsedFromSettings: (collapsed: boolean) => void;
   toggle: () => boolean;
   setMode: (mode: FMessSettings['sidebarCollapseMode']) => void;
+  setHideToggle: (hidden: boolean) => void;
   expandForSearch: () => boolean;
+  collapseSearchIfExpanded: () => void;
   onRouteChange: () => void;
   syncUi: () => void;
 }
@@ -122,6 +125,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
   let persistedCollapsed = readPersisted();
   let searchExpanded = false;
   let mode: SidebarCollapseMode = normalizeSidebarMode(settings.sidebarCollapseMode);
+  let hideToggle = Boolean(settings.hideSidebarToggle);
   let peeking = false;
   let peekLeaveTimer: ReturnType<typeof rt.setTimeout> | 0 = 0;
   let searchExitAbort: AbortController | null = null;
@@ -166,7 +170,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     if (shouldBeInert && doc.activeElement && list.contains?.(doc.activeElement)) {
       const target =
         findComposerTextbox(doc) ??
-        (headerToggle?.isConnected ? headerToggle : null) ??
+        (headerToggle?.isConnected && !headerToggle.hidden ? headerToggle : null) ??
         (floatToggle?.isConnected && !floatToggle.hidden ? floatToggle : null);
       target?.focus();
     }
@@ -216,6 +220,11 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       } else {
         peeking = false;
         root.removeAttribute(ATTR_SIDEBAR_PEEK);
+      }
+      if (hideToggle) {
+        root.setAttribute(ATTR_HIDE_SIDEBAR_TOGGLE, '');
+      } else {
+        root.removeAttribute(ATTR_HIDE_SIDEBAR_TOGGLE);
       }
     });
     syncListInert();
@@ -462,6 +471,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_SIDEBAR_MODE}="peek"][${ATTR_SIDEBAR_PEEK}] #${ID_SIDEBAR_TOGGLE_FLOAT} {
       left: 92px;
     }
+    #${ID_SIDEBAR_TOGGLE}[hidden],
     #${ID_SIDEBAR_TOGGLE_FLOAT}[hidden] {
       display: none !important;
     }
@@ -592,9 +602,12 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       if (headerToggle.parentElement !== mount) {
         mount.prepend(headerToggle);
       }
+      headerToggle.hidden = hideToggle;
       headerMounted = headerToggle.isConnected;
+    } else if (headerToggle) {
+      headerToggle.hidden = hideToggle;
     }
-    ensureFloatToggle(isCollapsed() && !headerMounted);
+    ensureFloatToggle(!hideToggle && isCollapsed() && !headerMounted);
     syncListInert();
     updateButtonLabels();
   };
@@ -731,6 +744,18 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     deps.onScheduleSearchSync?.();
   };
 
+  const setHideToggle = (hidden: boolean): void => {
+    const next = Boolean(hidden);
+    if (next === hideToggle) return;
+    hideToggle = next;
+    syncRootAttributes();
+    syncUi();
+  };
+
+  const collapseSearchIfExpanded = (): void => {
+    collapseFromSearch();
+  };
+
   const expandForSearch = (): boolean => {
     if (!isCollapsed()) return false;
     enableAnimation();
@@ -813,7 +838,9 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     syncCollapsedFromSettings,
     toggle,
     setMode,
+    setHideToggle,
     expandForSearch,
+    collapseSearchIfExpanded,
     onRouteChange,
     syncUi,
   };

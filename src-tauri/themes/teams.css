@@ -231,6 +231,9 @@ html[data-fmess-chats]::before {
 html[data-fmess-chats]:not([data-fmess-media]) {
   --fmess-window-buttons: settings -53 8 32, account -12 8 32, sidebar 108 8 32;
 }
+html[data-fmess-chats][data-fmess-hide-sidebar-toggle]:not([data-fmess-media]) {
+  --fmess-window-buttons: settings -53 8 32, account -12 8 32;
+}
 /* "…" and your picture with Teams' "available" dot, in one masked layer. */
 html[data-fmess-chats] body::before {
   content: "";
@@ -270,6 +273,9 @@ html[data-fmess-chats] body::after {
 }
 html[data-fmess-chats][data-fmess-sidebar-collapsed] body::after {
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6.59 7a.5.5 0 0 0-.09-1H4.41a.5.5 0 0 0 .09 1h2.09Zm0 3a.5.5 0 0 0-.09-1H4.41a.5.5 0 0 0 .09 1h2.09Zm0 3a.5.5 0 0 0-.09-1H4.41a.5.5 0 0 0 .09 1h2.09ZM5 3a3 3 0 0 0-3 3v7a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V6a3 3 0 0 0-3-3H5Zm10 12H9V4h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2ZM5 4h3v11H5a2 2 0 0 1-2-2V6c0-1.1.9-2 2-2Z'/%3E%3C/svg%3E");
+}
+html[data-fmess-chats][data-fmess-hide-sidebar-toggle] body::after {
+  display: none !important;
 }
 /* The strip Messa drags the window by (macOS) covers the whole band, with
    a hole for the search field; "…" and the picture take their own clicks. */

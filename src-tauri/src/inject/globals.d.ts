@@ -20,6 +20,8 @@ export interface FMessSettings {
   motion?: 'on' | 'off' | null;
   sidebarCollapseMode?: 'rail' | 'peek' | null;
   sidebarCollapsed?: boolean;
+  hideSidebarToggle?: boolean;
+  shortcutHintDelayMs?: number | null;
   notifications?: boolean;
   blockTyping?: boolean;
   hideAvatars?: boolean;
@@ -112,7 +114,11 @@ declare global {
     __fmessSetDarkMode?: (mode: string) => void;
     __fmessReadMessengerPrefs?: () => Promise<unknown>;
     __fmessReportMessengerPrefs?: () => Promise<boolean>;
-    __fmessSetMessengerPref?: (name: string, value: unknown) => Promise<void>;
+    __fmessSetMessengerPref?: (name: string, value: unknown) => Promise<boolean>;
+    __fmessActionToast?: {
+      show: (message: string, opts?: { icon?: 'sound-on' | 'sound-off' | 'mute' | 'unmute' | 'dnd' | 'check'; durationMs?: number }) => void;
+      hide: () => void;
+    };
     __fmessOpenMessengerPreferences?: (section?: string) => Promise<void>;
     __fmessShortcut?: (name: string, arg?: number) => unknown;
     __fmessNotificationClicked?: (id: number, thread?: string) => void;
