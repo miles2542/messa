@@ -21,6 +21,12 @@ export type ShortcutActionId =
   | 'emoji-picker'
   | 'toggle-info'
   | 'mute-chat'
+  | 'format-bold'
+  | 'format-italic'
+  | 'format-strikethrough'
+  | 'format-code'
+  | 'format-code-block'
+  | 'format-excerpt'
   | 'account-menu'
   | 'toggle-redact'
   | 'toggle-sounds'
@@ -45,6 +51,7 @@ export interface ShortcutSection {
 export interface ShortcutDef {
   id: ShortcutActionId;
   section: ShortcutSectionId;
+  scope?: 'global' | 'composer';
   en: string;
   vi: string;
   defaultChord: string;
@@ -81,6 +88,12 @@ export const SHORTCUT_DEFS: readonly ShortcutDef[] = [
   { id: 'emoji-picker', section: 'compose', en: 'Choose an emoji', vi: 'Chọn biểu tượng cảm xúc', defaultChord: 'Ctrl+Alt+KeyE', rebindable: true },
   { id: 'toggle-info', section: 'compose', en: 'Chat details', vi: 'Thông tin đoạn chat', defaultChord: 'Ctrl+Alt+KeyB', rebindable: true },
   { id: 'mute-chat', section: 'compose', en: 'Mute current chat', vi: 'Tắt thông báo đoạn chat', defaultChord: 'Ctrl+Alt+KeyM', rebindable: true },
+  { id: 'format-bold', section: 'compose', scope: 'composer', en: 'Bold', vi: 'In đậm', defaultChord: 'Ctrl+KeyB', rebindable: true },
+  { id: 'format-italic', section: 'compose', scope: 'composer', en: 'Italic', vi: 'In nghiêng', defaultChord: 'Ctrl+KeyI', rebindable: true },
+  { id: 'format-strikethrough', section: 'compose', scope: 'composer', en: 'Strikethrough', vi: 'Gạch ngang', defaultChord: 'Ctrl+Shift+KeyS', rebindable: true },
+  { id: 'format-code', section: 'compose', scope: 'composer', en: 'Inline code', vi: 'Chữ dạng mã', defaultChord: 'Ctrl+Backquote', rebindable: true },
+  { id: 'format-code-block', section: 'compose', scope: 'composer', en: 'Code block', vi: 'Khối mã', defaultChord: 'Ctrl+Shift+Backquote', rebindable: true },
+  { id: 'format-excerpt', section: 'compose', scope: 'composer', en: 'Quote', vi: 'Trích dẫn', defaultChord: 'Ctrl+Shift+Period', rebindable: true },
 
   // Quick controls
   { id: 'account-menu', section: 'controls', en: 'Account menu', vi: 'Menu tài khoản', defaultChord: 'Ctrl+Shift+KeyA', rebindable: true },
@@ -183,6 +196,10 @@ const KEY_TO_CODE: Record<string, string> = {
   '/': 'Slash',
   '?': 'Slash',
   ',': 'Comma',
+  '.': 'Period',
+  '>': 'Period',
+  '`': 'Backquote',
+  '~': 'Backquote',
   '=': 'Equal',
   '+': 'Equal',
   '-': 'Minus',
@@ -258,12 +275,17 @@ export function formatChordInline(chord: string): string {
   return keys.length ? keys.join('+') : '';
 }
 
+export interface ResolveActionOptions {
+  inComposer?: boolean;
+  composerFormattingEnabled?: boolean;
+}
+
 export interface ShortcutBindingStore {
   getChord: (id: ShortcutActionId) => string;
   getOverrides: () => Record<string, string>;
   hasOverrides: () => boolean;
   isOverridden: (id: ShortcutActionId) => boolean;
-  resolveAction: (event: ChordKeyEvent) => ShortcutActionId | null;
+  resolveAction: (event: ChordKeyEvent, options?: ResolveActionOptions) => ShortcutActionId | null;
   findConflict: (id: ShortcutActionId, chord: string) => ShortcutDef | null;
   setBinding: (id: ShortcutActionId, chord: string, options?: { swap?: boolean }) => Record<string, string>;
   resetOne: (id: ShortcutActionId) => Record<string, string>;
@@ -321,10 +343,21 @@ export function createShortcutStore(
     return false;
   };
 
-  const resolveAction = (event: ChordKeyEvent): ShortcutActionId | null => {
+  const resolveAction = (
+    event: ChordKeyEvent,
+    options?: ResolveActionOptions,
+  ): ShortcutActionId | null => {
     const chord = eventToChord(event);
     if (!chord) return null;
+    const allowComposer = Boolean(options?.inComposer) && options?.composerFormattingEnabled !== false;
+    if (allowComposer) {
+      for (const def of SHORTCUT_DEFS) {
+        if (def.scope !== 'composer') continue;
+        if (matchesDef(def, chord)) return def.id;
+      }
+    }
     for (const def of SHORTCUT_DEFS) {
+      if (def.scope === 'composer') continue;
       if (def.id === 'switch-recent' || def.id === 'jump-chat') continue;
       if (matchesDef(def, chord)) return def.id;
     }
@@ -333,9 +366,22 @@ export function createShortcutStore(
 
   const findConflict = (id: ShortcutActionId, chord: string): ShortcutDef | null => {
     if (!chord) return null;
+    const self = SHORTCUT_BY_ID.get(id);
     for (const def of SHORTCUT_DEFS) {
       if (def.id === id) continue;
-      if (matchesDef(def, chord)) return def;
+      if (!matchesDef(def, chord)) continue;
+      // Composer-scoped actions coexist with global altDefaultChords (e.g. toggle-sidebar's
+      // Ctrl+KeyB fallback) while the global action stays on its default binding.
+      if (
+        self?.scope === 'composer' &&
+        def.scope !== 'composer' &&
+        !Object.prototype.hasOwnProperty.call(overrides, def.id) &&
+        def.defaultChord !== chord &&
+        def.altDefaultChords?.includes(chord)
+      ) {
+        continue;
+      }
+      return def;
     }
     return null;
   };

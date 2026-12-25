@@ -2,6 +2,7 @@ import { chatLinks, fieldWithCursor, findComposerTextbox, isVisible } from '../d
 import type { Runtime } from '../runtime.ts';
 import { ATTR_UI, ATTR_UNREAD } from '../theme/contract.ts';
 import { hasBlockingOverlay } from './composer-focus.ts';
+import type { ComposerFormatKind } from './composer-format.ts';
 import { extractThreadKey } from './mru-switcher.ts';
 import {
   createShortcutStore,
@@ -29,6 +30,10 @@ export interface ShortcutsDeps {
   onAfterSearchSelect?: () => void;
   onHideShortcutBadges?: () => void;
   onChatMuteResult?: (muted: boolean) => void;
+  isComposerFocused?: () => boolean;
+  isComposerFormattingEnabled?: () => boolean;
+  onFormatComposer?: (kind: ComposerFormatKind) => boolean;
+  onComposerKeyDown?: (event: KeyboardEvent) => boolean;
   getUnreadLinks?: (links: HTMLAnchorElement[]) => Promise<HTMLAnchorElement[]> | HTMLAnchorElement[];
 }
 
@@ -142,6 +147,15 @@ const COMPOSER_ACTION_MARK: Partial<Record<ShortcutActionId, ComposerActionMark>
   'sticker-picker': 'sticker',
   'gif-picker': 'gif',
   'emoji-picker': 'emoji',
+};
+
+const FORMAT_ACTION_KIND: Partial<Record<ShortcutActionId, ComposerFormatKind>> = {
+  'format-bold': 'bold',
+  'format-italic': 'italic',
+  'format-strikethrough': 'strikethrough',
+  'format-code': 'code',
+  'format-code-block': 'code-block',
+  'format-excerpt': 'excerpt',
 };
 
 export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHandle {
@@ -571,8 +585,18 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
         return;
       }
 
-      const actionId = store.resolveAction(event);
-      if (!actionId) return;
+      const inComposer = Boolean(deps.isComposerFocused?.());
+      const composerFormattingEnabled = deps.isComposerFormattingEnabled ? deps.isComposerFormattingEnabled() : true;
+      const actionId = store.resolveAction(event, { inComposer, composerFormattingEnabled });
+      if (!actionId) {
+        if (deps.onChatsPage() && !deps.isViewerOpen() && inComposer && composerFormattingEnabled) {
+          if (deps.onComposerKeyDown?.(event)) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }
+        return;
+      }
 
       // Shortcut modal toggle works everywhere in the main window.
       if (actionId === 'shortcut-modal') {
@@ -634,6 +658,14 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
         event.preventDefault();
         event.stopPropagation();
         shortcuts.toggleSidebar();
+        return;
+      }
+
+      const formatKind = FORMAT_ACTION_KIND[actionId];
+      if (formatKind) {
+        event.preventDefault();
+        event.stopPropagation();
+        deps.onFormatComposer?.(formatKind);
         return;
       }
 

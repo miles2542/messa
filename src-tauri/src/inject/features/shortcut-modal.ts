@@ -46,7 +46,15 @@ const CLOSE_ICON_SVG =
   '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
   '<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
 
-export function createShortcutModal(rt: Runtime, store: ShortcutBindingStore): ShortcutModalHandle {
+export interface ShortcutModalOptions {
+  isComposerFormattingEnabled?: () => boolean;
+}
+
+export function createShortcutModal(
+  rt: Runtime,
+  store: ShortcutBindingStore,
+  options?: ShortcutModalOptions,
+): ShortcutModalHandle {
   const { win, doc } = rt;
 
   const style = doc.createElement('style');
@@ -472,8 +480,10 @@ export function createShortcutModal(rt: Runtime, store: ShortcutBindingStore): S
       secTitle.textContent = rt.say(sec.en, sec.vi);
       secEl.append(secTitle);
 
+      const showComposerFormatting = options?.isComposerFormattingEnabled?.() !== false;
       for (const def of SHORTCUT_DEFS) {
         if (def.section !== sec.id) continue;
+        if (def.scope === 'composer' && !showComposerFormatting) continue;
         const row = doc.createElement('div');
         row.className = 'sm-row';
         row.dataset.shortcutRow = def.id;

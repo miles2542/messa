@@ -799,6 +799,52 @@
   .seg-btn:active { transform: none; }
   .seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 
+  /* Per-symbol auto-wrap chips */
+  .symbol-chips {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .symbol-chip {
+    min-width: 32px;
+    height: 28px;
+    padding: 0 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 7px;
+    border: 1px solid var(--control-border);
+    background: var(--control);
+    color: var(--muted);
+    font: 600 13px/1 ui-monospace, "Cascadia Mono", "Consolas", monospace;
+    cursor: pointer;
+    box-shadow: none;
+    transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 140ms var(--ease-out);
+  }
+  .symbol-chip:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .symbol-chip[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent-text);
+  }
+  .symbol-chip[aria-pressed="true"]:hover:not(:disabled) {
+    background: var(--accent-soft);
+    border-color: var(--accent-hover);
+  }
+  .symbol-chip:active:not(:disabled) { transform: scale(0.95); }
+  .symbol-chip:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .symbol-chip:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+
   /* Theme cards */
   .themes {
     display: grid;
@@ -1256,6 +1302,23 @@
             </span>
             <span class="switch"><input type="checkbox" data-key="showPinnedChats"><span></span></span>
           </label>
+          <label class="row" data-row>
+            <span class="label"><span data-i18n="composerFormatting">Message formatting shortcuts</span>
+              <span class="hint" data-i18n="composerFormattingHint">Format selected text with shortcuts like Ctrl+B and Ctrl+I.</span>
+            </span>
+            <span class="switch"><input type="checkbox" data-key="composerFormatting"><span></span></span>
+          </label>
+          <div class="row" data-row data-needs="composerFormatting">
+            <span class="label"><span data-i18n="composerAutoWrap">Auto-wrap selection with symbols</span>
+              <span class="hint" data-i18n="composerAutoWrapHint">Wrap highlighted text when you press a formatting symbol.</span>
+            </span>
+            <div class="symbol-chips" id="auto-wrap-chips" role="group" data-i18n-label="composerAutoWrapGroup" aria-label="Formatting symbols">
+              <button type="button" class="symbol-chip" data-wrap-symbol="`" aria-pressed="true" data-i18n-label="wrapSymbolCode" aria-label="Inline code (`)" title="Inline code (`)">`</button>
+              <button type="button" class="symbol-chip" data-wrap-symbol="*" aria-pressed="true" data-i18n-label="wrapSymbolBold" aria-label="Bold (*)" title="Bold (*)">*</button>
+              <button type="button" class="symbol-chip" data-wrap-symbol="_" aria-pressed="true" data-i18n-label="wrapSymbolItalic" aria-label="Italic (_)" title="Italic (_)">_</button>
+              <button type="button" class="symbol-chip" data-wrap-symbol="~" aria-pressed="true" data-i18n-label="wrapSymbolStrike" aria-label="Strikethrough (~)" title="Strikethrough (~)">~</button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1531,6 +1594,15 @@
     chats: 'Đoạn chat',
     showPinnedChats: 'Hiện đoạn chat đã ghim',
     showPinnedChatsHint: 'Ghim các đoạn chat đã ghim trên điện thoại và trên máy này lên đầu danh sách. Tải lại Messenger để áp dụng.',
+    composerFormatting: 'Phím tắt định dạng tin nhắn',
+    composerFormattingHint: 'Định dạng văn bản đang chọn bằng các phím tắt như Ctrl+B và Ctrl+I.',
+    composerAutoWrap: 'Tự bọc văn bản bằng ký tự định dạng',
+    composerAutoWrapHint: 'Bọc đoạn đang chọn khi bạn nhấn ký tự định dạng.',
+    composerAutoWrapGroup: 'Ký tự định dạng',
+    wrapSymbolCode: 'Chữ dạng mã (`)',
+    wrapSymbolBold: 'In đậm (*)',
+    wrapSymbolItalic: 'In nghiêng (_)',
+    wrapSymbolStrike: 'Gạch ngang (~)',
     notifications: 'Thông báo',
     showNotifications: 'Hiện thông báo',
     preview: 'Hiện người gửi và nội dung',
@@ -1780,7 +1852,9 @@
     }
     for (const el of document.querySelectorAll('[data-i18n-label]')) {
       if (!englishLabels.has(el)) englishLabels.set(el, el.getAttribute('aria-label'));
-      el.setAttribute('aria-label', words[el.dataset.i18nLabel] ?? englishLabels.get(el));
+      const label = words[el.dataset.i18nLabel] ?? englishLabels.get(el);
+      el.setAttribute('aria-label', label);
+      if (el.hasAttribute('title')) el.setAttribute('title', label);
     }
     for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
       if (!englishPlaceholders.has(el)) englishPlaceholders.set(el, el.getAttribute('placeholder'));
@@ -2158,8 +2232,11 @@
       if (missingNote) missingNote.hidden = Boolean(q) || Boolean(current?.messenger);
       const subhead = sec.querySelector('.subhead');
       if (subhead) {
-        const chatsRow = sec.querySelector('[data-key="showPinnedChats"]')?.closest('[data-row]');
-        subhead.hidden = Boolean(chatsRow?.hidden);
+        const chatsGroup = subhead.nextElementSibling;
+        const anyChatRowVisible = chatsGroup
+          ? [...chatsGroup.querySelectorAll('[data-row]')].some((row) => !row.hidden)
+          : false;
+        subhead.hidden = !anyChatRowVisible;
       }
       sec.hidden = sectionMatches === 0;
       if (sectionMatches > 0) visibleSections += 1;
@@ -2185,6 +2262,8 @@
   emptySearchClear.addEventListener('click', clearSearchFn);
 
   translate();
+
+  const autoWrapChips = [...document.querySelectorAll('#auto-wrap-chips .symbol-chip')];
 
   function render(view) {
     current = view;
@@ -2221,8 +2300,15 @@
     for (const row of document.querySelectorAll('[data-needs]')) {
       const enabled = Boolean(view[row.dataset.needs]);
       row.classList.toggle('disabled', !enabled);
-      const input = row.querySelector('input');
-      if (input) input.disabled = !enabled;
+      for (const control of row.querySelectorAll('input, button')) {
+        control.disabled = !enabled;
+      }
+    }
+    const activeWrapSymbols = new Set(
+      Array.isArray(view.composerAutoWrapSymbols) ? view.composerAutoWrapSymbols : ['`', '*', '_', '~'],
+    );
+    for (const chip of autoWrapChips) {
+      chip.setAttribute('aria-pressed', String(activeWrapSymbols.has(chip.dataset.wrapSymbol)));
     }
     for (const el of document.querySelectorAll('[data-tray]')) {
       el.textContent = say('tray', 'khay hệ thống');
@@ -2366,6 +2452,15 @@
     }
   });
 
+  for (const chip of autoWrapChips) {
+    chip.addEventListener('click', () => {
+      if (chip.disabled) return;
+      const nextPressed = chip.getAttribute('aria-pressed') !== 'true';
+      chip.setAttribute('aria-pressed', String(nextPressed));
+      save();
+    });
+  }
+
   let renderSeq = 0;
   let inFlightSaves = 0;
 
@@ -2381,6 +2476,9 @@
       if (key === 'launchAtLogin') continue;
       settings[key] = value;
     }
+    settings.composerAutoWrapSymbols = autoWrapChips
+      .filter((chip) => chip.getAttribute('aria-pressed') === 'true')
+      .map((chip) => chip.dataset.wrapSymbol);
     const wantsLaunchAtLogin = document.querySelector('[data-key="launchAtLogin"]').checked;
     const seq = ++renderSeq;
     inFlightSaves += 1;

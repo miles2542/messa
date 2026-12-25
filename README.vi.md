@@ -41,6 +41,8 @@ Nhấn `Ctrl+/` bất cứ lúc nào trong Messa để xem toàn bộ phím tắ
 | `Ctrl+Alt+B` | Mở hoặc đóng thông tin đoạn chat |
 | `Ctrl+Alt+M` | Tắt thông báo đoạn chat này |
 | `Ctrl+Alt+V` / `A` / `S` / `G` / `E` | Ghi âm / đính kèm tệp / nhãn dán / GIF / biểu cảm |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+Shift+S` | In đậm / in nghiêng / gạch ngang trong ô nhập tin |
+| ``Ctrl+` `` / ``Ctrl+Shift+` `` / `Ctrl+Shift+.` | Chữ dạng mã / khối mã / trích dẫn trong ô nhập tin |
 | `Ctrl+Shift+A` | Mở menu tài khoản |
 | `Ctrl+Shift+X` | Bật hoặc tắt chế độ che nội dung |
 | `Ctrl+Shift+M` | Bật hoặc tắt âm thanh thông báo |

@@ -561,6 +561,61 @@ function buildSpecs(tempRoot) {
         return `searchBadges=${s0.searchBadgeCount}, toast=ok/fail-silent, delayOff=0, hideToggle=true`;
       },
     },
+    {
+      name: 'composer-formatting',
+      setup(profileDir) {
+        this._profileDir = profileDir;
+        const stepsPath = path.join(tempRoot, 'composer-formatting.steps.json');
+        const steps = [
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'composer-formatting.js'),
+            ready: 'chats',
+          },
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'composer-formatting-settings.js'),
+            ready: 'settings',
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'composer-formatting-after-disable.js'),
+            ready: 'chats',
+          },
+        ];
+        fs.writeFileSync(stepsPath, JSON.stringify(steps, null, 2), 'utf8');
+        return stepsPath;
+      },
+      argsFor(stepsPath) {
+        return [
+          '--steps', stepsPath,
+          '--ready', 'chats',
+          '--delay', '0.5',
+          '--wait', '60',
+          '--window-size', '1200x800',
+        ];
+      },
+      verify(report) {
+        const steps = report.result?.steps;
+        if (!Array.isArray(steps) || steps.length !== 3) {
+          throw new Error(`composer-formatting expected 3 steps, got ${steps?.length}`);
+        }
+        const [s0, s1, s2] = steps.map((s) => s.result);
+        if (!s0?.ok || !s1?.ok || !s2?.ok) {
+          throw new Error(`composer-formatting step failed: ${JSON.stringify({ s0, s1, s2 })}`);
+        }
+        const settingsJsonPath = path.join(this._profileDir, 'settings.json');
+        const saved = JSON.parse(fs.readFileSync(settingsJsonPath, 'utf8'));
+        if (saved.composerFormatting !== false) {
+          throw new Error(`expected composerFormatting=false persisted, got ${JSON.stringify(saved.composerFormatting)}`);
+        }
+        const syms = saved.composerAutoWrapSymbols;
+        if (!Array.isArray(syms) || syms.includes('*') || !syms.includes('`') || !syms.includes('_') || !syms.includes('~')) {
+          throw new Error(`unexpected persisted composerAutoWrapSymbols: ${JSON.stringify(syms)}`);
+        }
+        return `formats=6, modalHiddenOnDisable=ok, chipsPersisted=${JSON.stringify(syms)}`;
+      },
+    },
   ];
 }
 

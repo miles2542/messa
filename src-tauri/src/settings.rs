@@ -95,6 +95,10 @@ pub struct Settings {
     /// Disturb from the account menu.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dnd_resume: Option<DndResume>,
+    /// Enable keyboard formatting shortcuts in the message composer.
+    pub composer_formatting: bool,
+    /// Formatting symbols that auto-wrap highlighted text in the composer.
+    pub composer_auto_wrap_symbols: Vec<String>,
 }
 
 /// In CSS pixels. Set by the page (set_pane_widths), not the Settings window.
@@ -174,6 +178,26 @@ const ALLOWED_QUICK_TOGGLES: &[&str] = &[
     "hideAvatars",
     "notifications",
 ];
+
+const ALLOWED_AUTO_WRAP_SYMBOLS: &[&str] = &["`", "*", "_", "~"];
+
+fn default_composer_auto_wrap_symbols() -> Vec<String> {
+    ALLOWED_AUTO_WRAP_SYMBOLS
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect()
+}
+
+fn sanitize_composer_auto_wrap_symbols(symbols: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for sym in symbols {
+        if ALLOWED_AUTO_WRAP_SYMBOLS.contains(&sym.as_str()) && seen.insert(sym.clone()) {
+            out.push(sym);
+        }
+    }
+    out
+}
 
 fn sanitize_quick_toggles(toggles: Option<Vec<String>>) -> Option<Vec<String>> {
     let raw = toggles?;
@@ -312,6 +336,12 @@ const REBINDABLE_SHORTCUT_IDS: &[&str] = &[
     "emoji-picker",
     "toggle-info",
     "mute-chat",
+    "format-bold",
+    "format-italic",
+    "format-strikethrough",
+    "format-code",
+    "format-code-block",
+    "format-excerpt",
     "account-menu",
     "toggle-redact",
     "toggle-sounds",
@@ -571,6 +601,8 @@ impl Default for Settings {
             shortcut_bindings: BTreeMap::new(),
             quick_toggles: None,
             dnd_resume: None,
+            composer_formatting: true,
+            composer_auto_wrap_symbols: default_composer_auto_wrap_symbols(),
         }
     }
 }
@@ -663,6 +695,8 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> Settings {
     settings.shortcut_bindings = sanitize_shortcut_bindings(settings.shortcut_bindings);
     settings.quick_toggles = sanitize_quick_toggles(settings.quick_toggles);
     settings.dnd_resume = sanitize_dnd_resume(settings.dnd_resume);
+    settings.composer_auto_wrap_symbols =
+        sanitize_composer_auto_wrap_symbols(settings.composer_auto_wrap_symbols);
     app.manage(SettingsState(Mutex::new(Settings::clone(&settings))));
     app.manage(MessengerPrefsState::default());
     settings
@@ -740,6 +774,9 @@ pub fn update_settings<R: Runtime>(
             normalize_sidebar_collapse_mode(current.sidebar_collapse_mode.take());
         current.shortcut_hint_delay_ms =
             sanitize_shortcut_hint_delay_ms(current.shortcut_hint_delay_ms.take());
+        current.composer_auto_wrap_symbols = sanitize_composer_auto_wrap_symbols(std::mem::take(
+            &mut current.composer_auto_wrap_symbols,
+        ));
         (
             current.messenger_dark_mode,
             current.pane_widths,
@@ -1173,6 +1210,8 @@ pub fn page_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> Str
         "shortcutBindings": settings.shortcut_bindings,
         "quickToggles": settings.quick_toggles,
         "dndResume": settings.dnd_resume,
+        "composerFormatting": settings.composer_formatting,
+        "composerAutoWrapSymbols": settings.composer_auto_wrap_symbols,
     })
     .to_string()
 }
@@ -1198,6 +1237,8 @@ pub fn popup_page_settings(settings: &Settings) -> String {
         "shortcutBindings": settings.shortcut_bindings,
         "quickToggles": settings.quick_toggles,
         "dndResume": settings.dnd_resume,
+        "composerFormatting": settings.composer_formatting,
+        "composerAutoWrapSymbols": settings.composer_auto_wrap_symbols,
     })
     .to_string()
 }
@@ -1266,6 +1307,18 @@ fn build_settings_patch_json(
     }
     if next.dnd_resume != previous.dnd_resume {
         patch.insert("dndResume".into(), serde_json::json!(next.dnd_resume));
+    }
+    if next.composer_formatting != previous.composer_formatting {
+        patch.insert(
+            "composerFormatting".into(),
+            serde_json::json!(next.composer_formatting),
+        );
+    }
+    if next.composer_auto_wrap_symbols != previous.composer_auto_wrap_symbols {
+        patch.insert(
+            "composerAutoWrapSymbols".into(),
+            serde_json::json!(next.composer_auto_wrap_symbols),
+        );
     }
     if language_changed {
         patch.insert(
@@ -1964,6 +2017,76 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&hidden_delta).unwrap(),
             serde_json::json!({ "hideSidebarToggle": true })
+        );
+    }
+
+    #[test]
+    fn composer_formatting_defaults_sanitization_and_shortcuts() {
+        let def = Settings::default();
+        assert!(def.composer_formatting);
+        assert_eq!(def.composer_auto_wrap_symbols, vec!["`", "*", "_", "~"]);
+
+        // Empty JSON uses defaults.
+        let decoded: Settings = serde_json::from_str("{}").unwrap();
+        assert!(decoded.composer_formatting);
+        assert_eq!(decoded.composer_auto_wrap_symbols, vec!["`", "*", "_", "~"]);
+
+        // Explicit empty vec is preserved when the user disables all four symbols.
+        assert_eq!(
+            sanitize_composer_auto_wrap_symbols(vec![]),
+            Vec::<String>::new()
+        );
+
+        // Duplicates and invalid symbols are stripped while keeping valid order.
+        assert_eq!(
+            sanitize_composer_auto_wrap_symbols(vec![
+                "*".into(),
+                "invalid".into(),
+                "`".into(),
+                "*".into(),
+                ">".into(),
+                "~".into(),
+            ]),
+            vec!["*", "`", "~"]
+        );
+
+        // Formatting shortcut IDs are rebindable and survive sanitization.
+        let mut raw = BTreeMap::new();
+        raw.insert("format-bold".into(), "Ctrl+KeyB".into());
+        raw.insert("format-italic".into(), "Ctrl+KeyI".into());
+        raw.insert("format-strikethrough".into(), "Ctrl+Shift+KeyS".into());
+        raw.insert("format-code".into(), "Ctrl+Backquote".into());
+        raw.insert("format-code-block".into(), "Ctrl+Shift+Backquote".into());
+        raw.insert("format-excerpt".into(), "Ctrl+Shift+Period".into());
+        let cleaned = sanitize_shortcut_bindings(raw);
+        assert_eq!(cleaned.len(), 6);
+        assert_eq!(
+            cleaned.get("format-code").map(String::as_str),
+            Some("Ctrl+Backquote")
+        );
+        assert_eq!(
+            cleaned.get("format-excerpt").map(String::as_str),
+            Some("Ctrl+Shift+Period")
+        );
+
+        // Patch JSON emits deltas for composerFormatting and composerAutoWrapSymbols.
+        let mut next = def.clone();
+        next.composer_formatting = false;
+        next.composer_auto_wrap_symbols = vec!["`".into()];
+        let delta = build_settings_patch_json(
+            &def,
+            &next,
+            false,
+            || panic!("theme builder must not run"),
+            || panic!("font builder must not run"),
+        )
+        .expect("composer formatting delta expected");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&delta).unwrap(),
+            serde_json::json!({
+                "composerFormatting": false,
+                "composerAutoWrapSymbols": ["`"]
+            })
         );
     }
 }
