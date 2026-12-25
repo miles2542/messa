@@ -256,7 +256,7 @@ function makeHarness({
 {
   assert.equal(isE2eeThreadPath('/messages/e2ee/t/12345'), true);
   assert.equal(isE2eeThreadPath('/messages/t/12345'), false);
-  assert.equal(normalizeExternalUrl('https://splotch.weecee.dpdns.org/'), 'https://splotch.weecee.dpdns.org/');
+  assert.equal(normalizeExternalUrl('https://sub.domain.example.org/'), 'https://sub.domain.example.org/');
   assert.equal(normalizeExternalUrl('github.com/miles2542/messa'), 'https://github.com/miles2542/messa');
   assert.equal(normalizeExternalUrl('https://www.facebook.com/foo'), null);
   assert.equal(normalizeExternalUrl('https://cdn.fbsbx.com/x'), null);
