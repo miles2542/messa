@@ -208,6 +208,14 @@ html[data-fmess-chats] .__fb-dark-mode,
 html[data-fmess-chats] .__fb-light-mode {
   --header-height: var(--tm-band) !important;
 }
+/* Keep html/body at full viewport height so overflow:hidden (which prevents
+   scroll-bobbing) does not clip the bottom --tm-band (48px) of the shifted
+   chat shell and composer. */
+html[data-fmess-chats]:not([data-fmess-logged-out]),
+html[data-fmess-chats]:not([data-fmess-logged-out]) body {
+  height: 100vh !important;
+  min-height: 100vh !important;
+}
 html::before {
   content: "";
   position: fixed;
