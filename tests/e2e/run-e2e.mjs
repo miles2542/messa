@@ -639,6 +639,30 @@ function buildSpecs(tempRoot) {
         return `peakRaise=${r.maxSeenAfterRaise}, afterRaise=${r.countAfterRaise}, peakNeg=${r.maxSeenAfterNeg}, afterNeg=${r.countAfterNeg}`;
       },
     },
+    {
+      name: 'chrome-and-wasm',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'chrome-and-wasm.js'),
+        '--ready', 'chats',
+        '--delay', '0.5',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (
+          !r?.ok ||
+          !r.navStubbed ||
+          !r.upsellStubbed ||
+          !r.qpQueryPreserved ||
+          !r.prewarmDeferred ||
+          !(r.mediaWokeCount >= 1)
+        ) {
+          throw new Error(`chrome-and-wasm check failed: ${JSON.stringify(r)}`);
+        }
+        return `stubs=ok, qpQuery=kept, prewarm=deferred, mediaWoke=${r.mediaWokeCount}, ftsWoke=${r.ftsLoopCount}`;
+      },
+    },
   ];
 }
 

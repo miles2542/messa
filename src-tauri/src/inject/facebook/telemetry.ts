@@ -79,14 +79,14 @@ export const TELEMETRY_MODULE_NAMES: ReadonlySet<string> = new Set([
 const wrappedTelemetryMethods = new WeakSet<object>();
 const wrappedFalcoFactories = new WeakSet<object>();
 
-function preserveArity<T extends AnyFn>(wrapper: T, original: { length: number }): T {
+export function preserveArity<T extends AnyFn>(wrapper: T, original: { length: number }): T {
   try {
     Object.defineProperty(wrapper, 'length', { value: original.length });
   } catch {}
   return wrapper;
 }
 
-function readProperty(record: Record<string, unknown>, key: string): unknown {
+export function readProperty(record: Record<string, unknown>, key: string): unknown {
   try {
     return record[key];
   } catch {
