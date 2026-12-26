@@ -500,6 +500,123 @@ try {
     check('quick-reactions: attaches immediately with 0 retry timers', Boolean(toolbar.querySelector('.fmess-quick-reactions')) && h.timers.size === 0, h.timers.size);
   }
 
+  // 4b. Quick reactions: Dec 2026 React SVG prefix and non-matching prefix.
+  {
+    const h = createHarness();
+    h.cssVars.set(h.root, { '--fmess-quick-reactions': '1f44d 2764' });
+    h.cssVars.set(h.list, {});
+    const main = new FakeElement('div', { role: 'main' });
+    const rowDec = new FakeElement('div', { 'data-scope': 'messages_table' });
+    const toolbarDec = new FakeElement('div', { role: 'toolbar' });
+    const reactBtnDec = new FakeElement('div', { role: 'button' });
+    const svgDec = new FakeElement('svg');
+    svgDec.append(new FakeElement('path', { d: 'M13.5 10a1.5 1.5 0 1 1 3 0' }));
+    reactBtnDec.append(svgDec);
+    const wrapDec = new FakeElement('div');
+    wrapDec.append(reactBtnDec);
+    toolbarDec.append(wrapDec);
+    toolbarDec.append(new FakeElement('div', { role: 'button' }));
+    rowDec.append(toolbarDec);
+    main.append(rowDec);
+
+    const rowOther = new FakeElement('div', { 'data-scope': 'messages_table' });
+    const toolbarOther = new FakeElement('div', { role: 'toolbar' });
+    const otherBtn = new FakeElement('div', { role: 'button' });
+    const svgOther = new FakeElement('svg');
+    svgOther.append(new FakeElement('path', { d: 'M0 0L10 10' }));
+    otherBtn.append(svgOther);
+    const wrapOther = new FakeElement('div');
+    wrapOther.append(otherBtn);
+    toolbarOther.append(wrapOther);
+    toolbarOther.append(new FakeElement('div', { role: 'button' }));
+    rowOther.append(toolbarOther);
+    main.append(rowOther);
+
+    h.body.append(main);
+    h.hooks.setActive(true);
+
+    h.doc.dispatch('mouseover', { target: rowDec });
+    check(
+      'quick-reactions: Dec 2026 react SVG prefix attaches immediately',
+      Boolean(toolbarDec.querySelector('.fmess-quick-reactions')) && h.timers.size === 0,
+      h.timers.size,
+    );
+
+    h.doc.dispatch('mouseover', { target: rowOther });
+    check(
+      'quick-reactions: non-matching SVG prefix does not attach',
+      !toolbarOther.querySelector('.fmess-quick-reactions'),
+      Boolean(toolbarOther.querySelector('.fmess-quick-reactions')),
+    );
+  }
+
+  // 4c. data-fmess-rested: 150ms pointer rest off buttons, jitter tolerance, reset, clear on button/drag/deactivate.
+  {
+    const h = createHarness();
+    h.cssVars.set(h.root, {});
+    h.cssVars.set(h.list, {});
+    const main = new FakeElement('div', { role: 'main' });
+    const row = new FakeElement('div', { 'data-scope': 'messages_table' });
+    const toolbar = new FakeElement('div', { role: 'toolbar' });
+    const strip = new FakeElement('div', { role: 'presentation' });
+    const btn = new FakeElement('div', { role: 'button' });
+    strip.append(btn);
+    toolbar.append(strip);
+    row.append(toolbar);
+    main.append(row);
+    h.body.append(main);
+    h.hooks.setActive(true);
+
+    const runTimers = () => {
+      for (const [id, t] of [...h.timers.entries()]) {
+        h.timers.delete(id);
+        t.fn();
+      }
+    };
+
+    // Move onto empty strip of toolbar (no button pressed).
+    h.doc.dispatch('mousemove', { target: strip, clientX: 100, clientY: 100, buttons: 0 });
+    check('rested: schedules single 150ms timer off button', h.timers.size === 1 && [...h.timers.values()][0].ms === 150, [...h.timers.values()].map((t) => t.ms));
+    const firstTimerId = [...h.timers.keys()][0];
+
+    // Tiny jitter (< 4px) does not reset timer.
+    h.doc.dispatch('mousemove', { target: strip, clientX: 102, clientY: 102, buttons: 0 });
+    check('rested: jitter <4px keeps existing timer', h.timers.size === 1 && h.timers.has(firstTimerId), [...h.timers.keys()]);
+
+    // Larger move (>= 4px) resets timer.
+    h.doc.dispatch('mousemove', { target: strip, clientX: 110, clientY: 100, buttons: 0 });
+    const secondTimerId = [...h.timers.keys()][0];
+    check('rested: move >=4px resets timer', h.timers.size === 1 && secondTimerId !== firstTimerId, [firstTimerId, secondTimerId]);
+
+    // Timer firing stamps data-fmess-rested.
+    runTimers();
+    check('rested: stamps data-fmess-rested after 150ms', toolbar.hasAttribute('data-fmess-rested'), toolbar.attrs);
+
+    // Moving onto a button clears data-fmess-rested immediately and schedules no timer.
+    h.doc.dispatch('mousemove', { target: btn, clientX: 115, clientY: 100, buttons: 0 });
+    check('rested: moving onto button clears attr and cancels timer', !toolbar.hasAttribute('data-fmess-rested') && h.timers.size === 0, [toolbar.attrs, h.timers.size]);
+
+    // Holding a mouse button (dragging) cancels timer and does not stamp attr.
+    h.doc.dispatch('mousemove', { target: strip, clientX: 120, clientY: 100, buttons: 0 });
+    check('rested: timer scheduled again off button', h.timers.size === 1, h.timers.size);
+    h.doc.dispatch('mousemove', { target: strip, clientX: 130, clientY: 100, buttons: 1 });
+    check('rested: drag (buttons!=0) cancels timer', h.timers.size === 0 && !toolbar.hasAttribute('data-fmess-rested'), [h.timers.size, toolbar.attrs]);
+
+    // Moving outside toolbar cancels pending timer.
+    h.doc.dispatch('mousemove', { target: strip, clientX: 140, clientY: 100, buttons: 0 });
+    check('rested: timer scheduled before leaving', h.timers.size === 1, h.timers.size);
+    h.doc.dispatch('mousemove', { target: h.body, clientX: 20, clientY: 20, buttons: 0 });
+    check('rested: leaving toolbar cancels pending timer', h.timers.size === 0, h.timers.size);
+
+    // Deactivate clears pending timer and removes stamped data-fmess-rested.
+    h.doc.dispatch('mousemove', { target: strip, clientX: 150, clientY: 100, buttons: 0 });
+    runTimers();
+    check('rested: stamped before deactivate', toolbar.hasAttribute('data-fmess-rested'));
+    h.doc.dispatch('mousemove', { target: strip, clientX: 160, clientY: 100, buttons: 0 });
+    h.hooks.setActive(false);
+    check('rested: deactivate clears timer and removes attr', h.timers.size === 0 && !toolbar.hasAttribute('data-fmess-rested'), [h.timers.size, toolbar.attrs]);
+  }
+
   // 5. Search box waits for document.body when theme activates before body exists.
   {
     FakeMutationObserver.instances.length = 0;
