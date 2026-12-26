@@ -1,4 +1,9 @@
 import type { Runtime } from '../runtime.ts';
+import {
+  installResourceTimingBufferCap,
+  patchTelemetryExports,
+  TELEMETRY_MODULE_NAMES,
+} from './telemetry.ts';
 
 export interface MessageNotificationMeta {
   thread: string;
@@ -53,6 +58,7 @@ const FACTORY_REWRITES: Record<string, Array<[RegExp, string]>> = {
 
 export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): void {
   const { win, doc } = rt;
+  installResourceTimingBufferCap(rt.perf, rt.setTimeout);
 
   const MODULE_PATCHES: Record<string, ModulePatchFn> = {
     CurrentUserInitialData(exports) {
@@ -216,6 +222,15 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
           if (factory && typeof factory === 'object') {
             MODULE_PATCHES.CurrentUserInitialData?.(factory as Record<string, unknown>);
           }
+        } else if (factory && typeof factory === 'object' && TELEMETRY_MODULE_NAMES.has(name)) {
+          try {
+            const patched = patchTelemetryExports(name, factory, []);
+            if (patched && win.__fmessDebug) {
+              const bag = win as unknown as { __fmessTelemetryPatched?: string[] };
+              const list = (bag.__fmessTelemetryPatched ??= []);
+              if (!list.includes(name)) list.push(name);
+            }
+          } catch {}
         }
         if (typeof factory === 'function' && Object.hasOwn(FACTORY_REWRITES, name)) {
           const originalFactory = factory;
@@ -238,6 +253,23 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
             // The loader passes a factory's extra arguments (fbt, for one) only when it declares them.
             Object.defineProperty(factory, 'length', { value: originalFactory.length });
           }
+        } else if (typeof factory === 'function' && TELEMETRY_MODULE_NAMES.has(name)) {
+          const originalFactory = factory;
+          factory = function (this: unknown, ...args: unknown[]) {
+            const result = originalFactory.apply(this, args);
+            try {
+              const patched = patchTelemetryExports(name, result, args);
+              if (patched && win.__fmessDebug) {
+                const bag = win as unknown as { __fmessTelemetryPatched?: string[] };
+                const list = (bag.__fmessTelemetryPatched ??= []);
+                if (!list.includes(name)) list.push(name);
+              }
+            } catch {}
+            return result;
+          };
+          try {
+            Object.defineProperty(factory, 'length', { value: originalFactory.length });
+          } catch {}
         }
         return loaderDefine.call(this, name, depsList, factory, ...rest);
       };
