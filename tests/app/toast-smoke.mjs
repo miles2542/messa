@@ -169,13 +169,20 @@ return { statusText };
     if (displayName !== 'Messa') {
       throw new Error(`expected DisplayName="Messa", got ${JSON.stringify(displayName)}`);
     }
-    const expectedIcon = path.join(profileDir, 'notification-icon.png');
+    const expectedIcon = path.join(profileDir, 'notification-icon-default.png');
+    const legacyIcon = path.join(profileDir, 'notification-icon.png');
     const iconUri = smokeKeyInfo.values.IconUri;
     if (!iconUri || normalizePath(iconUri) !== normalizePath(expectedIcon)) {
       throw new Error(`expected IconUri="${expectedIcon}", got ${JSON.stringify(iconUri)}`);
     }
     if (!fs.existsSync(expectedIcon)) {
       throw new Error(`expected notification icon file at ${expectedIcon}`);
+    }
+    if (!fs.existsSync(legacyIcon)) {
+      throw new Error(`expected legacy notification icon file at ${legacyIcon}`);
+    }
+    if (Buffer.compare(fs.readFileSync(expectedIcon), fs.readFileSync(legacyIcon)) !== 0) {
+      throw new Error(`expected ${legacyIcon} to be byte-identical to ${expectedIcon}`);
     }
   } catch (e) {
     err = e;
@@ -205,7 +212,7 @@ return { statusText };
       aumid: smokeAumid,
       stagedExeOutsideTargetDebug: !stagedExe.toLowerCase().includes(`${path.sep}target${path.sep}debug${path.sep}`),
       displayName: smokeKeyInfo?.values?.DisplayName ?? null,
-      iconUriExists: Boolean(smokeKeyInfo?.values?.IconUri && smokeKeyInfo.values.IconUri.toLowerCase().includes('notification-icon.png')),
+      iconUriExists: Boolean(smokeKeyInfo?.values?.IconUri && smokeKeyInfo.values.IconUri.toLowerCase().includes('notification-icon-default.png')),
       statusText: probeReport?.result?.statusText ?? null,
       smokeKeyDeleted: !smokeAfter.exists,
       productionKeyUntouched: prodUntouched,

@@ -735,6 +735,46 @@ function buildSpecs(tempRoot) {
         return `fonts=${s0.fontCount} (${s0.firstMs}ms->${s0.secondMs}ms, reopen=${s2.listFontsMs}ms), controls=${s2.controlCount}`;
       },
     },
+    {
+      name: 'badge-mode-settings',
+      setup() {
+        const stepsPath = path.join(tempRoot, 'badge-mode-settings.steps.json');
+        const steps = [
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'badge-mode-step-change.js'),
+            ready: 'settings',
+          },
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'badge-mode-step-verify.js'),
+            ready: 'settings',
+          },
+        ];
+        fs.writeFileSync(stepsPath, JSON.stringify(steps, null, 2), 'utf8');
+        return stepsPath;
+      },
+      argsFor(stepsPath) {
+        return [
+          '--steps', stepsPath,
+          '--ready', 'chats',
+          '--delay', '0.5',
+          '--wait', '45',
+          '--window-size', '1200x800',
+        ];
+      },
+      verify(report) {
+        const steps = report.result?.steps;
+        if (!Array.isArray(steps) || steps.length !== 2) {
+          throw new Error(`badge-mode-settings expected 2 steps, got ${steps?.length}`);
+        }
+        const [s0, s1] = steps.map((s) => s.result);
+        if (!s0?.ok || !s1?.ok) {
+          throw new Error(`badge-mode-settings failed: ${JSON.stringify({ s0, s1 })}`);
+        }
+        return `default=${s0.initial.badgeStyle}, reload=${s1.afterReload.badgeStyle}, restored=${s1.restored.badgeStyle}`;
+      },
+    },
   ];
 }
 

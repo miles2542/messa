@@ -236,7 +236,14 @@ fn main() {
             }
             WindowEvent::ScaleFactorChanged { .. } => {
                 #[cfg(windows)]
-                icon::refresh_window_icons(window);
+                {
+                    icon::refresh_window_icons(window);
+                    if window.label() == MAIN_WINDOW {
+                        if let Some(main) = window.app_handle().get_webview_window(MAIN_WINDOW) {
+                            badge::reapply(&main);
+                        }
+                    }
+                }
             }
             WindowEvent::Destroyed => {
                 #[cfg(windows)]
@@ -276,6 +283,8 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
         let _ = window.show();
+        #[cfg(windows)]
+        badge::reapply(&window);
         let _ = window.set_focus();
     }
 }
