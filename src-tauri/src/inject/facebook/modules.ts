@@ -1,7 +1,23 @@
 import type { Runtime } from '../runtime.ts';
 import {
+  captureRestoreSyncs,
+  createNullComponentFactory,
+  createTimedWake,
+  DEFERRED_PREWARM_METHOD_SPECS,
+  FacebookFTSIdleCoordinator,
+  FULL_NULL_COMPONENT_MODULES,
+  installRestoreSyncWakeListeners,
+  isHasteESModule,
+  patchDeferredPrewarmExports,
+  patchNamedComponentExports,
+  RESTORE_SYNC_MODULE_NAME,
+  WRAPPED_NULL_COMPONENT_EXPORTS,
+  type ChromeWasmDiagnostics,
+} from './chrome-wasm.ts';
+import {
   installResourceTimingBufferCap,
   patchTelemetryExports,
+  preserveArity,
   TELEMETRY_MODULE_NAMES,
 } from './telemetry.ts';
 
@@ -59,6 +75,69 @@ const FACTORY_REWRITES: Record<string, Array<[RegExp, string]>> = {
 export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): void {
   const { win, doc } = rt;
   installResourceTimingBufferCap(rt.perf, rt.setTimeout);
+
+  const getChromeWasmDiagnostics = (): ChromeWasmDiagnostics | null => {
+    if (!win.__fmessDebug) return null;
+    const bag = win as unknown as { __fmessChromeWasmStats?: ChromeWasmDiagnostics };
+    return (bag.__fmessChromeWasmStats ??= {
+      stubbedChrome: [],
+      wrappedChrome: [],
+      prewarmDeferred: [],
+      ftsRegistered: 0,
+      mediaRegistered: 0,
+      ftsPaused: 0,
+      ftsWoken: 0,
+      mediaPaused: 0,
+      mediaWoken: 0,
+    });
+  };
+  const recordUnique = (list: string[] | undefined, name: string): void => {
+    if (list && !list.includes(name)) list.push(name);
+  };
+
+  const ftsRestoreCoordinator = new FacebookFTSIdleCoordinator({
+    onRegister: () => {
+      const diag = getChromeWasmDiagnostics();
+      if (diag) diag.ftsRegistered += 1;
+    },
+    onPause: () => {
+      const diag = getChromeWasmDiagnostics();
+      if (diag) diag.ftsPaused += 1;
+    },
+    onWake: () => {
+      const diag = getChromeWasmDiagnostics();
+      if (diag) diag.ftsWoken += 1;
+    },
+  });
+  const mediaRestoreCoordinator = new FacebookFTSIdleCoordinator({
+    onRegister: () => {
+      const diag = getChromeWasmDiagnostics();
+      if (diag) diag.mediaRegistered += 1;
+    },
+    onPause: () => {
+      const diag = getChromeWasmDiagnostics();
+      if (diag) diag.mediaPaused += 1;
+    },
+    onWake: () => {
+      const diag = getChromeWasmDiagnostics();
+      if (diag) diag.mediaWoken += 1;
+    },
+  });
+
+  const nowFn = (): number => (typeof rt.perf?.now === 'function' ? rt.perf.now() : Date.now());
+  const wakeFts = createTimedWake(
+    ftsRestoreCoordinator,
+    (fn, ms) => rt.setTimeout(fn, ms),
+    (id) => rt.clearTimeout(id as Parameters<typeof rt.clearTimeout>[0]),
+    nowFn,
+  );
+  const wakeMedia = createTimedWake(
+    mediaRestoreCoordinator,
+    (fn, ms) => rt.setTimeout(fn, ms),
+    (id) => rt.clearTimeout(id as Parameters<typeof rt.clearTimeout>[0]),
+    nowFn,
+  );
+  installRestoreSyncWakeListeners(doc, wakeFts, wakeMedia);
 
   const MODULE_PATCHES: Record<string, ModulePatchFn> = {
     CurrentUserInitialData(exports) {
@@ -231,6 +310,19 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
               if (!list.includes(name)) list.push(name);
             }
           } catch {}
+        } else if (factory && typeof factory === 'object' && DEFERRED_PREWARM_METHOD_SPECS.has(name)) {
+          try {
+            if (patchDeferredPrewarmExports(name, factory, [])) {
+              recordUnique(getChromeWasmDiagnostics()?.prewarmDeferred, name);
+            }
+          } catch {}
+        } else if (factory && typeof factory === 'object' && name === RESTORE_SYNC_MODULE_NAME) {
+          try {
+            captureRestoreSyncs(factory, [], (restore, kind) => {
+              if (kind === 'media') mediaRestoreCoordinator.register(restore);
+              else ftsRestoreCoordinator.register(restore);
+            });
+          } catch {}
         }
         if (typeof factory === 'function' && Object.hasOwn(FACTORY_REWRITES, name)) {
           const originalFactory = factory;
@@ -253,6 +345,45 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
             // The loader passes a factory's extra arguments (fbt, for one) only when it declares them.
             Object.defineProperty(factory, 'length', { value: originalFactory.length });
           }
+        } else if (typeof factory === 'function' && FULL_NULL_COMPONENT_MODULES.has(name)) {
+          if (Array.isArray(depsList)) depsList = [];
+          factory = createNullComponentFactory(factory, isHasteESModule(rest[0]));
+          recordUnique(getChromeWasmDiagnostics()?.stubbedChrome, name);
+        } else if (typeof factory === 'function' && WRAPPED_NULL_COMPONENT_EXPORTS.has(name)) {
+          const namedExports = WRAPPED_NULL_COMPONENT_EXPORTS.get(name)!;
+          const originalFactory = factory;
+          factory = preserveArity(function (this: unknown, ...args: unknown[]) {
+            const result = originalFactory.apply(this, args);
+            try {
+              if (patchNamedComponentExports(result, args, namedExports)) {
+                recordUnique(getChromeWasmDiagnostics()?.wrappedChrome, name);
+              }
+            } catch {}
+            return result;
+          }, originalFactory);
+        } else if (typeof factory === 'function' && DEFERRED_PREWARM_METHOD_SPECS.has(name)) {
+          const originalFactory = factory;
+          factory = preserveArity(function (this: unknown, ...args: unknown[]) {
+            const result = originalFactory.apply(this, args);
+            try {
+              if (patchDeferredPrewarmExports(name, result, args)) {
+                recordUnique(getChromeWasmDiagnostics()?.prewarmDeferred, name);
+              }
+            } catch {}
+            return result;
+          }, originalFactory);
+        } else if (typeof factory === 'function' && name === RESTORE_SYNC_MODULE_NAME) {
+          const originalFactory = factory;
+          factory = preserveArity(function (this: unknown, ...args: unknown[]) {
+            const result = originalFactory.apply(this, args);
+            try {
+              captureRestoreSyncs(result, args, (restore, kind) => {
+                if (kind === 'media') mediaRestoreCoordinator.register(restore);
+                else ftsRestoreCoordinator.register(restore);
+              });
+            } catch {}
+            return result;
+          }, originalFactory);
         } else if (typeof factory === 'function' && TELEMETRY_MODULE_NAMES.has(name)) {
           const originalFactory = factory;
           factory = function (this: unknown, ...args: unknown[]) {
