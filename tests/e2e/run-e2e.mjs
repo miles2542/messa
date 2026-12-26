@@ -616,6 +616,29 @@ function buildSpecs(tempRoot) {
         return `formats=6, modalHiddenOnDisable=ok, chipsPersisted=${JSON.stringify(syms)}`;
       },
     },
+    {
+      name: 'telemetry-observers',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'telemetry-observers.js'),
+        '--ready', 'chats',
+        '--delay', '0.5',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (
+          !r?.ok ||
+          !(r.maxSeenAfterRaise <= 50) ||
+          !(r.countAfterRaise <= 50) ||
+          !(r.maxSeenAfterNeg <= 50) ||
+          !(r.countAfterNeg <= 50)
+        ) {
+          throw new Error(`telemetry-observers check failed: ${JSON.stringify(r)}`);
+        }
+        return `peakRaise=${r.maxSeenAfterRaise}, afterRaise=${r.countAfterRaise}, peakNeg=${r.maxSeenAfterNeg}, afterNeg=${r.countAfterNeg}`;
+      },
+    },
   ];
 }
 
