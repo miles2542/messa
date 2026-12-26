@@ -60,6 +60,7 @@ export const THEME_CONTRACT = {
     'data-fmess-media',
     'data-fmess-name',
     'data-fmess-reacted',
+    'data-fmess-rested',
     'data-fmess-sidebar-collapsed',
     'data-fmess-sidebar-mode',
     'data-fmess-sidebar-peek',
@@ -148,6 +149,7 @@ export const ATTR_HIDE_SIDEBAR_TOGGLE = 'data-fmess-hide-sidebar-toggle';
 export const ATTR_HOVER = 'data-fmess-hover';
 export const ATTR_WINDOW_HOVER = 'data-fmess-window-hover';
 export const ATTR_REACTED = 'data-fmess-reacted';
+export const ATTR_RESTED = 'data-fmess-rested';
 export const ATTR_PIN_SOURCE = 'data-fmess-pin-source';
 export const ATTR_PINNED_ROW = 'data-fmess-pinned-row';
 export const ATTR_THREAD_ID = 'data-fmess-thread-id';

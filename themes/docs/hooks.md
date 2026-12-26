@@ -207,6 +207,11 @@ After a quick-reaction click the message row (`[data-scope="messages_table"]`) c
 Messenger's own actions close once a reaction is picked. Hide it with `visibility`, not
 `display: none`: Messenger's picker is anchored to the react button while Messa picks.
 
+Once the pointer rests (150 ms) in a message's actions but on none of their buttons, the
+actions' `[role="toolbar"]` carries `data-fmess-rested`. A theme whose card has a
+see-through part to keep it while the pointer goes up to it (Teams' bridge) lets the
+pointer through there then, so the text under it can be selected.
+
 ## A message's hover actions
 
 No marks; found by structure and icons:
@@ -214,7 +219,7 @@ No marks; found by structure and icons:
 | What | Selector |
 |---|---|
 | The actions' box (present only while hovered) | `[role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"])` |
-| React, reply, more | `[role="button"]:has(path[d^="M111 203a9.5"])`, `…"M101 936.5c"`, `…"M456 410a2"` (each in `div > span > div`, 28px) |
+| React, reply, more | `[role="button"]:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5"]))`, `…"M101 936.5c"` or `"M6.497 1.035C"`, `…"M456 410a2"` or `"M8.25 4a1.75"` (each in `div > span > div`, 28px). The second of each is Facebook's redraw of December 2026; list both |
 | The actions' column | `[data-scope="messages_table"] > [role="presentation"] > [role="presentation"]:has(> [role="presentation"] > [role="toolbar"])`; `[role="toolbar"]` itself is `position: relative` |
 | Your message vs theirs | the row content (`[data-scope="messages_table"] > [role="presentation"]`) is `row-reverse` for yours; its first column is the read-receipt one, `> [role="presentation"]:first-child > [role="presentation"] > [role="none"]`; theirs holds the picture column. Flag it and use `@container style()` |
 | The time shown on hover | a normal `[role="tooltip"]` |

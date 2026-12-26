@@ -6,6 +6,7 @@ import {
   ATTR_HOVER,
   ATTR_MEDIA,
   ATTR_REACTED,
+  ATTR_RESTED,
   ATTR_SIDEBAR_COLLAPSED,
   ATTR_WINDOW_HOVER,
   CSS_BUTTONS,
@@ -34,7 +35,10 @@ export interface ThemeHooksHandle {
 }
 
 const MAX_EMOJI_PICTURES = 200;
-const REACT_ICON = 'M111 203a9.5';
+// React icon as Facebook drew it until December 2026, and since.
+const REACT_ICONS = ['M111 203a9.5', 'M13.5 10a1.5'];
+const REST_MS = 150;
+const REST_PX = 4;
 
 interface ButtonSpec {
   name: string;
@@ -146,6 +150,17 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
 
   let lastQuickReactionRow: Element | null = null;
   let quickReactionTimers: ReturnType<typeof rt.setTimeout>[] = [];
+  let rest: { toolbar: Element | null; x: number; y: number; timer: ReturnType<typeof rt.setTimeout> | 0 } = {
+    toolbar: null,
+    x: 0,
+    y: 0,
+    timer: 0,
+  };
+
+  const clearRestTimer = (): void => {
+    if (rest.timer) rt.clearTimeout(rest.timer);
+    rest = { toolbar: null, x: 0, y: 0, timer: 0 };
+  };
 
   const cancelQuickReactionTimers = (): void => {
     for (const id of quickReactionTimers) rt.clearTimeout(id);
@@ -380,9 +395,10 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
   };
 
   const reactButton = (row: Element): HTMLElement | undefined =>
-    [...row.querySelectorAll<HTMLElement>('[role="toolbar"] [role="button"]')].find((button) =>
-      button.querySelector('svg path')?.getAttribute('d')?.startsWith(REACT_ICON),
-    );
+    [...row.querySelectorAll<HTMLElement>('[role="toolbar"] [role="button"]')].find((button) => {
+      const path = button.querySelector('svg path')?.getAttribute('d') ?? '';
+      return REACT_ICONS.some((start) => path.startsWith(start));
+    });
 
   const addQuickReactions = (row: Element): boolean => {
     if (!quickReactionSpecs.length) return false;
@@ -598,6 +614,37 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
       { capture: true, passive: true, signal },
     );
 
+    // A theme's hover card may keep the messages behind it from the pointer, so
+    // it can be reached (the Teams look's bridge: a strip across the chat). Text
+    // under that strip couldn't be selected. The way to the card is one move,
+    // while a press on text comes after the pointer has stopped: once it rests
+    // in the card's box but on none of its buttons, the card's toolbar carries
+    // data-fmess-rested, for the theme to let the pointer through. It is on the
+    // toolbar, which goes when Messenger moves the actions to the message now
+    // under the pointer.
+    doc.addEventListener(
+      'mousemove',
+      (event) => {
+        const over = event.target instanceof Element ? event.target : null;
+        const toolbar = over?.closest('[role="main"] [data-scope="messages_table"] [role="toolbar"]') ?? null;
+        const onButton = Boolean(toolbar && over?.closest('[role="button"]'));
+        if (onButton && toolbar) toolbar.removeAttribute(ATTR_RESTED);
+        const waits = toolbar && !onButton && !event.buttons ? toolbar : null;
+        // A hand that holds still still shakes a little.
+        if (waits && waits === rest.toolbar && Math.hypot(event.clientX - rest.x, event.clientY - rest.y) < REST_PX) {
+          return;
+        }
+        clearRestTimer();
+        rest = {
+          toolbar: waits,
+          x: event.clientX,
+          y: event.clientY,
+          timer: waits ? rt.setTimeout(() => waits.setAttribute(ATTR_RESTED, ''), REST_MS) : 0,
+        };
+      },
+      { capture: true, passive: true, signal },
+    );
+
     doc.addEventListener(
       'keydown',
       (event) => {
@@ -641,6 +688,8 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
     pendingMove = null;
     cancelQuickReactionTimers();
     lastQuickReactionRow = null;
+    clearRestTimer();
+    for (const el of doc.querySelectorAll(`[${ATTR_RESTED}]`)) el.removeAttribute(ATTR_RESTED);
     rootObserver?.disconnect();
     rootObserver = null;
     disconnectBodyObserver();

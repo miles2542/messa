@@ -1364,6 +1364,12 @@ html[data-fmess-chats] [role="main"] [role="toolbar"] > [role="presentation"] > 
     right: -8px;
   }
 }
+/* Text under the bridge can be selected: once the pointer rests there, off
+   the card's buttons, it isn't on its way to the card, and the bridge lets
+   it through (data-fmess-rested). */
+html[data-fmess-chats] [role="main"] [role="toolbar"][data-fmess-rested] > [role="presentation"] > [role="presentation"]:has([role="button"])::before {
+  display: none;
+}
 /* The card hangs over the message above, and each message sits in a box of
    its own stacking (position: relative; z-index: 0) that the message above
    paints over, so the pointer reached that message instead of the card,
@@ -1411,10 +1417,10 @@ html[data-fmess-chats] [role="main"] [role="log"] div:has(> div > [role="none"] 
     width: 32px !important;
     height: 32px !important;
   }
-  div:has(> span path[d^="M111 203a9.5"]) { order: 1; }
-  div:has(> span path[d^="M101 936.5c"]) { order: 2; margin-left: 9px !important; position: relative !important; }
-  div:has(> span path[d^="M456 410a2"]) { order: 3; }
-  div:has(> span path[d^="M101 936.5c"])::before {
+  div:has(> span path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5"])) { order: 1; }
+  div:has(> span path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"])) { order: 2; margin-left: 9px !important; position: relative !important; }
+  div:has(> span path:is([d^="M456 410a2"], [d^="M8.25 4a1.75"])) { order: 3; }
+  div:has(> span path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"]))::before {
     content: "";
     position: absolute;
     left: -5px;
@@ -1439,21 +1445,21 @@ html[data-fmess-chats] [role="main"] [role="log"] div:has(> div > [role="none"] 
     --primary-icon: var(--tm-fg2) !important;
     --secondary-icon: var(--tm-fg2) !important;
   }
-  [role="button"]:is(:has(path[d^="M111 203a9.5"]), :has(path[d^="M101 936.5c"]), :has(path[d^="M456 410a2"])) svg {
+  [role="button"]:is(:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5"])), :has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"])), :has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75"]))) svg {
     background: var(--tm-fg2);
   }
-  [role="button"]:is(:has(path[d^="M111 203a9.5"]), :has(path[d^="M101 936.5c"]), :has(path[d^="M456 410a2"])) svg * {
+  [role="button"]:is(:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5"])), :has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"])), :has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75"]))) svg * {
     visibility: hidden;
   }
-  [role="button"]:is(:has(path[d^="M111 203a9.5"]), :has(path[d^="M101 936.5c"]), :has(path[d^="M456 410a2"])):hover svg {
+  [role="button"]:is(:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5"])), :has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"])), :has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75"]))):hover svg {
     background: var(--tm-brand-icon);
   }
-  [role="button"]:has(path[d^="M111 203a9.5"]) svg { -webkit-mask: {{icon:emoji-add-regular}} center / 20px 20px no-repeat; }
-  [role="button"]:has(path[d^="M111 203a9.5"]):hover svg { -webkit-mask-image: {{icon:emoji-add-filled}}; }
-  [role="button"]:has(path[d^="M101 936.5c"]) svg { -webkit-mask: {{icon:arrow-reply-down-20-regular}} center / 20px 20px no-repeat; }
-  [role="button"]:has(path[d^="M101 936.5c"]):hover svg { -webkit-mask-image: {{icon:arrow-reply-down-20-filled}}; }
-  [role="button"]:has(path[d^="M456 410a2"]) svg { -webkit-mask: {{icon:more-horizontal-20-regular}} center / 20px 20px no-repeat; }
-  [role="button"]:has(path[d^="M456 410a2"]):hover svg { -webkit-mask-image: {{icon:more-horizontal-20-filled}}; }
+  [role="button"]:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5"])) svg { -webkit-mask: {{icon:emoji-add-regular}} center / 20px 20px no-repeat; }
+  [role="button"]:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5"])):hover svg { -webkit-mask-image: {{icon:emoji-add-filled}}; }
+  [role="button"]:has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"])) svg { -webkit-mask: {{icon:arrow-reply-down-20-regular}} center / 20px 20px no-repeat; }
+  [role="button"]:has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"])):hover svg { -webkit-mask-image: {{icon:arrow-reply-down-20-filled}}; }
+  [role="button"]:has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75"])) svg { -webkit-mask: {{icon:more-horizontal-20-regular}} center / 20px 20px no-repeat; }
+  [role="button"]:has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75"])):hover svg { -webkit-mask-image: {{icon:more-horizontal-20-filled}}; }
 }
 
 /* Reactions under a message: Teams' white pill with a thin line. */
