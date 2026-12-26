@@ -295,25 +295,46 @@ fn sorted(mut names: Vec<String>) -> Vec<String> {
     names
 }
 
+static SYSTEM_FONTS: OnceLock<Vec<String>> = OnceLock::new();
+
+fn scan_system_fonts() -> Vec<String> {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let names = db
+        .faces()
+        .filter_map(|face| {
+            face.families
+                .first()
+                .map(|(family, _)| family.trim().to_owned())
+        })
+        .filter(|family| !family.is_empty() && !family.starts_with('.'))
+        .collect();
+    sorted(names)
+}
+
+fn system_fonts_with<F: FnOnce() -> Vec<String>>(
+    cache: &OnceLock<Vec<String>>,
+    scan: F,
+) -> Vec<String> {
+    cache.get_or_init(scan).clone()
+}
+
+fn system_fonts() -> Vec<String> {
+    system_fonts_with(&SYSTEM_FONTS, scan_system_fonts)
+}
+
 #[tauri::command]
 pub async fn list_fonts<R: Runtime>(app: AppHandle<R>) -> Fonts {
-    // Reading every font's names takes a moment (a few hundred files).
-    let installed = tauri::async_runtime::spawn_blocking(|| {
-        let mut db = fontdb::Database::new();
-        db.load_system_fonts();
-        db.faces()
-            .filter_map(|face| {
-                face.families
-                    .first()
-                    .map(|(family, _)| family.trim().to_owned())
-            })
-            .filter(|family| !family.is_empty() && !family.starts_with('.'))
-            .collect()
-    })
-    .await
-    .unwrap_or_default();
+    // Reading every system font file takes a moment, so scan once per launch.
+    let installed = if let Some(cached) = SYSTEM_FONTS.get() {
+        cached.clone()
+    } else {
+        tauri::async_runtime::spawn_blocking(system_fonts)
+            .await
+            .unwrap_or_default()
+    };
     Fonts {
-        installed: sorted(installed),
+        installed,
         added: sorted(
             added(&app)
                 .into_iter()
@@ -583,5 +604,29 @@ mod tests {
         assert!(!cache.contains_key(&target));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn system_fonts_are_cached_after_first_scan() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let cache = OnceLock::new();
+        let scans = AtomicUsize::new(0);
+        let first = system_fonts_with(&cache, || {
+            scans.fetch_add(1, Ordering::SeqCst);
+            sorted(vec!["Roboto".into(), "Inter".into(), "roboto".into()])
+        });
+        let second = system_fonts_with(&cache, || {
+            scans.fetch_add(1, Ordering::SeqCst);
+            vec!["ShouldNotRun".into()]
+        });
+        assert_eq!(scans.load(Ordering::SeqCst), 1);
+        assert_eq!(first, ["Inter", "Roboto"]);
+        assert_eq!(second, first);
+
+        let sys_first = system_fonts();
+        let sys_second = system_fonts();
+        assert_eq!(sys_first, sys_second);
+        assert!(!sys_first.is_empty(), "expected at least one system font");
     }
 }

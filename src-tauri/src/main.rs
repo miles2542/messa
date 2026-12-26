@@ -32,12 +32,32 @@ pub const MAIN_WINDOW: &str = "main";
 /// Passed by the login item, so Messa can start hidden when the user asked.
 pub const AUTOSTART_ARG: &str = "--autostart";
 
+/// Keep Tauri's Tokio runtime bounded: native async work is light I/O and
+/// timers, so scaling worker threads with CPU count only adds idle stacks.
+fn init_async_runtime() {
+    static ASYNC_RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    let mut initialized = false;
+    let runtime = ASYNC_RUNTIME.get_or_init(|| {
+        initialized = true;
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .max_blocking_threads(12)
+            .enable_all()
+            .build()
+            .expect("failed to build Tokio runtime")
+    });
+    if initialized {
+        tauri::async_runtime::set(runtime.handle().clone());
+    }
+}
+
 fn main() {
     // Without WebView2 no window can open (Windows).
     #[cfg(windows)]
     if !webview2::check() {
         return;
     }
+    init_async_runtime();
     // Validate synthetic test environment BEFORE any Tauri plugin initializes
     // so invalid/partial overrides can never fall through to the live profile.
     #[cfg(debug_assertions)]
@@ -183,7 +203,23 @@ fn main() {
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
                 if window.label() == webview::SETTINGS_WINDOW {
-                    webview::focus_main_after_settings_close(window.app_handle());
+                    #[cfg(windows)]
+                    {
+                        api.prevent_close();
+                        if let Some(settings_win) = window
+                            .app_handle()
+                            .get_webview_window(webview::SETTINGS_WINDOW)
+                        {
+                            webview::hide_and_suspend_settings(&settings_win);
+                        } else {
+                            webview::focus_main_after_settings_close(window.app_handle());
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let _ = api;
+                        webview::focus_main_after_settings_close(window.app_handle());
+                    }
                     return;
                 }
                 if window.label() != MAIN_WINDOW {
