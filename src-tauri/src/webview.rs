@@ -50,6 +50,31 @@ static PAGE_ARRIVED: AtomicBool = AtomicBool::new(false);
 static MEMORY_TARGET_GEN: AtomicU64 = AtomicU64::new(0);
 const TRAY_LOW_MEMORY_DELAY: Duration = Duration::from_secs(30);
 
+/// Monotonic generation token so Settings reopen cancels stale suspend retries.
+#[cfg(windows)]
+static SETTINGS_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(windows)]
+pub(crate) fn settings_generation() -> u64 {
+    SETTINGS_GENERATION.load(Ordering::SeqCst)
+}
+
+#[cfg(windows)]
+fn bump_settings_generation() -> u64 {
+    SETTINGS_GENERATION
+        .fetch_add(1, Ordering::SeqCst)
+        .wrapping_add(1)
+}
+
+#[cfg(windows)]
+pub fn hide_and_suspend_settings<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    if window.hide().is_ok() {
+        focus_main_after_settings_close(window.app_handle());
+        let closed = bump_settings_generation();
+        crate::webview2::suspend_closed_settings(window, closed);
+    }
+}
+
 pub fn messages_url() -> Url {
     #[cfg(debug_assertions)]
     if let Some(env) = crate::test_env::active() {
@@ -213,12 +238,26 @@ pub fn focus_main_after_settings_close<R: Runtime>(app: &AppHandle<R>) {
 #[tauri::command]
 pub fn close_settings<R: Runtime>(app: AppHandle<R>) {
     focus_main_after_settings_close(&app);
-    // Close asynchronously off the IPC callback so WebView2 never tears down its
-    // own message handler synchronously and leaves a blank white HWND behind.
+    #[cfg(windows)]
+    let closed = bump_settings_generation();
+    // Hide/close asynchronously off the IPC callback so WebView2 never stalls
+    // its own message handler.
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
-            let _ = window.close();
+            #[cfg(windows)]
+            {
+                if settings_generation() != closed {
+                    return;
+                }
+                if window.hide().is_ok() {
+                    crate::webview2::suspend_closed_settings(&window, closed);
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = window.close();
+            }
         }
     });
 }
@@ -408,11 +447,45 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
     let background_probe = crate::probe::is_background_window();
     #[cfg(not(debug_assertions))]
     let background_probe = false;
-    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW) {
-        if !background_probe {
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
+    if app.get_webview_window(SETTINGS_WINDOW).is_some() {
+        #[cfg(windows)]
+        let opened = bump_settings_generation();
+        // Resume and show off the IPC/menu callback so WebView2 never re-enters
+        // controller COM methods while handling a synchronous message callback.
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            #[cfg(windows)]
+            if settings_generation() != opened {
+                return;
+            }
+            let Some(window) = app.get_webview_window(SETTINGS_WINDOW) else {
+                return;
+            };
+            let lang = i18n::current(&app);
+            let _ = window.set_title(settings_title(lang));
+            #[cfg(windows)]
+            {
+                if let Ok(hwnd) = window.hwnd() {
+                    let dark = settings::messenger_theme(
+                        settings::current(&app).messenger_dark_mode.as_deref(),
+                    )
+                    .map_or_else(
+                        || matches!(window.theme(), Ok(tauri::Theme::Dark)),
+                        |theme| matches!(theme, tauri::Theme::Dark),
+                    );
+                    apply_settings_chrome_hwnd(hwnd.0, dark);
+                }
+                crate::webview2::show_settings(&window, opened, background_probe);
+            }
+            #[cfg(not(windows))]
+            {
+                if !background_probe {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+                let _ = window.eval("window.__messaRefreshSettings?.();");
+            }
+        });
         return;
     }
     // Built away from the main thread: Settings opens from synchronous

@@ -663,6 +663,78 @@ function buildSpecs(tempRoot) {
         return `stubs=ok, qpQuery=kept, prewarm=deferred, mediaWoke=${r.mediaWokeCount}, ftsWoke=${r.ftsLoopCount}`;
       },
     },
+    {
+      name: 'offscreen-media',
+      args: [
+        '--probe', path.join(SPECS_DIR, 'offscreen-media.js'),
+        '--ready', 'chats',
+        '--delay', '0.5',
+        '--wait', '45',
+        '--window-size', '1200x800',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (
+          !r?.ok ||
+          !r.gifPausedOffscreen ||
+          !r.gifResumedOnscreen ||
+          !r.userPausedUntouched ||
+          !r.callVideoUntouched ||
+          !r.unmutedVideoUntouched
+        ) {
+          throw new Error(`offscreen-media failed: ${JSON.stringify(r)}`);
+        }
+        return 'gif=pause+resume, userPaused/call/unmuted=untouched';
+      },
+    },
+    {
+      name: 'settings-suspend-reopen',
+      setup() {
+        const stepsPath = path.join(tempRoot, 'settings-suspend-reopen.steps.json');
+        const steps = [
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'settings-suspend-open.js'),
+            ready: 'settings',
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'settings-suspend-reopen-main.js'),
+            ready: 'chats',
+          },
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'settings-suspend-verify.js'),
+            ready: 'settings',
+          },
+        ];
+        fs.writeFileSync(stepsPath, JSON.stringify(steps, null, 2), 'utf8');
+        return stepsPath;
+      },
+      argsFor(stepsPath) {
+        return [
+          '--steps', stepsPath,
+          '--ready', 'chats',
+          '--delay', '0.5',
+          '--wait', '60',
+          '--window-size', '1200x800',
+        ];
+      },
+      verify(report) {
+        const steps = report.result?.steps;
+        if (!Array.isArray(steps) || steps.length !== 3) {
+          throw new Error(`settings-suspend-reopen expected 3 steps, got ${steps?.length}`);
+        }
+        const [s0, s1, s2] = steps.map((s) => s.result);
+        if (!s0?.ok || !s1?.ok || !s2?.ok) {
+          throw new Error(`settings-suspend-reopen step failed: ${JSON.stringify({ s0, s1, s2 })}`);
+        }
+        if (s0.fontCount !== s2.fontCount) {
+          throw new Error(`font count drifted across reopen: ${s0.fontCount} vs ${s2.fontCount}`);
+        }
+        return `fonts=${s0.fontCount} (${s0.firstMs}ms->${s0.secondMs}ms, reopen=${s2.listFontsMs}ms), controls=${s2.controlCount}`;
+      },
+    },
   ];
 }
 
