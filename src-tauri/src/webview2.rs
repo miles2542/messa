@@ -233,6 +233,55 @@ unsafe fn set_controller_memory_target(
     }
 }
 
+/// Denies camera and microphone permission requests from non-Facebook/Messenger
+/// origins while leaving valid Messenger origins on WebView2's default prompt.
+pub(crate) fn install_media_permission_guard_core(
+    core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2,
+) {
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+            COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, COREWEBVIEW2_PERMISSION_STATE_DENY,
+        },
+        PermissionRequestedEventHandler,
+    };
+    use windows_core::PWSTR;
+
+    let handler = PermissionRequestedEventHandler::create(Box::new(move |_sender, args| {
+        let Some(args) = args else {
+            return Ok(());
+        };
+        let mut kind = COREWEBVIEW2_PERMISSION_KIND(0);
+        if unsafe { args.PermissionKind(&mut kind) }.is_err() {
+            return Ok(());
+        }
+        if !matches!(
+            kind,
+            COREWEBVIEW2_PERMISSION_KIND_CAMERA | COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+        ) {
+            return Ok(());
+        }
+        let mut uri = PWSTR::null();
+        let allowed = unsafe { args.Uri(&mut uri) }.is_ok()
+            && !uri.is_null()
+            && crate::webview::is_allowed_media_origin(&webview2_com::take_pwstr(uri));
+        if !allowed {
+            let _ = unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY) };
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    let _ = unsafe { core.add_PermissionRequested(&handler, &mut token) };
+}
+
+pub(crate) fn install_media_permission_guard<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+    let _ = window.with_webview(|webview| unsafe {
+        if let Ok(core) = webview.controller().CoreWebView2() {
+            install_media_permission_guard_core(&core);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

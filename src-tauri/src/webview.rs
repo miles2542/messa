@@ -614,6 +614,7 @@ fn configure_webview2<R: Runtime>(
         let Ok(core) = webview.controller().CoreWebView2() else {
             return;
         };
+        crate::webview2::install_media_permission_guard_core(&core);
         if let Ok(settings) = core.Settings() {
             let _ = settings.SetIsStatusBarEnabled(false);
             if let Ok(settings5) = settings.cast::<ICoreWebView2Settings5>() {
@@ -943,7 +944,10 @@ fn open_popup<R: Runtime>(
                 crate::probe::apply_background_window(&window);
             }
             #[cfg(windows)]
-            apply_default_main_chrome(&window, &settings::current(app));
+            {
+                apply_default_main_chrome(&window, &settings::current(app));
+                crate::webview2::install_media_permission_guard(&window);
+            }
             restore_normal_memory(app);
             icon::apply_to(&window);
             NewWindowResponse::Create { window }
@@ -972,9 +976,79 @@ fn centred_on_main_window<R: Runtime>(
     ))
 }
 
+/// Camera and microphone capture are only allowed on verified `https://`
+/// Facebook and Messenger origins. Third-party sign-in popups, `about:blank`,
+/// plain `http://`, IP literals, and lookalike hosts are denied.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn is_allowed_media_origin(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw) else {
+        return false;
+    };
+    if url.scheme() != "https" || url.port().is_some() {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if host.is_empty() || host.starts_with('.') || host.ends_with('.') || host.contains("..") {
+        return false;
+    }
+    host == "facebook.com"
+        || host.ends_with(".facebook.com")
+        || host == "messenger.com"
+        || host.ends_with(".messenger.com")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_origin_allows_only_https_facebook_and_messenger() {
+        for allowed in [
+            "https://www.facebook.com/messages/",
+            "https://www.facebook.com/groupcall/ROOM:1/?has_video=true",
+            "https://facebook.com/",
+            "https://web.facebook.com/messages/t/123",
+            "https://www.messenger.com/t/123",
+            "https://messenger.com/",
+            "https://WWW.FACEBOOK.COM/messages/",
+            "https://www.facebook.com:443/messages/",
+        ] {
+            assert!(
+                is_allowed_media_origin(allowed),
+                "expected allowed: {allowed}"
+            );
+        }
+
+        for denied in [
+            "",
+            "not a url",
+            "about:blank",
+            "http://www.facebook.com/messages/",
+            "http://www.messenger.com/",
+            "file:///C:/Users/example/page.html",
+            "data:text/html,hi",
+            "blob:https://www.facebook.com/1234",
+            "https://accounts.google.com/signin",
+            "https://facebook.com.evil.com/messages/",
+            "https://evilfacebook.com/messages/",
+            "https://notmessenger.com/",
+            "https://.facebook.com/messages/",
+            "https://a..facebook.com/messages/",
+            "https://www.facebook.com./messages/",
+            "https://www.facebook.com:8443/messages/",
+            "https://127.0.0.1:1234/",
+            "https://[::1]/",
+            "https://fbcdn.net/video",
+            "https://l.facebook.com.example/l.php",
+        ] {
+            assert!(
+                !is_allowed_media_origin(denied),
+                "expected denied: {denied}"
+            );
+        }
+    }
 
     #[test]
     fn colorref_packs_bgr_order() {
