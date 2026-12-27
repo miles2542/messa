@@ -14,6 +14,7 @@ import {
   type DndResume,
   type QuickToggleId,
 } from './facebook/quick-toggles.ts';
+import { installAccent } from './features/accent.ts';
 import { installActionToast } from './features/action-toast.ts';
 import { hasBlockingOverlay, installComposerFocus } from './features/composer-focus.ts';
 import {
@@ -121,6 +122,7 @@ function boot(): void {
   let syncSidebarUi: () => void = () => {};
   let onSidebarRouteChange: () => void = () => {};
   let onLinkPreviewsRouteChange: () => void = () => {};
+  let onAccentRouteChange: () => void = () => {};
   let wrapExternalLinkUtil: (exports: Record<string, unknown>) => boolean = () => false;
   let wrapOembedIframeContainer: (exports: Record<string, unknown>) => boolean = () => false;
   let toggleAccountMenu: () => void = () => {};
@@ -208,6 +210,7 @@ function boot(): void {
     onMruRouteChange(rt.loc.pathname);
     onSidebarRouteChange();
     onLinkPreviewsRouteChange();
+    onAccentRouteChange();
   };
 
   // 8. Context menus, selection/spellcheck/double-click reply & E2EE link previews
@@ -546,16 +549,21 @@ function boot(): void {
   const recoverHandle = installRecover(rt);
   onRecover = recoverHandle.recover;
 
-  // 20. Theme & font stylesheet application + settings coordinator
+  // 20. Theme & font stylesheet application + stock accent + settings coordinator
+  let onAccentThemeChange: (active: boolean) => void = () => {};
   const themeApply = installTheme(rt, settings, {
     onThemeApplied(active) {
       marker.setThemeActive(active);
       themeHooks.setActive(active);
+      onAccentThemeChange(active);
       if (active) surfaces.sync(true);
       titlebar.sync();
     },
     onScheduleSearchSync: marker.scheduleSearchSync,
   });
+  const accent = installAccent(rt, settings, { hasTheme: Boolean(themeApply.getTheme()?.css) });
+  onAccentThemeChange = accent.setHasTheme;
+  onAccentRouteChange = accent.scanChatHosts;
 
   rt.win.__fmessApplySettings = (next: Partial<FMessSettings>) => {
     if (!next || typeof next !== 'object') return;
@@ -602,6 +610,9 @@ function boot(): void {
       if (next.theme?.css !== currentTheme?.css || Boolean(next.theme?.light) !== Boolean(currentTheme?.light)) {
         themeApply.applyTheme(next.theme);
       }
+    }
+    if ('stockAccent' in next) {
+      accent.apply(next.stockAccent);
     }
     if ('font' in next || 'fontFaces' in next) {
       const mergedFont = 'font' in next ? next.font : rt.win.__fmessSettings?.font;

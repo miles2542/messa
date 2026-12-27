@@ -98,9 +98,9 @@ export function installShortcutHints(
       transition: opacity 80ms var(--hb-ease), transform 80ms var(--hb-ease);
     }
     #${ID_BADGE_LAYER} .fmess-jump-badge[data-active="1"] {
-      background: #eef2ff;
-      color: #4338ca;
-      border-color: rgba(79, 70, 229, 0.34);
+      background: var(--hb-active-bg, #eef2ff);
+      color: var(--hb-active-text, #4338ca);
+      border-color: var(--hb-active-border, rgba(79, 70, 229, 0.34));
       box-shadow: 0 1.5px 0 rgba(79, 70, 229, 0.2), 0 2px 6px rgba(79, 70, 229, 0.1);
     }
     #${ID_BADGE_LAYER}[data-dark="1"] .fmess-jump-badge {
@@ -110,9 +110,9 @@ export function installShortcutHints(
       box-shadow: 0 1.5px 0 rgba(0, 0, 0, 0.56), 0 2px 8px rgba(0, 0, 0, 0.42);
     }
     #${ID_BADGE_LAYER}[data-dark="1"] .fmess-jump-badge[data-active="1"] {
-      background: #252842;
-      color: #c7d2fe;
-      border-color: rgba(129, 140, 248, 0.42);
+      background: var(--hb-active-bg, #252842);
+      color: var(--hb-active-text, #c7d2fe);
+      border-color: var(--hb-active-border, rgba(129, 140, 248, 0.42));
       box-shadow: 0 1.5px 0 rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.45);
     }
     #${ID_BADGE_LAYER}[data-visible="1"] .fmess-jump-badge {
