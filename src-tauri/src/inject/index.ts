@@ -183,7 +183,10 @@ function boot(): void {
   const titlebar = installTitlebar(rt);
 
   // 7. Panes, DOM markers, and unified surface tracking
-  const panes = installPanes(rt, settings);
+  const panes = installPanes(rt, settings, {
+    onChatsPage: routes.onChatsPage,
+    onCompactChange: () => syncSidebarUi(),
+  });
   const marker = createMarker({
     doc: rt.doc,
     win: rt.win,
@@ -199,6 +202,7 @@ function boot(): void {
       marker.markUi(snapshot.main, snapshot.list, snapshot.log, snapshot.details, {
         hasMenu: meta.hasMenu,
       });
+      panes.syncCompact(snapshot);
       syncAccountButton(meta.listChanged || meta.forced);
       syncSidebarUi();
     },
@@ -207,6 +211,7 @@ function boot(): void {
     activity.markSwitch();
     surfaces.invalidateRow();
     surfaces.scheduleSync();
+    panes.syncCompact();
     onMruRouteChange(rt.loc.pathname);
     onSidebarRouteChange();
     onLinkPreviewsRouteChange();
@@ -330,8 +335,16 @@ function boot(): void {
     isModalOpen: shortcutModal.isOpen,
     onMruTab: mruSwitcher.handleTabKeyDown,
     onToggleSidebar: sidebar.toggle,
-    onBeforeSearch: sidebar.expandForSearch,
-    onAfterSearchSelect: sidebar.collapseSearchIfExpanded,
+    onBeforeSearch: () => {
+      const switched = panes.showCompactList();
+      const expanded = sidebar.expandForSearch();
+      return switched || expanded;
+    },
+    onAfterSearchSelect: () => {
+      panes.openCompactChat();
+      sidebar.collapseSearchIfExpanded();
+    },
+    onCompactEscape: panes.handleCompactEscape,
     onHideShortcutBadges: () => hideShortcutBadges(),
     onFocusComposer: composerFocus.focusComposer,
     onViewerZoom: (dir) => {

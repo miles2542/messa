@@ -28,6 +28,7 @@ export interface ShortcutsDeps {
   onToggleSounds?: () => void;
   onToggleShortcutModal?: () => void;
   onAfterSearchSelect?: () => void;
+  onCompactEscape?: () => boolean;
   onHideShortcutBadges?: () => void;
   onChatMuteResult?: (muted: boolean) => void;
   isComposerFocused?: () => boolean;
@@ -526,6 +527,11 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
       const activeTextbox = doc.activeElement?.closest?.('[role="textbox"][contenteditable="true"]') as HTMLElement | null;
       const composer = activeTextbox && findComposer(activeTextbox);
       if (!composer) {
+        if (deps.onCompactEscape?.()) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         // Fallback: when on a chat thread and focus is outside any form field or
         // blocking overlay, pressing Esc returns focus to the composer.
         if (!deps.onChatsPage() || hasBlockingOverlay(doc)) return;
@@ -541,11 +547,18 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
       const { region, textbox } = composer;
       if (textbox.getAttribute('aria-expanded') === 'true' || textbox.getAttribute('aria-activedescendant')) return;
       const bar = region.previousElementSibling;
-      if (!isVisible(bar)) return;
-      const title = bar.querySelector('h3')?.parentElement;
-      if (!title || title === bar || title.parentElement === bar) return;
-      const closeBtn = [...bar.querySelectorAll<HTMLElement>('[role="button"]')].filter(isVisible).at(-1);
-      if (!closeBtn) return;
+      const title = isVisible(bar) ? bar?.querySelector('h3')?.parentElement : null;
+      const closeBtn =
+        bar && title && title !== bar && title.parentElement !== bar
+          ? [...bar.querySelectorAll<HTMLElement>('[role="button"]')].filter(isVisible).at(-1)
+          : null;
+      if (!closeBtn) {
+        if (deps.onCompactEscape?.()) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();

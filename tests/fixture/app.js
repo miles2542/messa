@@ -1212,6 +1212,16 @@
 
   detailsEl.append(detailsTop, accordionWrap, detailsSearchWrap);
   chatRow.append(chatCol, detailsEl);
+  infoBtn.addEventListener('click', () => {
+    const open = detailsEl.parentElement === chatRow;
+    if (open) {
+      detailsEl.remove();
+      infoBtn.setAttribute('aria-pressed', 'false');
+    } else {
+      chatRow.append(detailsEl);
+      infoBtn.setAttribute('aria-pressed', 'true');
+    }
+  });
   main.append(chatRow);
 
   shell.append(sidebar, main);
