@@ -32,6 +32,9 @@ pub struct Settings {
     /// Show the sender and text; otherwise just "New message".
     pub notification_preview: bool,
     pub badge: bool,
+    /// Style of the Windows taskbar unread badge: "number" or "dot".
+    #[serde(default = "default_badge_style")]
+    pub badge_style: String,
     /// Closing the window keeps Messa running; otherwise it quits.
     pub close_to_tray: bool,
     pub zoom: f64,
@@ -577,6 +580,7 @@ impl Default for Settings {
             notifications: true,
             notification_preview: true,
             badge: true,
+            badge_style: default_badge_style(),
             close_to_tray: true,
             zoom: 1.0,
             block_typing: false,
@@ -621,6 +625,17 @@ impl Settings {
             .as_deref()
             .map(str::trim)
             .filter(|font| !font.is_empty())
+    }
+}
+
+fn default_badge_style() -> String {
+    "number".to_string()
+}
+
+pub fn normalize_badge_style(value: &str) -> String {
+    match value.trim() {
+        "dot" => "dot".to_string(),
+        _ => "number".to_string(),
     }
 }
 
@@ -688,6 +703,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> Settings {
         .and_then(|path| fs::read(path).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    settings.badge_style = normalize_badge_style(&settings.badge_style);
     settings.sidebar_collapse_mode =
         normalize_sidebar_collapse_mode(settings.sidebar_collapse_mode);
     settings.shortcut_hint_delay_ms =
@@ -770,6 +786,7 @@ pub fn update_settings<R: Runtime>(
             current.dnd_resume.take(),
         );
         *current = settings;
+        current.badge_style = normalize_badge_style(&current.badge_style);
         current.sidebar_collapse_mode =
             normalize_sidebar_collapse_mode(current.sidebar_collapse_mode.take());
         current.shortcut_hint_delay_ms =
@@ -813,7 +830,7 @@ pub fn update_settings<R: Runtime>(
         if settings.zoom != previous.zoom {
             let _ = window.set_zoom(settings.zoom);
         }
-        if settings.badge != previous.badge {
+        if settings.badge != previous.badge || settings.badge_style != previous.badge_style {
             badge::refresh(&window);
         }
         if let Some(script) = patch_script {
@@ -1391,7 +1408,10 @@ fn apply_app_name<R: Runtime>(app: &AppHandle<R>, name: &str) {
     }
     menu::set_tooltip(app, name);
     #[cfg(windows)]
-    crate::notify::name_app_id(app, name);
+    {
+        crate::notify::name_app_id(app, name);
+        icon::refresh_taskbar_app_name(app);
+    }
 }
 
 /// Changes the settings and saves them. The lock is held from reading to
@@ -2088,5 +2108,40 @@ mod tests {
                 "composerAutoWrapSymbols": ["`"]
             })
         );
+    }
+
+    #[test]
+    fn badge_style_defaults_normalization_and_roundtrip() {
+        // Legacy configs without badgeStyle preserve badge=false and default badgeStyle to "number".
+        let legacy_off: Settings = serde_json::from_str(r#"{"badge": false}"#).unwrap();
+        assert!(!legacy_off.badge);
+        assert_eq!(legacy_off.badge_style, "number");
+
+        let legacy_on: Settings = serde_json::from_str(r#"{"badge": true}"#).unwrap();
+        assert!(legacy_on.badge);
+        assert_eq!(legacy_on.badge_style, "number");
+
+        // Invalid or empty values normalize back to "number".
+        assert_eq!(normalize_badge_style("dot"), "dot");
+        assert_eq!(normalize_badge_style("  dot  "), "dot");
+        assert_eq!(normalize_badge_style("number"), "number");
+        assert_eq!(normalize_badge_style(""), "number");
+        assert_eq!(normalize_badge_style("invalid"), "number");
+        assert_eq!(normalize_badge_style("DOT"), "number");
+
+        // Roundtrip both "dot" and "number" using camelCase JSON keys.
+        for style in ["dot", "number"] {
+            let s = Settings {
+                badge: true,
+                badge_style: style.to_string(),
+                ..Default::default()
+            };
+            let json = serde_json::to_string(&s).unwrap();
+            let val: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(val["badgeStyle"], style);
+            let decoded: Settings = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded.badge_style, style);
+            assert!(decoded.badge);
+        }
     }
 }

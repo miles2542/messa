@@ -1337,10 +1337,22 @@
             </span>
             <span class="switch"><input type="checkbox" data-key="notificationPreview"><span></span></span>
           </label>
-          <label class="row" data-row>
-            <span class="label" data-i18n="badge">Unread count on the app icon</span>
-            <span class="switch"><input type="checkbox" data-key="badge"><span></span></span>
-          </label>
+          <div class="row" data-row>
+            <span class="label"><span data-i18n="badge">Taskbar unread badge</span>
+              <span class="hint" data-i18n="badgeHint">Show unread chats on the taskbar icon.</span>
+            </span>
+            <select id="badge-mode-select" class="native-select-hidden" aria-hidden="true" tabindex="-1">
+              <option value="off" data-i18n="off">Off</option>
+              <option value="dot" data-i18n="badgeModeDot">Dot</option>
+              <option value="number" data-i18n="badgeModeNumber">Numbers</option>
+            </select>
+            <div class="seg" id="badge-mode-seg" role="radiogroup" aria-label="Taskbar unread badge" data-i18n-label="badge">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="off" aria-checked="false" data-i18n="off">Off</button>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="dot" aria-checked="false" data-i18n="badgeModeDot">Dot</button>
+              <button type="button" class="seg-btn" role="radio" data-seg-value="number" aria-checked="false" data-i18n="badgeModeNumber">Numbers</button>
+            </div>
+          </div>
           <div class="row" data-row>
             <span class="label"><span data-i18n="test">Test notification</span>
               <span class="hint" id="test-result" data-i18n="testHint">Check that notifications reach your desktop.</span>
@@ -1607,7 +1619,10 @@
     showNotifications: 'Hiện thông báo',
     preview: 'Hiện người gửi và nội dung',
     previewHint: 'Khi tắt, thông báo chỉ ghi “Tin nhắn mới”.',
-    badge: 'Số tin chưa đọc trên biểu tượng ứng dụng',
+    badge: 'Huy hiệu tin chưa đọc',
+    badgeHint: 'Hiện đoạn chat chưa đọc trên biểu tượng thanh tác vụ.',
+    badgeModeDot: 'Chấm',
+    badgeModeNumber: 'Số',
     test: 'Thử thông báo',
     testHint: 'Kiểm tra xem thông báo có hiện lên máy không.',
     send: 'Gửi',
@@ -2099,6 +2114,8 @@
   function syncSegmented() {
     for (const sync of segmentedControllers) sync();
   }
+  const badgeModeSelect = document.getElementById('badge-mode-select');
+  bindSegmented(document.getElementById('badge-mode-seg'), badgeModeSelect);
   bindSegmented(document.getElementById('dark-mode-seg'), document.querySelector('select[data-pref="darkMode"]'));
   bindSegmented(document.getElementById('motion-seg'), document.querySelector('select[data-key="motion"]'));
   bindSegmented(document.getElementById('sidebar-collapse-seg'), document.querySelector('select[data-key="sidebarCollapseMode"]'));
@@ -2295,6 +2312,7 @@
         input.value = normalized;
       } else input.value = String(value ?? '');
     }
+    badgeModeSelect.value = !view.badge ? 'off' : (view.badgeStyle === 'dot' ? 'dot' : 'number');
     fillFonts(view.font);
     showFont();
     for (const row of document.querySelectorAll('[data-needs]')) {
@@ -2476,6 +2494,15 @@
       if (key === 'launchAtLogin') continue;
       settings[key] = value;
     }
+    if (badgeModeSelect.value === 'off') {
+      settings.badge = false;
+    } else if (badgeModeSelect.value === 'dot') {
+      settings.badge = true;
+      settings.badgeStyle = 'dot';
+    } else {
+      settings.badge = true;
+      settings.badgeStyle = 'number';
+    }
     settings.composerAutoWrapSymbols = autoWrapChips
       .filter((chip) => chip.getAttribute('aria-pressed') === 'true')
       .map((chip) => chip.dataset.wrapSymbol);
@@ -2496,6 +2523,7 @@
   }
 
   for (const input of inputs) input.addEventListener('change', save);
+  badgeModeSelect.addEventListener('change', save);
 
   const fontSelect = document.getElementById('font');
   const fontHint = document.getElementById('font-hint');

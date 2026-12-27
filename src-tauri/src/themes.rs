@@ -35,7 +35,7 @@ use crate::{
     settings,
 };
 
-const BUILT_IN: &[(&str, &str)] = &[
+pub(crate) const BUILT_IN: &[(&str, &str)] = &[
     ("zalo", include_str!("../themes/zalo.css")),
     ("whatsapp", include_str!("../themes/whatsapp.css")),
     ("teams", include_str!("../themes/teams.css")),

@@ -179,11 +179,13 @@ pub fn register_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
     let id = raw_id.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
 
+    let (key, png) = crate::icon::notification_icon(app);
+    let file_name = format!("notification-icon-{key}.png");
     let icon = app
         .path()
         .app_data_dir()
         .ok()
-        .map(|dir| dir.join("notification-icon.png"));
+        .map(|dir| dir.join(&file_name));
     let name = name.to_owned();
     // Keep synthetic/toast-smoke registration synchronous so tests observe
     // the HKCU key deterministically before probing settings.
@@ -193,28 +195,53 @@ pub fn register_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
     #[cfg(not(debug_assertions))]
     let sync = false;
     if sync {
-        sync_app_id(&raw_id, icon.as_deref(), &name, gen);
+        sync_app_id(
+            &raw_id,
+            icon.as_deref(),
+            &file_name,
+            png.as_deref(),
+            &name,
+            gen,
+        );
     } else {
         std::thread::spawn(move || {
-            sync_app_id(&raw_id, icon.as_deref(), &name, gen);
+            sync_app_id(
+                &raw_id,
+                icon.as_deref(),
+                &file_name,
+                png.as_deref(),
+                &name,
+                gen,
+            );
         });
     }
 }
 
+/// Refreshes the AppUserModelId notification icon and name on Windows.
+#[cfg(windows)]
+pub fn refresh_icon<R: Runtime>(app: &AppHandle<R>) {
+    let settings = settings::current(app);
+    name_app_id(app, settings.app_name());
+}
+
 /// Writes the app ID's name and icon where Windows reads them for each
-/// notification; called again when the App name changes in Settings.
+/// notification; called again when the App name or icon changes in Settings.
+/// Windows 11 keeps reading the icon at the first path it cached for the app ID,
+/// so the active icon is mirrored to every `notification-icon*.png` filename.
 #[cfg(windows)]
 pub fn name_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
     let Some(id) = resolve_app_id(app) else {
         return;
     };
+    let (key, png) = crate::icon::notification_icon(app);
+    let file_name = format!("notification-icon-{key}.png");
     let icon = app
         .path()
         .app_data_dir()
         .ok()
-        .map(|dir| dir.join("notification-icon.png"));
+        .map(|dir| dir.join(&file_name));
     let gen = APP_ID_NAME_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    sync_app_id(&id, icon.as_deref(), name, gen);
+    sync_app_id(&id, icon.as_deref(), &file_name, png.as_deref(), name, gen);
 }
 
 #[cfg(windows)]
@@ -223,7 +250,14 @@ static APP_ID_SYNC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static APP_ID_NAME_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(windows)]
-fn sync_app_id(id: &str, icon: Option<&std::path::Path>, name: &str, gen: u64) {
+fn sync_app_id(
+    id: &str,
+    icon: Option<&std::path::Path>,
+    file_name: &str,
+    png: Option<&[u8]>,
+    name: &str,
+    gen: u64,
+) {
     let _guard = APP_ID_SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if APP_ID_NAME_GEN.load(std::sync::atomic::Ordering::SeqCst) != gen {
         return;
@@ -233,15 +267,35 @@ fn sync_app_id(id: &str, icon: Option<&std::path::Path>, name: &str, gen: u64) {
         KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
     };
 
-    const ICON_BYTES: &[u8] = include_bytes!("../icons/128x128@2x.png");
+    const DEFAULT_ICON_BYTES: &[u8] = include_bytes!("../icons/128x128@2x.png");
+    let icon_bytes = png.unwrap_or(DEFAULT_ICON_BYTES);
     let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    if let Some(icon) = icon {
-        let up_to_date = std::fs::metadata(icon)
-            .is_ok_and(|meta| meta.len() == ICON_BYTES.len() as u64)
-            && std::fs::read(icon).is_ok_and(|existing| existing == ICON_BYTES);
-        if !up_to_date {
-            let _ = icon.parent().map(std::fs::create_dir_all);
-            let _ = std::fs::write(icon, ICON_BYTES);
+    if let Some(dir) = icon.and_then(std::path::Path::parent) {
+        let _ = std::fs::create_dir_all(dir);
+        let mut names = std::collections::BTreeSet::from([
+            file_name.to_owned(),
+            "notification-icon.png".to_owned(),
+        ]);
+        let themes = crate::themes::BUILT_IN.iter().map(|(id, _)| *id);
+        names.extend(
+            themes
+                .chain(["default"])
+                .map(|key| format!("notification-icon-{key}.png")),
+        );
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let candidate = entry.file_name().to_string_lossy().into_owned();
+            if candidate.starts_with("notification-icon") && candidate.ends_with(".png") {
+                names.insert(candidate);
+            }
+        }
+        for target_name in names {
+            let target = dir.join(target_name);
+            let up_to_date = std::fs::metadata(&target)
+                .is_ok_and(|meta| meta.len() == icon_bytes.len() as u64)
+                && std::fs::read(&target).is_ok_and(|existing| existing == icon_bytes);
+            if !up_to_date {
+                let _ = std::fs::write(&target, icon_bytes);
+            }
         }
     }
     unsafe {
