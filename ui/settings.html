@@ -2115,15 +2115,17 @@
         </div>
       </section>
 
-      <section class="section" id="sec-about" data-section>
+      <section class="section" id="sec-about" data-section tabindex="-1">
         <div class="section-head">
           <h2 data-i18n="aboutAndChangelog">About &amp; Changelog</h2>
         </div>
         <div class="about-meta">
           <div class="about-row">
             <span class="about-credit">
+              <strong>Messa</strong> <span id="about-version"></span> ·
               <span data-i18n="basedOn">Based on fMess by Toan Ho (MIT).</span>
-              <a href="https://github.com/miles2542/messa" target="_blank" rel="noopener noreferrer">GitHub</a>
+              <a href="https://github.com/miles2542/messa" target="_blank" rel="noopener noreferrer" data-i18n="messaGithub">Messa on GitHub</a> ·
+              <a href="https://github.com/toanbku/fmess" target="_blank" rel="noopener noreferrer" data-i18n="fmessUpstream">fMess upstream</a>
             </span>
           </div>
           <div class="subhead" data-i18n="whatsNew">What's new</div>
@@ -2170,6 +2172,8 @@
     tagline: 'Ứng dụng Messenger gọn nhẹ, mượt mà cho Windows kèm thêm vài tiện ích hay.',
     aboutAndChangelog: 'Giới thiệu & Nhật ký',
     basedOn: 'Dựa trên fMess của Toan Ho (MIT).',
+    messaGithub: 'Messa trên GitHub',
+    fmessUpstream: 'fMess gốc',
     whatsNew: 'Có gì mới',
     cl1: 'Thiết kế lại cửa sổ Cài đặt với tìm kiếm trực tiếp, điều hướng nhanh và điều khiển tùy chỉnh.',
     cl2: 'Kiểm tra cập nhật trực tiếp và tích hợp mục Giới thiệu & Nhật ký.',
@@ -2834,13 +2838,29 @@
       item.classList.toggle('active', item.dataset.target === sectionId);
     }
   }
-  function scrollToSection(sectionId) {
+  function scrollToSection(sectionId, instant = false) {
     const el = document.getElementById(sectionId);
-    if (!el || el.hidden) return;
+    if (!el || el.hidden) return false;
     spyLockedUntil = Date.now() + 450;
     setActiveNav(sectionId);
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el.scrollIntoView({ behavior: instant ? 'instant' : 'smooth', block: 'start' });
+    return true;
   }
+  function focusSection(sectionId) {
+    if (!sectionId) return false;
+    if (searchInput.value.trim()) {
+      searchInput.value = '';
+      filterSettings();
+    }
+    const el = document.getElementById(sectionId);
+    if (!el) return false;
+    const ok = scrollToSection(sectionId, true);
+    if (ok) {
+      el.focus({ preventScroll: true });
+    }
+    return ok;
+  }
+  window.__messaFocusSection = focusSection;
   for (const item of navItems) {
     item.addEventListener('click', () => scrollToSection(item.dataset.target));
   }
@@ -3277,7 +3297,10 @@
     );
   });
   invoke('plugin:app|version').then((version) => {
-    document.getElementById('version').textContent = `v${version}`;
+    const label = `v${version}`;
+    document.getElementById('version').textContent = label;
+    const aboutVer = document.getElementById('about-version');
+    if (aboutVer) aboutVer.textContent = label;
   }, () => {});
   renderUpdateBanner();
   invoke('get_update_status').then(applyUpdateStatus, () => {});
@@ -3311,6 +3334,11 @@
   invoke('get_settings').then((view) => {
     const seq = ++renderSeq;
     if (seq === renderSeq && inFlightSaves === 0) render(view);
+    if (window.__fmessInitialSection) {
+      const target = window.__fmessInitialSection;
+      window.__fmessInitialSection = null;
+      requestAnimationFrame(() => focusSection(target));
+    }
   }, (err) => { errorBox.textContent = String(err); });
   window.__messaRefreshSettings = refresh;
   window.addEventListener('focus', refresh);

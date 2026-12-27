@@ -443,6 +443,11 @@ pub fn set_window_chrome<R: Runtime>(window: tauri::WebviewWindow<R>, r: u8, g: 
 }
 
 pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
+    open_settings_section(app, None);
+}
+
+pub fn open_settings_section<R: Runtime>(app: &AppHandle<R>, section: Option<&str>) {
+    let section = section.map(str::to_string);
     #[cfg(debug_assertions)]
     let background_probe = crate::probe::is_background_window();
     #[cfg(not(debug_assertions))]
@@ -475,7 +480,12 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
                     );
                     apply_settings_chrome_hwnd(hwnd.0, dark);
                 }
-                crate::webview2::show_settings(&window, opened, background_probe);
+                crate::webview2::show_settings(
+                    &window,
+                    opened,
+                    background_probe,
+                    section.as_deref(),
+                );
             }
             #[cfg(not(windows))]
             {
@@ -483,7 +493,7 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
                     let _ = window.show();
                     let _ = window.set_focus();
                 }
-                let _ = window.eval("window.__messaRefreshSettings?.();");
+                let _ = window.eval(settings_reopen_script(section.as_deref()));
             }
         });
         return;
@@ -496,6 +506,7 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
         let lang = i18n::current(&app);
         let motion = settings::current(&app).motion;
+        let external_app = app.clone();
         #[cfg_attr(not(debug_assertions), allow(unused_mut))]
         let mut builder = WebviewWindowBuilder::new(
             &app,
@@ -506,10 +517,15 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
         // So the page is in its language and motion mode from the first frame,
         // before it has asked for the settings.
         .initialization_script(format!(
-            "window.__fmessLang = {}; window.__fmessMotion = {};",
+            "window.__fmessLang = {}; window.__fmessMotion = {}; window.__fmessInitialSection = {};",
             serde_json::json!(lang),
-            serde_json::json!(motion)
+            serde_json::json!(motion),
+            serde_json::json!(section),
         ))
+        .on_new_window(move |url, _| {
+            links::open_external(&external_app, &url);
+            NewWindowResponse::Deny
+        })
         .inner_size(820.0, 680.0)
         .min_inner_size(640.0, 540.0)
         .resizable(true)
@@ -563,6 +579,18 @@ pub fn open_settings_window<R: Runtime>(app: &AppHandle<R>) {
 /// The Settings window's title.
 pub fn settings_title(lang: Lang) -> &'static str {
     pick(lang, "Messa Settings", "Cài đặt Messa")
+}
+
+/// JS run when reopening an already-created Settings window (either visible or
+/// resumed from WebView2 `TrySuspend`).
+pub(crate) fn settings_reopen_script(section: Option<&str>) -> String {
+    match section {
+        Some(target) => format!(
+            "window.__messaRefreshSettings?.(); window.__messaFocusSection?.({});",
+            serde_json::json!(target)
+        ),
+        None => "window.__messaRefreshSettings?.();".into(),
+    }
 }
 
 #[cfg(windows)]
@@ -1048,6 +1076,18 @@ mod tests {
                 "expected denied: {denied}"
             );
         }
+    }
+
+    #[test]
+    fn settings_reopen_script_targets_section_when_requested() {
+        assert_eq!(
+            settings_reopen_script(None),
+            "window.__messaRefreshSettings?.();"
+        );
+        assert_eq!(
+            settings_reopen_script(Some("sec-about")),
+            "window.__messaRefreshSettings?.(); window.__messaFocusSection?.(\"sec-about\");"
+        );
     }
 
     #[test]
