@@ -206,7 +206,9 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       --mm-sep: rgba(5, 5, 5, 0.08);
       --mm-hover: rgba(5, 5, 5, 0.05);
       --mm-accent: #4f46e5;
+      --mm-accent-text: #4f46e5;
       --mm-accent-soft: rgba(79, 70, 229, 0.12);
+      --mm-switch-thumb-on: #ffffff;
       --mm-off: #cfd4e0;
       --mm-pill-active: #ffffff;
       --mm-shadow: 0 12px 32px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
@@ -243,7 +245,9 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       --mm-sep: rgba(255, 255, 255, 0.1);
       --mm-hover: rgba(255, 255, 255, 0.08);
       --mm-accent: #6366f1;
+      --mm-accent-text: #818cf8;
       --mm-accent-soft: rgba(99, 102, 241, 0.22);
+      --mm-switch-thumb-on: #ffffff;
       --mm-off: #4e4f50;
       --mm-pill-active: #3a3b3c;
       --mm-shadow: 0 14px 36px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
@@ -316,7 +320,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       border: none;
       border-radius: 4px;
       background: transparent;
-      color: var(--mm-accent);
+      color: var(--mm-accent-text, var(--mm-accent));
       font: inherit;
       font-size: 11.5px;
       font-weight: 600;
@@ -375,11 +379,11 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       font-variant-numeric: tabular-nums;
     }
     .mm-item-sub-accent {
-      color: var(--mm-accent);
+      color: var(--mm-accent-text, var(--mm-accent));
       font-weight: 550;
     }
     .mm-item-sub-update {
-      color: var(--mm-accent);
+      color: var(--mm-accent-text, var(--mm-accent));
       font-weight: 600;
       display: inline-flex;
       align-items: center;
@@ -424,7 +428,10 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
     .mm-item[aria-checked="true"] .mm-switch,
     .mm-dnd-row[data-checked="true"] .mm-switch { background: var(--mm-accent); }
     .mm-item[aria-checked="true"] .mm-switch::after,
-    .mm-dnd-row[data-checked="true"] .mm-switch::after { transform: translateX(14px); }
+    .mm-dnd-row[data-checked="true"] .mm-switch::after {
+      transform: translateX(14px);
+      background: var(--mm-switch-thumb-on, #ffffff);
+    }
     .mm-check-box {
       width: 16px;
       height: 16px;
@@ -433,7 +440,7 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      color: #ffffff;
+      color: var(--mm-switch-thumb-on, #ffffff);
       flex: none;
     }
     .mm-check-box[data-on="1"] {

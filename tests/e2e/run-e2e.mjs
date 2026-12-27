@@ -775,6 +775,51 @@ function buildSpecs(tempRoot) {
         return `default=${s0.initial.badgeStyle}, reload=${s1.afterReload.badgeStyle}, restored=${s1.restored.badgeStyle}`;
       },
     },
+    {
+      name: 'stock-accent',
+      setup() {
+        const stepsPath = path.join(tempRoot, 'stock-accent.steps.json');
+        const steps = [
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'stock-accent-step-settings.js'),
+            ready: 'settings',
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'stock-accent-step-main.js'),
+            ready: 'chats',
+          },
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'stock-accent-step-theme-switch.js'),
+            ready: 'settings',
+          },
+        ];
+        fs.writeFileSync(stepsPath, JSON.stringify(steps, null, 2), 'utf8');
+        return stepsPath;
+      },
+      argsFor(stepsPath) {
+        return [
+          '--steps', stepsPath,
+          '--ready', 'chats',
+          '--delay', '0.5',
+          '--wait', '60',
+          '--window-size', '1200x800',
+        ];
+      },
+      verify(report) {
+        const steps = report.result?.steps;
+        if (!Array.isArray(steps) || steps.length !== 3) {
+          throw new Error(`stock-accent expected 3 steps, got ${steps?.length}`);
+        }
+        const [s0, s1, s2] = steps.map((s) => s.result);
+        if (!s0?.drawerExpanded || !s1?.hasStyle || !s2?.preservedAfterReturn) {
+          throw new Error(`stock-accent failed: ${JSON.stringify({ s0, s1, s2 })}`);
+        }
+        return `hex=${s0.selectedHex}, hosts=${s1.defaultKind}/${s1.customKind}, preserved=${s2.preservedAfterReturn}`;
+      },
+    },
   ];
 }
 

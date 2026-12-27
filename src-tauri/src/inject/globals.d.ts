@@ -15,6 +15,17 @@ export interface FMessDndResume {
   restoreMuteUntil: number;
 }
 
+export interface FMessStockAccentConfig {
+  baseHex?: string | null;
+  tintIntensity?: 'subtle' | 'balanced' | 'vivid' | string | null;
+  bubbleScope?: 'default-chats' | 'all-chats' | 'off' | string | null;
+  applyToMessaMenus?: boolean | null;
+  applyToSettings?: boolean | null;
+  buttonsIconsHex?: string | null;
+  linksHighlightsHex?: string | null;
+  bubblesHex?: string | null;
+}
+
 export interface FMessSettings {
   lang?: string;
   motion?: 'on' | 'off' | null;
@@ -39,6 +50,7 @@ export interface FMessSettings {
   dndResume?: FMessDndResume | null;
   composerFormatting?: boolean;
   composerAutoWrapSymbols?: string[];
+  stockAccent?: FMessStockAccentConfig | null;
 }
 
 export interface FMessListenerLogEntry {

@@ -102,6 +102,31 @@ pub struct Settings {
     pub composer_formatting: bool,
     /// Formatting symbols that auto-wrap highlighted text in the composer.
     pub composer_auto_wrap_symbols: Vec<String>,
+    /// Custom accent color settings for the default Messenger theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock_accent: Option<StockAccentSettings>,
+}
+
+/// Custom accent color configuration for the stock Messenger theme.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StockAccentSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tint_intensity: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bubble_scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub apply_to_messa_menus: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub apply_to_settings: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub buttons_icons_hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub links_highlights_hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bubbles_hex: Option<String>,
 }
 
 /// In CSS pixels. Set by the page (set_pane_widths), not the Settings window.
@@ -200,6 +225,57 @@ fn sanitize_composer_auto_wrap_symbols(symbols: Vec<String>) -> Vec<String> {
         }
     }
     out
+}
+
+fn sanitize_hex_color(raw: Option<String>) -> Option<String> {
+    let trimmed = raw?.trim().to_string();
+    let hex = trimmed.strip_prefix('#').unwrap_or(&trimmed);
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    match hex.len() {
+        3 => {
+            let mut out = String::with_capacity(7);
+            out.push('#');
+            for ch in hex.chars() {
+                let lower = ch.to_ascii_lowercase();
+                out.push(lower);
+                out.push(lower);
+            }
+            Some(out)
+        }
+        6 => Some(format!("#{}", hex.to_ascii_lowercase())),
+        _ => None,
+    }
+}
+
+pub fn sanitize_stock_accent(accent: Option<StockAccentSettings>) -> Option<StockAccentSettings> {
+    let raw = accent?;
+    let cleaned = StockAccentSettings {
+        base_hex: sanitize_hex_color(raw.base_hex),
+        tint_intensity: match raw.tint_intensity.as_deref().map(str::trim) {
+            Some("subtle") => Some("subtle".into()),
+            Some("vivid") => Some("vivid".into()),
+            _ => None,
+        },
+        bubble_scope: match raw.bubble_scope.as_deref().map(str::trim) {
+            Some("all-chats") => Some("all-chats".into()),
+            Some("off") => Some("off".into()),
+            _ => None,
+        },
+        apply_to_messa_menus: match raw.apply_to_messa_menus {
+            Some(false) => Some(false),
+            _ => None,
+        },
+        apply_to_settings: match raw.apply_to_settings {
+            Some(true) => Some(true),
+            _ => None,
+        },
+        buttons_icons_hex: sanitize_hex_color(raw.buttons_icons_hex),
+        links_highlights_hex: sanitize_hex_color(raw.links_highlights_hex),
+        bubbles_hex: sanitize_hex_color(raw.bubbles_hex),
+    };
+    (cleaned != StockAccentSettings::default()).then_some(cleaned)
 }
 
 fn sanitize_quick_toggles(toggles: Option<Vec<String>>) -> Option<Vec<String>> {
@@ -607,6 +683,7 @@ impl Default for Settings {
             dnd_resume: None,
             composer_formatting: true,
             composer_auto_wrap_symbols: default_composer_auto_wrap_symbols(),
+            stock_accent: None,
         }
     }
 }
@@ -713,6 +790,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> Settings {
     settings.dnd_resume = sanitize_dnd_resume(settings.dnd_resume);
     settings.composer_auto_wrap_symbols =
         sanitize_composer_auto_wrap_symbols(settings.composer_auto_wrap_symbols);
+    settings.stock_accent = sanitize_stock_accent(settings.stock_accent);
     app.manage(SettingsState(Mutex::new(Settings::clone(&settings))));
     app.manage(MessengerPrefsState::default());
     settings
@@ -794,6 +872,7 @@ pub fn update_settings<R: Runtime>(
         current.composer_auto_wrap_symbols = sanitize_composer_auto_wrap_symbols(std::mem::take(
             &mut current.composer_auto_wrap_symbols,
         ));
+        current.stock_accent = sanitize_stock_accent(current.stock_accent.take());
         (
             current.messenger_dark_mode,
             current.pane_widths,
@@ -1229,6 +1308,7 @@ pub fn page_settings<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> Str
         "dndResume": settings.dnd_resume,
         "composerFormatting": settings.composer_formatting,
         "composerAutoWrapSymbols": settings.composer_auto_wrap_symbols,
+        "stockAccent": settings.stock_accent,
     })
     .to_string()
 }
@@ -1345,6 +1425,9 @@ fn build_settings_patch_json(
     }
     if next.theme != previous.theme {
         patch.insert("theme".into(), theme_value());
+    }
+    if next.stock_accent != previous.stock_accent {
+        patch.insert("stockAccent".into(), serde_json::json!(next.stock_accent));
     }
     if next.font() != previous.font() {
         patch.insert("font".into(), serde_json::json!(next.font()));
@@ -2143,5 +2226,100 @@ mod tests {
             assert_eq!(decoded.badge_style, style);
             assert!(decoded.badge);
         }
+    }
+
+    #[test]
+    fn stock_accent_sanitization_roundtrip_and_patch() {
+        // Default settings omit stockAccent on serialization.
+        let def = Settings::default();
+        assert_eq!(def.stock_accent, None);
+        let serialized = serde_json::to_value(&def).unwrap();
+        assert!(serialized.get("stockAccent").is_none());
+
+        // Entirely default or invalid StockAccentSettings collapses back to None.
+        let defaults_only = StockAccentSettings {
+            base_hex: Some("not-a-color".into()),
+            tint_intensity: Some("balanced".into()),
+            bubble_scope: Some("default-chats".into()),
+            apply_to_messa_menus: Some(true),
+            apply_to_settings: Some(false),
+            buttons_icons_hex: Some("#123456; body { color: red }".into()),
+            links_highlights_hex: Some("url(javascript:alert(1))".into()),
+            bubbles_hex: Some("".into()),
+        };
+        assert_eq!(sanitize_stock_accent(Some(defaults_only)), None);
+
+        // Valid 3-digit and 6-digit hexes normalize to lowercase #rrggbb; CSS injection rejected.
+        let mixed = StockAccentSettings {
+            base_hex: Some("  #F6A68C ".into()),
+            tint_intensity: Some("vivid".into()),
+            bubble_scope: Some("all-chats".into()),
+            apply_to_messa_menus: Some(false),
+            apply_to_settings: Some(true),
+            buttons_icons_hex: Some("#AbC".into()),
+            links_highlights_hex: Some("0d9488".into()),
+            bubbles_hex: Some("#ff0000 !important".into()),
+        };
+        let cleaned = sanitize_stock_accent(Some(mixed)).expect("valid accent expected");
+        assert_eq!(
+            cleaned,
+            StockAccentSettings {
+                base_hex: Some("#f6a68c".into()),
+                tint_intensity: Some("vivid".into()),
+                bubble_scope: Some("all-chats".into()),
+                apply_to_messa_menus: Some(false),
+                apply_to_settings: Some(true),
+                buttons_icons_hex: Some("#aabbcc".into()),
+                links_highlights_hex: Some("#0d9488".into()),
+                bubbles_hex: None,
+            }
+        );
+
+        // Round-trip serialization preserves camelCase keys and omits None fields.
+        let json = serde_json::to_value(&cleaned).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "baseHex": "#f6a68c",
+                "tintIntensity": "vivid",
+                "bubbleScope": "all-chats",
+                "applyToMessaMenus": false,
+                "applyToSettings": true,
+                "buttonsIconsHex": "#aabbcc",
+                "linksHighlightsHex": "#0d9488"
+            })
+        );
+        let reparsed: StockAccentSettings = serde_json::from_value(json).unwrap();
+        assert_eq!(reparsed, cleaned);
+
+        // Patch JSON emits minimal delta for stockAccent without running theme/font builders.
+        let mut next = def.clone();
+        next.stock_accent = Some(cleaned.clone());
+        let delta = build_settings_patch_json(
+            &def,
+            &next,
+            false,
+            || panic!("theme builder must not run"),
+            || panic!("font builder must not run"),
+        )
+        .expect("stockAccent delta expected");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&delta).unwrap(),
+            serde_json::json!({ "stockAccent": cleaned })
+        );
+
+        // Resetting back to None emits explicit null patch so the page tears down <style id="fmess-accent">.
+        let reset_delta = build_settings_patch_json(
+            &next,
+            &def,
+            false,
+            || panic!("theme builder must not run"),
+            || panic!("font builder must not run"),
+        )
+        .expect("stockAccent reset delta expected");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&reset_delta).unwrap(),
+            serde_json::json!({ "stockAccent": null })
+        );
     }
 }
