@@ -975,8 +975,19 @@ export function installAccent(
       }
     }
     const roots = [...pendingSubtrees].filter((root) => root.isConnected !== false);
+    const rootSet = new Set(roots);
     for (const root of roots) {
-      if (roots.some((other) => other !== root && Boolean(other.contains?.(root)))) continue;
+      let nested = false;
+      for (let parent = root.parentElement; parent; parent = parent.parentElement) {
+        if (rootSet.has(parent)) {
+          nested = true;
+          break;
+        }
+      }
+      if (!nested && !root.parentElement && roots.length > 1) {
+        nested = roots.some((other) => other !== root && Boolean(other.contains?.(root)));
+      }
+      if (nested) continue;
       const rootStyle = root.getAttribute?.('style') || '';
       if (rootStyle.includes('--chat-') || rootStyle.includes('--mwp-')) {
         applyClassification(root as HTMLElement);

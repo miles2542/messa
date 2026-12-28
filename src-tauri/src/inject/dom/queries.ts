@@ -1,4 +1,10 @@
-import { ATTR_LIST_PANE, ATTR_SIDEBAR_COLLAPSED } from '../theme/contract.ts';
+import {
+  ATTR_COMPACT,
+  ATTR_LIST_PANE,
+  ATTR_SIDEBAR_COLLAPSED,
+  ATTR_SIDEBAR_MODE,
+  ATTR_SIDEBAR_PEEK,
+} from '../theme/contract.ts';
 
 export const isVisible = (el: Element | null | undefined): el is Element => {
   if (!el) return false;
@@ -30,11 +36,18 @@ const getWindow = (doc: Document): Window | undefined => {
   return view ?? (typeof window !== 'undefined' ? window : undefined);
 };
 
+const ROOT_VISIBILITY_ATTRS = [
+  ATTR_SIDEBAR_COLLAPSED,
+  ATTR_COMPACT,
+  ATTR_SIDEBAR_MODE,
+  ATTR_SIDEBAR_PEEK,
+];
+
 const findChatGrid = (doc: Document): Element | null => {
   const candidate =
     doc.querySelector?.(`[${ATTR_LIST_PANE}] [role="grid"]`) ??
     doc.querySelector?.('[role="navigation"] [role="grid"]') ??
-    doc.querySelector?.('[role="grid"]') ??
+    doc.querySelector?.('[role="grid"] [role="row"] a[href*="/messages/"]')?.closest?.('[role="grid"]') ??
     null;
   return candidate && typeof candidate.querySelectorAll === 'function' ? candidate : null;
 };
@@ -93,7 +106,7 @@ export const chatLinks = (doc: Document = document): HTMLAnchorElement[] => {
       cache!.dirty = true;
       cache!.visibility = new WeakMap();
     });
-    cache.rootObserver.observe(root, { attributes: true, attributeFilter: [ATTR_SIDEBAR_COLLAPSED] });
+    cache.rootObserver.observe(root, { attributes: true, attributeFilter: ROOT_VISIBILITY_ATTRS });
   }
 
   if (!cache.resizeBound) {
@@ -111,12 +124,12 @@ export const chatLinks = (doc: Document = document): HTMLAnchorElement[] => {
     }
   }
 
-  if (activeGrid !== cache.grid) {
-    cache.gridObserver?.disconnect();
-    cache.grid = activeGrid;
-    cache.dirty = true;
-    cache.visibility = new WeakMap();
-    cache.gridObserver = new ObserverCtor((records) => {
+  const bindGridObserver = (targetGrid: Element): void => {
+    cache!.gridObserver?.disconnect();
+    cache!.grid = targetGrid;
+    cache!.dirty = true;
+    cache!.visibility = new WeakMap();
+    cache!.gridObserver = new ObserverCtor((records) => {
       cache!.dirty = true;
       for (const rec of records) {
         if (rec.type === 'attributes' && rec.target?.nodeType === 1) {
@@ -133,17 +146,21 @@ export const chatLinks = (doc: Document = document): HTMLAnchorElement[] => {
         }
       }
     });
-    cache.gridObserver.observe(activeGrid, {
+    cache!.gridObserver.observe(targetGrid, {
       childList: true,
       subtree: true,
       attributes: true,
       attributeFilter: ['href', 'style', 'hidden', 'aria-hidden'],
     });
+  };
+
+  if (activeGrid !== cache.grid) {
+    bindGridObserver(activeGrid);
   }
 
   if (
     !cache.dirty &&
-    cache.grid.isConnected !== false &&
+    activeGrid.isConnected !== false &&
     cache.collapsed === collapsed &&
     cache.links.every((el) => el.isConnected !== false)
   ) {
@@ -154,9 +171,13 @@ export const chatLinks = (doc: Document = document): HTMLAnchorElement[] => {
     cache.visibility = new WeakMap();
   }
 
-  let raw = [...cache.grid.querySelectorAll<HTMLAnchorElement>('[role="row"] a[href*="/messages/"]')];
+  let raw = [...activeGrid.querySelectorAll<HTMLAnchorElement>('[role="row"] a[href*="/messages/"]')];
   if (raw.length === 0) {
     raw = [...doc.querySelectorAll<HTMLAnchorElement>('[role="grid"] [role="row"] a[href*="/messages/"]')];
+    const discoveredGrid = raw[0]?.closest?.('[role="grid"]') ?? null;
+    if (discoveredGrid && discoveredGrid !== activeGrid && typeof discoveredGrid.querySelectorAll === 'function') {
+      bindGridObserver(discoveredGrid);
+    }
   }
 
   const links = raw.filter((el) => {

@@ -2,7 +2,7 @@
 // `node tests/chat-list-cache.mjs`
 import assert from 'node:assert/strict';
 import { chatLinks, invalidateChatLinksCache } from '../src-tauri/src/inject/dom/queries.ts';
-import { ATTR_LIST_PANE, ATTR_SIDEBAR_COLLAPSED } from '../src-tauri/src/inject/theme/contract.ts';
+import { ATTR_COMPACT, ATTR_LIST_PANE, ATTR_SIDEBAR_COLLAPSED } from '../src-tauri/src/inject/theme/contract.ts';
 
 const results = [];
 function test(name, fn) {
@@ -256,6 +256,34 @@ test('window resize and invalidateChatLinksCache invalidate cached visibility', 
   w.link1.rect = { width: 200, height: 48 };
   invalidateChatLinksCache(w.doc);
   assert.deepEqual(chatLinks(w.doc), [w.link1, w.link2]);
+});
+
+test('compact attribute toggle invalidates cached visibility', () => {
+  const w = makeWorld();
+  assert.equal(chatLinks(w.doc).length, 2);
+
+  w.root.setAttribute(ATTR_COMPACT, 'chat');
+  w.link1.rect = { width: 0, height: 0 };
+  w.link2.rect = { width: 0, height: 0 };
+  const rootObs = w.observers.find((o) => o.target === w.root);
+  assert.ok(rootObs, 'root MutationObserver attached');
+  rootObs.fire([{ type: 'attributes', target: w.root }]);
+
+  assert.equal(chatLinks(w.doc).length, 0);
+});
+
+test('does not latch onto an unrelated non-chat grid before chat grid mounts', () => {
+  const w = makeWorld();
+  w.list.remove();
+  const unrelatedGrid = new FakeEl('div', { role: 'grid' }, [new FakeEl('div', { role: 'row' })]);
+  w.root.append(unrelatedGrid);
+
+  assert.equal(chatLinks(w.doc).length, 0);
+  assert.ok(!w.observers.some((o) => o.target === unrelatedGrid), 'must not observe unrelated grid');
+
+  w.root.append(w.list);
+  assert.equal(chatLinks(w.doc).length, 2);
+  assert.ok(w.observers.some((o) => o.target === w.grid && !o.disconnected), 'binds to real chat grid once mounted');
 });
 
 test('graceful fallback when MutationObserver is unavailable', () => {

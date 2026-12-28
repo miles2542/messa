@@ -1,5 +1,5 @@
 import type { Runtime } from '../runtime.ts';
-import { ATTR_CHAT_ROW, ATTR_LIST_PANE, ATTR_UI, bumpPerfStat } from '../theme/contract.ts';
+import { ATTR_CHAT_ROW, ATTR_LIST_PANE, ATTR_UI, ID_ACCOUNT, bumpPerfStat } from '../theme/contract.ts';
 
 export interface SurfaceSnapshot {
   main: Element | null;
@@ -69,7 +69,8 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
   let observedMain: Element | null = null;
   let observedRow: Element | null = null;
   let observedBody: Element | null = null;
-  let observedParent: Element | null = null;
+  let observedList: Element | null = null;
+  let observedAncestors: Element[] = [];
   let observedListHead: Element | null = null;
   let observingBootSubtree = false;
   let lastSnapshot: SurfaceSnapshot | null = null;
@@ -126,13 +127,25 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
       })
     : null;
 
+  const sameElementList = (a: Element[], b: Element[]): boolean =>
+    a.length === b.length && a.every((el, i) => el === b[i]);
+
   const watchContainers = (main: Element | null, row: Element | null, list: Element | null): void => {
     if (!containerObserver) return;
     const nextRow = row && row !== main ? row : null;
     const nextBody = doc.body ?? null;
-    const nextParent = main && main.parentElement && main.parentElement !== nextBody ? main.parentElement : null;
+    const nextAncestors: Element[] = [];
+    if (main) {
+      for (
+        let anc = main.parentElement;
+        anc && anc !== nextBody && anc !== doc.documentElement && nextAncestors.length < 24;
+        anc = anc.parentElement
+      ) {
+        nextAncestors.push(anc);
+      }
+    }
     const nextListHead =
-      list && !doc.getElementById('fmess-account')
+      list && !doc.getElementById(ID_ACCOUNT)
         ? (list.querySelector(`[${ATTR_UI}="list-header"]`) ?? list.firstElementChild)
         : null;
     const nextBootSubtree = !main;
@@ -140,7 +153,8 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
       main === observedMain &&
       nextRow === observedRow &&
       nextBody === observedBody &&
-      nextParent === observedParent &&
+      list === observedList &&
+      sameElementList(nextAncestors, observedAncestors) &&
       nextListHead === observedListHead &&
       nextBootSubtree === observingBootSubtree
     ) {
@@ -150,7 +164,8 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
     observedMain = main;
     observedRow = nextRow;
     observedBody = nextBody;
-    observedParent = nextParent;
+    observedList = list;
+    observedAncestors = nextAncestors;
     observedListHead = nextListHead;
     observingBootSubtree = nextBootSubtree;
     if (nextBootSubtree) {
@@ -160,8 +175,9 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
     }
     if (main) containerObserver.observe(main, { childList: true });
     if (nextRow) containerObserver.observe(nextRow, { childList: true });
-    if (nextParent) containerObserver.observe(nextParent, { childList: true });
-    if (nextListHead) containerObserver.observe(nextListHead, { childList: true });
+    if (list) containerObserver.observe(list, { childList: true });
+    for (const anc of nextAncestors) containerObserver.observe(anc, { childList: true });
+    if (nextListHead && nextListHead !== list) containerObserver.observe(nextListHead, { childList: true });
     if (nextBody) containerObserver.observe(nextBody, { childList: true });
   };
 
@@ -207,13 +223,30 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
     const hasMenu = sawMenu || Boolean(doc.querySelector('[role="menu"]'));
     deps.onDialogMutation?.();
     lastSnapshot = { main, list, log, details, row };
-    if (main?.isConnected && list?.isConnected) clearBootSettle();
-    else scheduleBootSettle();
     deps.onUpdate(lastSnapshot, { changed, forced, hasMenu, listChanged });
+    const settled = Boolean(
+      main?.isConnected &&
+        list?.isConnected &&
+        list.hasAttribute(ATTR_LIST_PANE) &&
+        list.querySelector(`[${ATTR_UI}="list-header"]`),
+    );
+    if (settled) clearBootSettle();
+    else scheduleBootSettle();
   };
 
   const invalidateRow = (): void => {
     searchedLog = null;
+  };
+
+  const isBootSettled = (): boolean => {
+    const main = lastSnapshot?.main;
+    const list = lastSnapshot?.list;
+    return Boolean(
+      main?.isConnected &&
+        list?.isConnected &&
+        list.hasAttribute(ATTR_LIST_PANE) &&
+        list.querySelector(`[${ATTR_UI}="list-header"]`),
+    );
   };
 
   const scheduleBootSettle = (): void => {
@@ -222,7 +255,7 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
       bootSettleTimer = 0;
       bootSettleTries += 1;
       if (!doc.hidden && deps.onChatsPage()) sync();
-      if (!(lastSnapshot?.main?.isConnected && lastSnapshot?.list?.isConnected) && bootSettleTries < BOOT_SETTLE_MAX_TRIES) {
+      if (!isBootSettled() && bootSettleTries < BOOT_SETTLE_MAX_TRIES) {
         scheduleBootSettle();
       }
     }, BOOT_SETTLE_MS);
