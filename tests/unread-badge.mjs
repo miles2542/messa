@@ -70,14 +70,21 @@ function makeFakeClock(startNow = 20_000) {
 
 const origMO = globalThis.MutationObserver;
 let moObserveCalls = [];
+let moCreated = 0;
+let moDisconnectCalls = 0;
+let lastMO = null;
 globalThis.MutationObserver = class FakeMO {
   constructor(cb) {
     this.cb = cb;
+    moCreated += 1;
+    lastMO = this;
   }
   observe(target, opts) {
     moObserveCalls.push({ target, opts });
   }
-  disconnect() {}
+  disconnect() {
+    moDisconnectCalls += 1;
+  }
 };
 
 try {
@@ -295,6 +302,414 @@ try {
     moObserveCalls.length === 1 && moObserveCalls[0].opts.attributes === undefined && fbUnreadCalls === 1,
     { opts: moObserveCalls[0]?.opts, fbUnreadCalls },
   );
+
+  // 3. ReQL subscribe() throw keeps fallback polling & observer active, then recovers on retry
+  moObserveCalls = [];
+  moDisconnectCalls = 0;
+  lastMO = null;
+  const retryClock = makeFakeClock(20_000);
+  const retryInvoked = [];
+  const retryAttrs = new Map();
+  let retryUserReady = null;
+  let retrySubAttempts = 0;
+  let retrySubscriber = null;
+  let retryDomUnread = 1;
+  let retryReqlUnread = 3;
+  let retryQueryCount = 0;
+  const retryGrid = { closest: () => retryGrid };
+  const retryAnchor = { closest: () => retryGrid };
+
+  installUnreadBadge(
+    {
+      win: {
+        require(name) {
+          if (name === 'ReQL') {
+            return {
+              fromTableDescending: () => ({ take: () => ({}) }),
+              fromTableAscending: () => ({
+                subscribe: (cb) => {
+                  retrySubAttempts += 1;
+                  if (retrySubAttempts === 1) throw new Error('subscribe failed');
+                  retrySubscriber = cb;
+                  return () => {};
+                },
+              }),
+              toArrayAsync: async () => {
+                retryQueryCount += 1;
+                return [
+                  {
+                    threadKey: 10n,
+                    folderName: 'inbox',
+                    threadType: 1,
+                    isHidden: false,
+                    isUnread: true,
+                    muteExpireTimeMs: 0n,
+                  },
+                ].concat(
+                  Array.from({ length: Math.max(0, retryReqlUnread - 1) }, (_, i) => ({
+                    threadKey: BigInt(11 + i),
+                    folderName: 'inbox',
+                    threadType: 1,
+                    isHidden: false,
+                    isUnread: true,
+                    muteExpireTimeMs: 0n,
+                  })),
+                );
+              },
+            };
+          }
+          if (name === 'LSDatabaseSingleton') {
+            return { LSDatabaseSingleton: Promise.resolve({ tables: { threads: { index: () => ({}) } } }) };
+          }
+          if (name === 'MWPIsThreadUnread') return { isThreadUnreadForViewer: (c) => Boolean(c.isUnread) };
+          if (name === 'LSMessagingThreadTypeUtil') {
+            return {
+              isMessengerOrE2EEInbox: () => true,
+              isOpenOrArmadilloFnFThread: () => true,
+              isArmadilloSecure: () => false,
+            };
+          }
+          return {};
+        },
+      },
+      doc: {
+        hidden: false,
+        documentElement: {
+          setAttribute: (k, v) => retryAttrs.set(k, v),
+          removeAttribute: (k) => retryAttrs.delete(k),
+        },
+        hasFocus: () => true,
+        addEventListener() {},
+        querySelector: () => retryAnchor,
+        querySelectorAll: () => [],
+      },
+      perf: { now: () => retryClock.now },
+      setTimeout: retryClock.setTimeoutFn,
+      clearTimeout: retryClock.clearTimeoutFn,
+      setInterval: retryClock.setIntervalFn,
+      clearInterval: retryClock.clearIntervalFn,
+      loadModules: async () => {},
+      onCurrentUserReady: (cb) => {
+        retryUserReady = cb;
+        return () => {};
+      },
+      serverNow: () => serverNowMs,
+      invoke: async (cmd, args) => {
+        retryInvoked.push({ cmd, args });
+      },
+    },
+    {
+      activity: { isIdle: () => true },
+      onChatsPage: () => true,
+      getLastScrollAt: () => 0,
+      unreadChats: async () => Array.from({ length: retryDomUnread }, () => ({})),
+    },
+  );
+
+  retryUserReady('100', 'Test');
+  await retryClock.advance(2_100);
+  check(
+    'subscribe() throw keeps fallback poll and observer active',
+    retrySubAttempts === 1 &&
+      retryClock.intervals.size === 1 &&
+      moObserveCalls.length === 1 &&
+      retryInvoked.at(-1)?.args?.count === 1 &&
+      retryAttrs.get('data-fmess-unread') === '1',
+    {
+      retrySubAttempts,
+      intervals: retryClock.intervals.size,
+      observers: moObserveCalls.length,
+      invoked: retryInvoked,
+      attr: retryAttrs.get('data-fmess-unread'),
+    },
+  );
+
+  // Trigger a DOM mutation while still in fallback mode
+  const retryMO = lastMO;
+  retryDomUnread = 2;
+  retryMO.cb();
+  await retryClock.advance(2_100);
+  check(
+    'fallback observer still updates unread count after subscribe() throw',
+    retryInvoked.at(-1)?.args?.count === 2 && retryAttrs.get('data-fmess-unread') === '2',
+    { invoked: retryInvoked, attr: retryAttrs.get('data-fmess-unread') },
+  );
+
+  // Advance past the 15s retry window so ReQL retries and recovers
+  const disconnectsBeforeRecovery = moDisconnectCalls;
+  await retryClock.advance(14_000);
+  check(
+    'ReQL recovers after earlier subscribe() throw and clears fallback',
+    retrySubAttempts === 2 &&
+      retryClock.intervals.size === 0 &&
+      moDisconnectCalls > disconnectsBeforeRecovery &&
+      retryQueryCount === 1 &&
+      retryInvoked.at(-1)?.args?.count === 3,
+    {
+      retrySubAttempts,
+      intervals: retryClock.intervals.size,
+      disconnectsBeforeRecovery,
+      moDisconnectCalls,
+      retryQueryCount,
+      invoked: retryInvoked,
+    },
+  );
+
+  retryReqlUnread = 5;
+  retrySubscriber();
+  await retryClock.advance(1_200);
+  check(
+    'recovered ReQL subscription handles subsequent updates',
+    retryQueryCount === 2 && retryInvoked.at(-1)?.args?.count === 5,
+    { retryQueryCount, invoked: retryInvoked },
+  );
+
+  // 4. Invalid subscribe() return values (undefined / rejected promise) leave fallback active
+  for (const [label, makeReturn] of [
+    ['undefined', () => undefined],
+    ['rejected promise', () => Promise.reject(new Error('async subscribe failure'))],
+  ]) {
+    const invClock = makeFakeClock(20_000);
+    const invInvoked = [];
+    let invUserReady = null;
+    installUnreadBadge(
+      {
+        win: {
+          require(name) {
+            if (name === 'ReQL') {
+              return {
+                fromTableDescending: () => ({ take: () => ({}) }),
+                fromTableAscending: () => ({ subscribe: makeReturn }),
+                toArrayAsync: async () => [],
+              };
+            }
+            if (name === 'LSDatabaseSingleton') {
+              return { LSDatabaseSingleton: Promise.resolve({ tables: { threads: { index: () => ({}) } } }) };
+            }
+            if (name === 'MWPIsThreadUnread') return { isThreadUnreadForViewer: () => false };
+            if (name === 'LSMessagingThreadTypeUtil') {
+              return {
+                isMessengerOrE2EEInbox: () => true,
+                isOpenOrArmadilloFnFThread: () => true,
+                isArmadilloSecure: () => false,
+              };
+            }
+            return {};
+          },
+        },
+        doc: {
+          hidden: false,
+          documentElement: { setAttribute() {}, removeAttribute() {} },
+          hasFocus: () => true,
+          addEventListener() {},
+          querySelector: () => fakeAnchor,
+          querySelectorAll: () => [],
+        },
+        perf: { now: () => invClock.now },
+        setTimeout: invClock.setTimeoutFn,
+        clearTimeout: invClock.clearTimeoutFn,
+        setInterval: invClock.setIntervalFn,
+        clearInterval: invClock.clearIntervalFn,
+        loadModules: async () => {},
+        onCurrentUserReady: (cb) => {
+          invUserReady = cb;
+          return () => {};
+        },
+        serverNow: () => serverNowMs,
+        invoke: async (cmd, args) => {
+          invInvoked.push({ cmd, args });
+        },
+      },
+      {
+        activity: { isIdle: () => true },
+        onChatsPage: () => true,
+        getLastScrollAt: () => 0,
+        unreadChats: async () => [{}],
+      },
+    );
+    invUserReady('100', 'Test');
+    await invClock.advance(2_100);
+    check(
+      `invalid subscribe() handle (${label}) keeps fallback active`,
+      invClock.intervals.size === 1 && invInvoked.at(-1)?.args?.count === 1,
+      { intervals: invClock.intervals.size, invInvoked },
+    );
+  }
+
+  // 5. Object-form unsubscribe handle ({ unsubscribe }) is accepted
+  const objClock = makeFakeClock(20_000);
+  let objUserReady = null;
+  const objInvoked = [];
+  installUnreadBadge(
+    {
+      win: {
+        require(name) {
+          if (name === 'ReQL') {
+            return {
+              fromTableDescending: () => ({ take: () => ({}) }),
+              fromTableAscending: () => ({ subscribe: () => ({ unsubscribe() {} }) }),
+              toArrayAsync: async () => [
+                {
+                  threadKey: 20n,
+                  folderName: 'inbox',
+                  threadType: 1,
+                  isHidden: false,
+                  isUnread: true,
+                  muteExpireTimeMs: 0n,
+                },
+              ],
+            };
+          }
+          if (name === 'LSDatabaseSingleton') {
+            return { LSDatabaseSingleton: Promise.resolve({ tables: { threads: { index: () => ({}) } } }) };
+          }
+          if (name === 'MWPIsThreadUnread') return { isThreadUnreadForViewer: (c) => Boolean(c.isUnread) };
+          if (name === 'LSMessagingThreadTypeUtil') {
+            return {
+              isMessengerOrE2EEInbox: () => true,
+              isOpenOrArmadilloFnFThread: () => true,
+              isArmadilloSecure: () => false,
+            };
+          }
+          return {};
+        },
+      },
+      doc: {
+        hidden: false,
+        documentElement: { setAttribute() {}, removeAttribute() {} },
+        hasFocus: () => true,
+        addEventListener() {},
+        querySelector: () => null,
+      },
+      perf: { now: () => objClock.now },
+      setTimeout: objClock.setTimeoutFn,
+      clearTimeout: objClock.clearTimeoutFn,
+      setInterval: objClock.setIntervalFn,
+      clearInterval: objClock.clearIntervalFn,
+      loadModules: async () => {},
+      onCurrentUserReady: (cb) => {
+        objUserReady = cb;
+        return () => {};
+      },
+      serverNow: () => serverNowMs,
+      invoke: async (cmd, args) => {
+        objInvoked.push({ cmd, args });
+      },
+    },
+    {
+      activity: { isIdle: () => true },
+      onChatsPage: () => true,
+      getLastScrollAt: () => 0,
+      unreadChats: async () => {
+        throw new Error('DOM fallback must not run for { unsubscribe } handle');
+      },
+    },
+  );
+  objUserReady('100', 'Test');
+  await objClock.advance(100);
+  check(
+    'object unsubscribe handle clears fallback and updates badge',
+    objClock.intervals.size === 0 && objInvoked.at(-1)?.args?.count === 1,
+    { intervals: objClock.intervals.size, objInvoked },
+  );
+
+  // 6. Popup windows (opener or __fmessIsPopup) do not poll, subscribe, or invoke set_unread_count
+  for (const [label, popupFlags] of [
+    ['win.opener', { opener: {} }],
+    ['__fmessIsPopup without opener', { opener: null, __fmessIsPopup: true }],
+  ]) {
+    moCreated = 0;
+    moObserveCalls = [];
+    const popClock = makeFakeClock(20_000);
+    const popInvoked = [];
+    const popAttrs = new Map();
+    let popLoadCalls = 0;
+    let popSubCalls = 0;
+    let popUserReadyCalls = 0;
+    let popUserReady = null;
+    installUnreadBadge(
+      {
+        win: {
+          ...popupFlags,
+          require(name) {
+            if (name === 'ReQL') {
+              return {
+                fromTableDescending: () => ({ take: () => ({}) }),
+                fromTableAscending: () => ({
+                  subscribe: () => {
+                    popSubCalls += 1;
+                    return () => {};
+                  },
+                }),
+                toArrayAsync: async () => [],
+              };
+            }
+            if (name === 'LSDatabaseSingleton') {
+              return { LSDatabaseSingleton: Promise.resolve({ tables: { threads: { index: () => ({}) } } }) };
+            }
+            return {};
+          },
+        },
+        doc: {
+          hidden: false,
+          documentElement: {
+            setAttribute: (k, v) => popAttrs.set(k, v),
+            removeAttribute: (k) => popAttrs.delete(k),
+          },
+          hasFocus: () => true,
+          addEventListener() {},
+          querySelector: () => fakeAnchor,
+          querySelectorAll: () => [],
+        },
+        perf: { now: () => popClock.now },
+        setTimeout: popClock.setTimeoutFn,
+        clearTimeout: popClock.clearTimeoutFn,
+        setInterval: popClock.setIntervalFn,
+        clearInterval: popClock.clearIntervalFn,
+        loadModules: async () => {
+          popLoadCalls += 1;
+        },
+        onCurrentUserReady: (cb) => {
+          popUserReadyCalls += 1;
+          popUserReady = cb;
+          return () => {};
+        },
+        serverNow: () => serverNowMs,
+        invoke: async (cmd, args) => {
+          popInvoked.push({ cmd, args });
+        },
+      },
+      {
+        activity: { isIdle: () => true },
+        onChatsPage: () => true,
+        getLastScrollAt: () => 0,
+        unreadChats: async () => [{}],
+      },
+    );
+    if (popUserReady) popUserReady('100', 'Test');
+    await popClock.advance(20_000);
+    check(
+      `popup guard (${label}) skips polling, ReQL subscribe, and set_unread_count`,
+      popClock.intervals.size === 0 &&
+        popUserReadyCalls === 0 &&
+        popLoadCalls === 0 &&
+        popSubCalls === 0 &&
+        popInvoked.length === 0 &&
+        moCreated === 0 &&
+        moObserveCalls.length === 0 &&
+        popAttrs.size === 0,
+      {
+        intervals: popClock.intervals.size,
+        popUserReadyCalls,
+        popLoadCalls,
+        popSubCalls,
+        popInvoked,
+        moCreated,
+        observers: moObserveCalls.length,
+        attrs: popAttrs.size,
+      },
+    );
+  }
 } finally {
   globalThis.MutationObserver = origMO;
 }
