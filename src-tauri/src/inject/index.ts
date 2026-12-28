@@ -5,7 +5,7 @@ import { createMarker } from './dom/marks.ts';
 import { chatLinks, isVisible } from './dom/queries.ts';
 import { createSurfaceTracker } from './dom/surfaces.ts';
 import { installAccount, type QuickSettingKey } from './facebook/account.ts';
-import { installFacebookModules, type MessageNotificationMeta } from './facebook/modules.ts';
+import { installFacebookModules } from './facebook/modules.ts';
 import { createSoundController, installMessengerPrefs } from './facebook/prefs.ts';
 import {
   computeOverdueResumeMuteMs,
@@ -16,6 +16,11 @@ import {
 } from './facebook/quick-toggles.ts';
 import { installAccent } from './features/accent.ts';
 import { installActionToast } from './features/action-toast.ts';
+import {
+  installChatNews,
+  type ComposeNotificationFn,
+  type DescribeMessageFn,
+} from './features/chat-news.ts';
 import { hasBlockingOverlay, installComposerFocus } from './features/composer-focus.ts';
 import {
   applyComposerFormat,
@@ -50,7 +55,7 @@ import { installUnreadBadge } from './features/unread-badge.ts';
 import { createViewer } from './features/viewer.ts';
 import { installLayout } from './features/layout.ts';
 import type { FMessSettings } from './globals.ts';
-import { createRuntime, int64 } from './runtime.ts';
+import { createRuntime } from './runtime.ts';
 import { installTheme } from './theme/apply.ts';
 import { ATTR_LIST_PANE, ATTR_UI, ID_PINNED_FALLBACK_MENU } from './theme/contract.ts';
 import { installThemeHooks } from './theme/hooks.ts';
@@ -111,7 +116,16 @@ function boot(): void {
   let onRecover: (reason: string) => void = () => {};
   let isMuted: () => boolean = () => false;
   let getSoundsOn: () => boolean | undefined = () => undefined;
-  let isOldNews: (db: unknown, message: unknown) => Promise<boolean> = async () => false;
+  const pendingDesktop: Array<[ComposeNotificationFn, DescribeMessageFn | null]> = [];
+  let onDesktopNotificationsModule: (compose: ComposeNotificationFn, describe: DescribeMessageFn | null) => void = (
+    compose,
+    describe,
+  ) => {
+    pendingDesktop.push([compose, describe]);
+  };
+  let letMessengerTell: (message: unknown) => Promise<boolean> = async () => true;
+  let noteSender: (db: unknown, message: unknown) => Promise<void> = async () => {};
+  let onChatNewsRouteChange: () => void = () => {};
   let clearOpenChatNotifications: () => void = () => {};
   let onListReady: () => void = () => {};
   let onRouteChange: () => void = () => {};
@@ -131,8 +145,6 @@ function boot(): void {
   let viewerTick: () => void = () => {};
   let viewerToggle: (open: boolean) => void = () => {};
 
-  const pageMessages = new Map<string, MessageNotificationMeta>();
-
   const soundController = createSoundController({
     navigatorObj: rt.nav,
     setTimeoutFn: (fn, ms) => rt.setTimeout(fn, ms),
@@ -148,9 +160,9 @@ function boot(): void {
     showPinnedChats,
     wrapSoundPlayer: (exports) => soundController.wrapSoundPlayer(exports),
     onRecover: (reason) => onRecover(reason),
-    isOldNews: (db, message) => isOldNews(db, message),
-    pageMessages,
-    int64,
+    onDesktopNotificationsModule: (compose, describe) => onDesktopNotificationsModule(compose, describe),
+    letMessengerTell: (message) => letMessengerTell(message),
+    noteSender: (db, message) => noteSender(db, message),
     wrapPinnedThreadListFactory: (factory) => wrapPinnedFactory(factory),
     wrapExternalLinkUtil: (exports) => wrapExternalLinkUtil(exports),
     wrapOembedIframeContainer: (exports) => wrapOembedIframeContainer(exports),
@@ -216,6 +228,7 @@ function boot(): void {
     onSidebarRouteChange();
     onLinkPreviewsRouteChange();
     onAccentRouteChange();
+    onChatNewsRouteChange();
   };
 
   // 8. Context menus, selection/spellcheck/double-click reply & E2EE link previews
@@ -431,13 +444,25 @@ function boot(): void {
   });
   hideShortcutBadges = shortcutHints.hideBadges;
 
-  // 12. Notifications & fallback notifier
+  // 12. Notifications & single-source chat-news engine
   const notifications = installNotifications(rt, {
+    settings,
     isMuted: prefs.isMuted,
     shouldRing: soundController.shouldRing,
-    pageMessages,
+    getLastSound: soundController.getLastSound,
   });
-  isOldNews = notifications.isOldNews;
+  const chatNews = installChatNews(rt, {
+    isMuted: prefs.isMuted,
+    onChatsPage: routes.onChatsPage,
+    notifications,
+  });
+  for (const [compose, describe] of pendingDesktop.splice(0)) {
+    chatNews.onDesktopNotificationsModule(compose, describe);
+  }
+  onDesktopNotificationsModule = chatNews.onDesktopNotificationsModule;
+  letMessengerTell = chatNews.letMessengerTell;
+  noteSender = chatNews.noteSender;
+  onChatNewsRouteChange = chatNews.onRouteChange;
   getUnreadLinks = (links) => notifications.unreadChats(links);
 
   // 13. Taskbar unread badge
@@ -446,7 +471,6 @@ function boot(): void {
     onChatsPage: routes.onChatsPage,
     getLastScrollAt: scrollbars.getLastScrollAt,
     unreadChats: notifications.unreadChats,
-    notifyNewestChat: notifications.notifyNewestChat,
   });
 
   // 14. Read-ahead preloading
@@ -553,6 +577,7 @@ function boot(): void {
   const reply = installNotificationReply(rt, {
     shown: notifications.shown,
     createNotification: notifications.createNotification,
+    openThread: notifications.openThread,
   });
   clearOpenChatNotifications = reply.clearOpenChatNotifications;
 
@@ -588,6 +613,7 @@ function boot(): void {
       } catch {}
     }
     if ('blockTyping' in next) privacy.setBlockTyping(Boolean(next.blockTyping));
+    if ('notifications' in next) notifications.setNotificationsEnabled(next.notifications !== false);
     if ('lang' in next) {
       rt.setLocale(next.lang);
       sidebar.syncUi();

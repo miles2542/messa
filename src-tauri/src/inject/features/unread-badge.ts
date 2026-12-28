@@ -14,7 +14,6 @@ export interface UnreadBadgeDeps {
   onChatsPage: () => boolean;
   getLastScrollAt: () => number;
   unreadChats: (rows: HTMLAnchorElement[]) => Promise<UnreadChatList>;
-  notifyNewestChat: () => Promise<void>;
 }
 
 export function installUnreadBadge(rt: Runtime, deps: UnreadBadgeDeps): void {
@@ -23,7 +22,6 @@ export function installUnreadBadge(rt: Runtime, deps: UnreadBadgeDeps): void {
   let watchedList: Element | null = null;
   let listChanged = true;
   let counting = false;
-  let fallbackTimer: ReturnType<typeof rt.setTimeout> | 0 = 0;
 
   let reqlActive = false;
   let reqlUnsupported = false;
@@ -40,17 +38,10 @@ export function installUnreadBadge(rt: Runtime, deps: UnreadBadgeDeps): void {
 
   const applyCount = (count: number): void => {
     if (count === lastUnread) return;
-    const rose = lastUnread >= 0 && count > lastUnread && perf.now() > 10000;
     lastUnread = count;
     if (count) doc.documentElement.setAttribute(ATTR_UNREAD, String(count));
     else doc.documentElement.removeAttribute(ATTR_UNREAD);
     rt.invoke('set_unread_count', { count }).catch(() => {});
-    if (rose && !doc.hasFocus()) {
-      rt.clearTimeout(fallbackTimer);
-      fallbackTimer = rt.setTimeout(() => {
-        deps.notifyNewestChat();
-      }, 1500);
-    }
   };
 
   const runReqlCount = async (): Promise<void> => {

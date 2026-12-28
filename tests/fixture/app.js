@@ -489,9 +489,21 @@
   };
 
   const threadSubscribers = new Set();
-  function notifyThreads() {
-    for (const cb of [...threadSubscribers]) cb();
+  const messageSubscribers = new Set();
+  function notifyThreads(row = null, operation = 'put') {
+    for (const cb of [...threadSubscribers]) {
+      try {
+        cb([], row ? { operation, value: { ...row } } : {});
+      } catch {}
+    }
     scheduleRender();
+  }
+  function notifyMessages(row, operation = 'add') {
+    for (const cb of [...messageSubscribers]) {
+      try {
+        cb([], { operation, value: { ...row } });
+      } catch {}
+    }
   }
 
   function makeTable(rows, desc = false) {
@@ -537,11 +549,58 @@
   }
 
   const threadsTable = makeTable(threadRows, false);
+  const lsMessageRows = [];
+  const lsReactionRows = [];
+  const lsAttachmentRows = [];
   const contactsRows = new Map([
-    ['300001', { id: I64.of_string('300001'), name: 'Alice Synced' }],
-    ['300002', { id: I64.of_string('300002'), name: 'Bob Local' }],
-    ['300003', { id: I64.of_string('300003'), name: 'Carol Unread' }],
+    ['300001', { id: I64.of_string('300001'), name: 'Alice Synced', blockedByViewerStatus: I64.zero }],
+    ['300002', { id: I64.of_string('300002'), name: 'Bob Local', blockedByViewerStatus: I64.zero }],
+    ['300003', { id: I64.of_string('300003'), name: 'Carol Unread', blockedByViewerStatus: I64.zero }],
+    ['300004', { id: I64.of_string('300004'), name: 'Dave Regular', blockedByViewerStatus: I64.zero }],
+    ['300005', { id: I64.of_string('300005'), name: 'Eve Regular', blockedByViewerStatus: I64.zero }],
   ]);
+  const participantsRows = new Map([
+    ['200001:300001', { threadKey: I64.of_string('200001'), contactId: I64.of_string('300001'), nickname: null }],
+    ['200002:300002', { threadKey: I64.of_string('200002'), contactId: I64.of_string('300002'), nickname: null }],
+    ['200003:300003', { threadKey: I64.of_string('200003'), contactId: I64.of_string('300003'), nickname: null }],
+    ['200004:300004', { threadKey: I64.of_string('200004'), contactId: I64.of_string('300004'), nickname: null }],
+    ['200005:300005', { threadKey: I64.of_string('200005'), contactId: I64.of_string('300005'), nickname: null }],
+  ]);
+
+  function makeMessagesQuery(desc) {
+    const build = (sourceRows) => ({
+      take(n) {
+        return build(() => sourceRows().slice(0, n));
+      },
+      getKeyRange(threadKey, timestampMs, messageId) {
+        const tStr = threadKey !== undefined ? I64.to_string(threadKey) : null;
+        const tsStr = timestampMs !== undefined ? I64.to_string(timestampMs) : null;
+        const idStr = messageId !== undefined ? String(messageId) : null;
+        return build(() =>
+          sourceRows().filter((r) => {
+            if (tStr !== null && I64.to_string(r.threadKey) !== tStr) return false;
+            if (tsStr !== null && I64.to_string(r.timestampMs) !== tsStr) return false;
+            if (idStr !== null && String(r.messageId) !== idStr) return false;
+            return true;
+          }),
+        );
+      },
+      subscribe(cb) {
+        messageSubscribers.add(cb);
+        return () => messageSubscribers.delete(cb);
+      },
+      _rows: sourceRows,
+    });
+    return build(() => {
+      const copy = [...lsMessageRows];
+      copy.sort((a, b) => {
+        const diff = toBigInt(a.primarySortKey ?? a.timestampMs) - toBigInt(b.primarySortKey ?? b.timestampMs);
+        const cmp = diff < 0n ? -1 : diff > 0n ? 1 : 0;
+        return desc ? -cmp : cmp;
+      });
+      return copy;
+    });
+  }
 
   let globalMuteUntil = I64.zero;
   let soundsOnPref = true;
@@ -551,6 +610,33 @@
       threads: {
         index: () => threadsTable.index(),
         _makeQuery: threadsTable._makeQuery,
+      },
+      messages: {
+        _makeQuery: (desc) => makeMessagesQuery(desc),
+      },
+      reactions: {
+        _makeQuery: () => ({
+          getKeyRange: (threadKey) => {
+            const tStr = I64.to_string(threadKey);
+            return { _rows: () => lsReactionRows.filter((r) => I64.to_string(r.threadKey) === tStr) };
+          },
+          _rows: () => [...lsReactionRows],
+        }),
+      },
+      attachments: {
+        _makeQuery: () => ({
+          getKeyRange: (threadKey, messageId) => {
+            const tStr = I64.to_string(threadKey);
+            const idStr = messageId !== undefined ? String(messageId) : null;
+            return {
+              _rows: () =>
+                lsAttachmentRows.filter(
+                  (r) => I64.to_string(r.threadKey) === tStr && (idStr === null || String(r.messageId) === idStr),
+                ),
+            };
+          },
+          _rows: () => [...lsAttachmentRows],
+        }),
       },
       contacts: {
         _makeQuery: () => ({
@@ -564,7 +650,12 @@
       },
       participants: {
         _makeQuery: () => ({
-          getKeyRange: () => ({ _rows: () => [] }),
+          getKeyRange: (threadKey, contactId) => ({
+            _rows: () => {
+              const row = participantsRows.get(`${I64.to_string(threadKey)}:${I64.to_string(contactId)}`);
+              return row ? [row] : [];
+            },
+          }),
         }),
       },
       notification_settings: {
@@ -679,14 +770,28 @@
   });
 
   window.__d('MWDesktopNotifications', [], (_g, _r, _rd, _rl, _m, exports) => {
-    exports.triggerLocalNotification = (_db, message) => {
+    exports.getNotificationBody = (message, attachments) => {
+      const text = typeof message?.text === 'string' ? message.text.replace(/^vault:/, '') : '';
+      return text || (attachments?.length ? 'Sent a photo.' : undefined);
+    };
+    exports.triggerLocalNotification = async (_db, message) => {
       fixtureState.notificationsFired += 1;
-      new window.Notification(message?.title || 'Synthetic Message', {
-        body: message?.body || 'Hello from fixture',
+      const contact = message?.senderId ? contactsRows.get(I64.to_string(message.senderId)) : null;
+      const title = message?.title || contact?.name || 'Synthetic Message';
+      const body =
+        message?.body ||
+        (typeof message?.text === 'string' ? message.text.replace(/^vault:/, '') : '') ||
+        'Hello from fixture';
+      new window.Notification(title, {
+        body,
         tag: message?.messageId || String(Date.now()),
         silent: Boolean(message?.silent),
       });
     };
+  });
+
+  window.__d('ReStoreVaulting', [], (_g, _r, _rd, _rl, _m, exports) => {
+    exports.maybeUnvault = (text) => (typeof text === 'string' ? text.replace(/^vault:/, '') : text);
   });
 
   const darkModeContext = createContext({
@@ -805,11 +910,13 @@
   });
 
   window.__d('MWPIsThreadUnread', [], (_g, _r, _rd, _rl, _m, exports) => {
-    exports.isThreadUnreadForViewer = (chat) => Boolean(chat?.isUnread);
+    exports.isThreadUnreadForViewer = (chat) =>
+      Boolean(chat?.isUnread) || toBigInt(chat?.lastActivityTimestampMs) > toBigInt(chat?.lastReadWatermarkTimestampMs);
   });
 
   window.__d('LSMessagingThreadTypeUtil', [], (_g, _r, _rd, _rl, _m, exports) => {
     exports.isGroup = (t) => t === 2;
+    exports.isArmadilloSecure = (t) => t === 15;
   });
 
   const ThreadKeyContext = createContext(null);
@@ -1874,9 +1981,104 @@
       return true;
     },
     triggerNotification({ title = 'Alice Synced', body = 'Synthetic ping', tag = `fx-${Date.now()}`, silent = false } = {}) {
-      const desktop = requireModule('MWDesktopNotifications');
-      desktop.triggerLocalNotification(db, { title, body, messageId: tag, silent, threadKey: I64.of_string('200001'), timestampMs: fromBigInt(BigInt(Date.now())) });
+      fixtureState.notificationsFired += 1;
+      new window.Notification(title, { body, tag, silent: Boolean(silent) });
       return { tag, notificationsFired: fixtureState.notificationsFired };
+    },
+    chatNews: {
+      setFocused(focused) {
+        document.hasFocus = () => Boolean(focused);
+      },
+      muteThread(threadId, muteExpireTimeMs) {
+        const row = threadRows.find((t) => I64.to_string(t.threadKey) === String(threadId));
+        if (!row) return false;
+        row.muteExpireTimeMs = muteExpireTimeMs < 0 ? I64.neg_one : fromBigInt(BigInt(muteExpireTimeMs));
+        notifyThreads(row, 'put');
+        return true;
+      },
+      readThread(threadId, at = Date.now()) {
+        const row = threadRows.find((t) => I64.to_string(t.threadKey) === String(threadId));
+        if (!row) return false;
+        row.lastReadWatermarkTimestampMs = fromBigInt(BigInt(at));
+        row.isUnread = false;
+        notifyThreads(row, 'put');
+        return true;
+      },
+      pushMessage({
+        threadId = '200001',
+        senderId,
+        messageId = `mid.fx.${Date.now()}.${Math.random().toString(36).slice(2, 6)}`,
+        text = 'Hello',
+        at = Date.now(),
+        encrypted = false,
+        isAdminMessage = false,
+        displayedContentTypes = 1,
+        mentionTypes = null,
+        attachments = [],
+        updateThread = true,
+        triggerMessenger = false,
+      } = {}) {
+        const row = threadRows.find((t) => I64.to_string(t.threadKey) === String(threadId));
+        const sender = String(senderId ?? (row ? I64.to_string(row.snippetSenderContactId) : '300001'));
+        const tsMs = encrypted ? Math.floor(at / 1000) * 1000 : at;
+        const msg = {
+          threadKey: I64.of_string(String(threadId)),
+          timestampMs: fromBigInt(BigInt(tsMs)),
+          primarySortKey: fromBigInt(BigInt(at)),
+          messageId: String(messageId),
+          senderId: I64.of_string(sender),
+          text,
+          displayedContentTypes: fromBigInt(BigInt(displayedContentTypes)),
+          isAdminMessage: Boolean(isAdminMessage),
+          mentionTypes,
+        };
+        for (const att of attachments) {
+          lsAttachmentRows.push({
+            threadKey: msg.threadKey,
+            messageId: msg.messageId,
+            attachmentFbid: att.attachmentFbid ?? String(lsAttachmentRows.length + 1),
+            xmaDataclass: att.xmaDataclass,
+          });
+        }
+        const existingIdx = lsMessageRows.findIndex((m) => m.messageId === msg.messageId);
+        if (existingIdx < 0) lsMessageRows.push(msg);
+        else lsMessageRows[existingIdx] = msg;
+        notifyMessages(msg, existingIdx < 0 ? 'add' : 'put');
+        if (triggerMessenger) {
+          const desktop = requireModule('MWDesktopNotifications');
+          void desktop.triggerLocalNotification(db, msg, {});
+        }
+        if (updateThread && row) {
+          row.lastActivityTimestampMs = fromBigInt(BigInt(at));
+          row.snippetSenderContactId = I64.of_string(sender);
+          row.snippet = text;
+          row.isUnread = sender !== accountId;
+          notifyThreads(row, 'put');
+        }
+        return { messageId: msg.messageId, at };
+      },
+      pushReaction({
+        threadId = '200004',
+        senderId = '300004',
+        snippet = 'vault:Reacted ❤ to your message',
+        at = Date.now(),
+        messageId = `mid.rx.${Date.now()}`,
+      } = {}) {
+        const row = threadRows.find((t) => I64.to_string(t.threadKey) === String(threadId));
+        if (!row) return null;
+        lsReactionRows.push({
+          threadKey: I64.of_string(String(threadId)),
+          messageId,
+          actorId: I64.of_string(String(senderId)),
+          reactionCreationTimestampMs: fromBigInt(BigInt(at)),
+        });
+        row.lastActivityTimestampMs = fromBigInt(BigInt(at));
+        row.snippetSenderContactId = I64.of_string(String(senderId));
+        row.snippet = snippet;
+        row.isUnread = true;
+        notifyThreads(row, 'put');
+        return { threadId: String(threadId), key: `${threadId}:${Math.floor(at / 1000)}` };
+      },
     },
     triggerErrorScreen(name = 'SyntheticLoadError') {
       fixtureState.errorScreenCalls += 1;
