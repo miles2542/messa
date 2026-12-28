@@ -20,6 +20,7 @@
 use std::{
     collections::HashMap,
     fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::SystemTime,
@@ -41,6 +42,8 @@ pub(crate) const BUILT_IN: &[(&str, &str)] = &[
     ("teams", include_str!("../themes/teams.css")),
 ];
 const MAX_SIZE: usize = 2 * 1024 * 1024;
+const HEADER_CHUNK_SIZE: usize = 4096;
+const UTF8_BOM: &[u8; 3] = b"\xef\xbb\xbf";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FileStamp {
@@ -164,7 +167,7 @@ pub fn list_themes<R: Runtime>(app: AppHandle<R>) -> Vec<ThemeInfo> {
                 return None;
             }
             let id = path.file_stem()?.to_str()?.to_string();
-            let css = fs::read_to_string(&path).ok()?;
+            let css = read_theme_header(&path).ok()?;
             Some(ThemeInfo {
                 name: header(&css, "name").unwrap_or_else(|| id.clone()),
                 id,
@@ -388,9 +391,131 @@ fn is_data(url: &str) -> bool {
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
 }
 
+fn read_theme_header(path: &Path) -> io::Result<String> {
+    let file = fs::File::open(path)?;
+    read_header_prefix(file, MAX_SIZE)
+}
+
+/// Reads only the opening `/* ... */` comment (bounded by `max_bytes`),
+/// stopping as soon as the comment closes or the file clearly has none.
+fn read_header_prefix<R: Read>(mut reader: R, max_bytes: usize) -> io::Result<String> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; HEADER_CHUNK_SIZE];
+    let mut bom_checked = false;
+    let mut pos = 0usize;
+    let mut comment_start: Option<usize> = None;
+    let mut search_from = 0usize;
+
+    loop {
+        let remaining = max_bytes.saturating_sub(buf.len());
+        let to_read = remaining.min(HEADER_CHUNK_SIZE);
+        let n = if to_read > 0 {
+            match reader.read(&mut chunk[..to_read]) {
+                Ok(n) => n,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err),
+            }
+        } else {
+            0
+        };
+        if n > 0 {
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        let eof = to_read > 0 && n == 0;
+        let hit_limit = buf.len() >= max_bytes;
+
+        if comment_start.is_none() {
+            if !bom_checked {
+                if buf.len() >= UTF8_BOM.len() {
+                    bom_checked = true;
+                    if buf.starts_with(UTF8_BOM) {
+                        pos = UTF8_BOM.len();
+                    }
+                } else if eof || hit_limit {
+                    bom_checked = true;
+                } else {
+                    continue;
+                }
+            }
+
+            let mut need_more = false;
+            while pos < buf.len() {
+                let tail = &buf[pos..];
+                let (valid, utf8_err) = match std::str::from_utf8(tail) {
+                    Ok(s) => (s, None),
+                    Err(err) => {
+                        let prefix = std::str::from_utf8(&tail[..err.valid_up_to()])
+                            .expect("valid UTF-8 prefix from Utf8Error");
+                        (prefix, Some(err))
+                    }
+                };
+                if let Some((rel, _)) = valid.char_indices().find(|(_, c)| !c.is_whitespace()) {
+                    pos += rel;
+                    let rest = &buf[pos..];
+                    if rest.starts_with(b"/*") {
+                        comment_start = Some(pos);
+                        search_from = pos + 2;
+                        break;
+                    }
+                    if rest == b"/" && !eof && !hit_limit {
+                        need_more = true;
+                        break;
+                    }
+                    if let Some(err) = utf8_err.filter(|e| e.error_len().is_some()) {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, err));
+                    }
+                    return Ok(String::new());
+                }
+                if let Some(err) = utf8_err {
+                    if err.error_len().is_some() || eof || hit_limit {
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, err));
+                    }
+                    pos += err.valid_up_to();
+                    need_more = true;
+                    break;
+                }
+                pos = buf.len();
+            }
+
+            if comment_start.is_none() {
+                if eof || hit_limit || (!need_more && buf.is_empty()) {
+                    return Ok(String::new());
+                }
+                continue;
+            }
+        }
+
+        let start = comment_start.expect("comment_start set");
+        if let Some(rel) = buf[search_from..].windows(2).position(|w| w == b"*/") {
+            let end = search_from + rel + 2;
+            let s = std::str::from_utf8(&buf[start..end])
+                .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+            return Ok(s.to_owned());
+        }
+        if eof || hit_limit {
+            let slice = &buf[start..];
+            return match std::str::from_utf8(slice) {
+                Ok(s) => Ok(s.to_owned()),
+                Err(err) if hit_limit && err.error_len().is_none() => {
+                    let prefix = std::str::from_utf8(&slice[..err.valid_up_to()])
+                        .expect("valid UTF-8 prefix from Utf8Error");
+                    Ok(prefix.to_owned())
+                }
+                Err(err) => Err(io::Error::new(io::ErrorKind::InvalidData, err)),
+            };
+        }
+        search_from = buf.len().saturating_sub(1).max(start + 2);
+    }
+}
+
 /// A value from the theme's opening comment ("name: Zalo").
 fn header(css: &str, key: &str) -> Option<String> {
-    let comment = css.trim_start().strip_prefix("/*")?.split("*/").next()?;
+    let comment = css
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .strip_prefix("/*")?
+        .split("*/")
+        .next()?;
     comment.lines().find_map(|line| {
         let (name, value) = line.trim().split_once(':')?;
         name.trim()
@@ -555,5 +680,169 @@ mod tests {
         assert_eq!(load_custom_theme_with_cache(&cache, &path), None);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    struct CountingReader<'a> {
+        inner: &'a [u8],
+        pos: usize,
+        bytes_read: usize,
+        reads: usize,
+        max_read: Option<usize>,
+    }
+
+    impl<'a> CountingReader<'a> {
+        fn new(inner: &'a [u8]) -> Self {
+            Self {
+                inner,
+                pos: 0,
+                bytes_read: 0,
+                reads: 0,
+                max_read: None,
+            }
+        }
+
+        fn with_max_read(inner: &'a [u8], max_read: usize) -> Self {
+            Self {
+                max_read: Some(max_read),
+                ..Self::new(inner)
+            }
+        }
+    }
+
+    impl Read for CountingReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let cap = self
+                .max_read
+                .map_or(buf.len(), |limit| buf.len().min(limit));
+            let available = &self.inner[self.pos..];
+            let n = available.len().min(cap);
+            buf[..n].copy_from_slice(&available[..n]);
+            self.pos += n;
+            self.bytes_read += n;
+            if n > 0 {
+                self.reads += 1;
+            }
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn streams_only_opening_header_for_large_theme() {
+        let header_block = "/* fMess theme\n   name: Large Theme\n   mode: light\n   preview: #112233 #445566 #778899 #aabbcc #ddeeff\n*/\n";
+        let mut css = String::with_capacity(1024 * 1024 + 256);
+        css.push_str(header_block);
+        while css.len() < 1024 * 1024 {
+            css.push_str("body { color: #123456; background: #abcdef; }\n");
+        }
+
+        let mut reader = CountingReader::new(css.as_bytes());
+        let streamed = read_header_prefix(&mut reader, MAX_SIZE).unwrap();
+
+        assert_eq!(reader.bytes_read, HEADER_CHUNK_SIZE);
+        assert_eq!(reader.reads, 1);
+        assert_eq!(header(&streamed, "name"), header(&css, "name"));
+        assert_eq!(header(&streamed, "mode"), header(&css, "mode"));
+        assert_eq!(preview(&streamed), preview(&css));
+    }
+
+    #[test]
+    fn streams_header_with_split_comment_delimiters_and_utf8() {
+        // Closing `*/` straddles byte 4095/4096.
+        let prefix = "/* fMess theme\n   name: Tiếng Việt\n   note: ";
+        let pad_len = HEADER_CHUNK_SIZE - 1 - prefix.len();
+        let mut css = String::from(prefix);
+        css.push_str(&"x".repeat(pad_len));
+        assert_eq!(css.len(), HEADER_CHUNK_SIZE - 1);
+        css.push_str("*/\n");
+        css.push_str(&"a{}\n".repeat(10_000));
+
+        let mut reader = CountingReader::new(css.as_bytes());
+        let streamed = read_header_prefix(&mut reader, MAX_SIZE).unwrap();
+        assert_eq!(reader.bytes_read, HEADER_CHUNK_SIZE * 2);
+        assert_eq!(header(&streamed, "name").as_deref(), Some("Tiếng Việt"));
+
+        // Opening `/*` straddles byte 4095/4096 after leading whitespace.
+        let mut split_open = " ".repeat(HEADER_CHUNK_SIZE - 1);
+        split_open.push_str("/* fMess theme\n   name: Split Open\n*/\n");
+        split_open.push_str(&"body {}\n".repeat(10_000));
+        let mut reader = CountingReader::new(split_open.as_bytes());
+        let streamed = read_header_prefix(&mut reader, MAX_SIZE).unwrap();
+        assert_eq!(reader.bytes_read, HEADER_CHUNK_SIZE * 2);
+        assert_eq!(header(&streamed, "name").as_deref(), Some("Split Open"));
+
+        // Multi-byte UTF-8 character straddling a chunk boundary inside the comment.
+        let mut utf8_split = String::from("/* fMess theme\n   name: Chủ đề 🎨\n   ");
+        let needed = HEADER_CHUNK_SIZE - 1 - utf8_split.len();
+        utf8_split.push_str(&"y".repeat(needed));
+        utf8_split.push_str("ế*/\nbody {}");
+        let mut reader = CountingReader::new(utf8_split.as_bytes());
+        let streamed = read_header_prefix(&mut reader, MAX_SIZE).unwrap();
+        assert_eq!(header(&streamed, "name").as_deref(), Some("Chủ đề 🎨"));
+
+        // Multi-byte Unicode whitespace split across short reads before `/*`.
+        let nbsp_css = "\u{00a0}  /* fMess theme\n   name: NBSP\n*/\nbody {}";
+        let mut reader = CountingReader::with_max_read(nbsp_css.as_bytes(), 1);
+        let streamed = read_header_prefix(&mut reader, MAX_SIZE).unwrap();
+        assert_eq!(header(&streamed, "name").as_deref(), Some("NBSP"));
+    }
+
+    #[test]
+    fn handles_bom_missing_header_unclosed_comment_and_invalid_utf8() {
+        // BOM + leading whitespace before `/*`.
+        let bom_css = "\u{feff}\n  \t /* fMess theme\n   name: BOM Theme\n*/\nbody {}";
+        let mut reader = CountingReader::new(bom_css.as_bytes());
+        let streamed = read_header_prefix(&mut reader, MAX_SIZE).unwrap();
+        assert_eq!(header(&streamed, "name").as_deref(), Some("BOM Theme"));
+        assert_eq!(header(bom_css, "name").as_deref(), Some("BOM Theme"));
+
+        // Large file with no opening comment stops after the first chunk.
+        let mut no_header = String::with_capacity(512 * 1024);
+        while no_header.len() < 512 * 1024 {
+            no_header.push_str("body { color: red; }\n");
+        }
+        let mut reader = CountingReader::new(no_header.as_bytes());
+        let streamed = read_header_prefix(&mut reader, MAX_SIZE).unwrap();
+        assert!(streamed.is_empty());
+        assert_eq!(reader.bytes_read, HEADER_CHUNK_SIZE);
+
+        // `/*/` is not a closed empty comment.
+        let mut slash_star_slash = CountingReader::new(b"/*/");
+        let streamed = read_header_prefix(&mut slash_star_slash, MAX_SIZE).unwrap();
+        assert_eq!(streamed, "/*/");
+        assert_eq!(header(&streamed, "name"), None);
+
+        // Unclosed comment respects max_bytes.
+        let mut unclosed = String::from("/* fMess theme\n   name: Unclosed\n");
+        unclosed.push_str(&"z".repeat(1024));
+        let mut reader = CountingReader::new(unclosed.as_bytes());
+        let streamed = read_header_prefix(&mut reader, 64).unwrap();
+        assert_eq!(reader.bytes_read, 64);
+        assert_eq!(header(&streamed, "name").as_deref(), Some("Unclosed"));
+
+        // Invalid UTF-8 inside opening comment fails cleanly.
+        let bad_utf8 = b"/* fMess theme\n   name: \xff\xfe\n*/\nbody {}";
+        let mut reader = CountingReader::new(bad_utf8);
+        assert_eq!(
+            read_header_prefix(&mut reader, MAX_SIZE)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+
+        // Incomplete multi-byte UTF-8 at chunk boundary after non-comment CSS still returns empty.
+        let mut split_body = "a".repeat(HEADER_CHUNK_SIZE - 1);
+        split_body.push_str("é\nbody {}");
+        let mut reader = CountingReader::new(split_body.as_bytes());
+        assert_eq!(read_header_prefix(&mut reader, MAX_SIZE).unwrap(), "");
+        assert_eq!(reader.bytes_read, HEADER_CHUNK_SIZE);
+
+        // Valid header followed by invalid UTF-8 later in the file is read cleanly without scanning the tail.
+        let mut mixed = b"/* fMess theme\n   name: Mixed\n*/\n".to_vec();
+        mixed.resize(HEADER_CHUNK_SIZE * 2, b' ');
+        mixed.extend_from_slice(b"\xff\xfe");
+        let mut reader = CountingReader::new(&mixed);
+        let streamed = read_header_prefix(&mut reader, MAX_SIZE).unwrap();
+        assert_eq!(reader.bytes_read, HEADER_CHUNK_SIZE);
+        assert_eq!(header(&streamed, "name").as_deref(), Some("Mixed"));
     }
 }
