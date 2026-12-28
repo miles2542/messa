@@ -810,6 +810,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       if (!isCollapsed() || mode !== 'peek') return;
       const target = event.target instanceof Element ? event.target : null;
       const inList = Boolean(target?.closest(`[${ATTR_LIST_PANE}]`) || target?.closest(`#${ID_SIDEBAR_HOTZONE}`));
+      if (!inList && !peeking && !peekLeaveTimer) return;
       const inMenu = Boolean(
         target?.closest(`[role="menu"]:not(#${ID_ACCOUNT_MENU}), #${ID_ACCOUNT_MENU}[data-open="1"], #${ID_PINNED_FALLBACK_MENU}`),
       );

@@ -204,10 +204,7 @@ export function installReadAhead(rt: Runtime, settings: FMessSettings, deps: Rea
     if (cached && cached.activity === activity && ts - cached.at < WARM.secureAgainMs) return;
     if (!(await ReQL.firstAsync(ReQL.fromTableAscending(db.tables.mi_act_mapping_table).getKeyRange(chat.threadKey)))) return;
     const { preloadSecureMessages } = win.require?.('MAWPreloadSecureMessages');
-    await Promise.race([
-      preloadSecureMessages(db, chat.threadKey, messageCount, chat.authorityLevel),
-      rt.pause(15000),
-    ]);
+    await rt.within(preloadSecureMessages(db, chat.threadKey, messageCount, chat.authorityLevel), 15000);
     warmedSecureAt.set(key, { at: now(), activity });
     if (pauseAfter) await rt.pause(WARM.secureGapMs);
   };

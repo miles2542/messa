@@ -12,16 +12,17 @@ function makeFakeClock(startNow = 0) {
   let nowMs = startNow;
   let nextId = 1;
   const timers = new Map();
+  const cleared = [];
   const intervals = new Map();
   const idleCallbacks = [];
 
   const setTimeoutFn = (fn, ms = 0) => {
     const id = nextId++;
-    timers.set(id, { at: nowMs + Math.max(0, ms), fn });
+    timers.set(id, { at: nowMs + Math.max(0, ms), ms: Math.max(0, ms), fn });
     return id;
   };
   const clearTimeoutFn = (id) => {
-    timers.delete(id);
+    if (timers.delete(id)) cleared.push(id);
   };
   const setIntervalFn = (fn, ms = 0) => {
     const id = nextId++;
@@ -72,6 +73,7 @@ function makeFakeClock(startNow = 0) {
       nowMs = v;
     },
     timers,
+    cleared,
     intervals,
     idleCallbacks,
     setTimeoutFn,
@@ -191,7 +193,7 @@ function makeFakeDoc() {
 }
 
 // --- Read-ahead tests ---
-function makeReadAheadWorld(chats, { onBeforePreload } = {}) {
+function makeReadAheadWorld(chats, { onBeforePreload, preloadImpl } = {}) {
   const clock = makeFakeClock(20_000);
   let wallNow = 1_700_000_000_000;
   const doc = makeFakeDoc();
@@ -262,6 +264,7 @@ function makeReadAheadWorld(chats, { onBeforePreload } = {}) {
             const id = String(threadKey);
             preloadCalls.push(id);
             onBeforePreload?.(id);
+            if (preloadImpl) return preloadImpl(id);
           },
         };
       }
@@ -281,6 +284,29 @@ function makeReadAheadWorld(chats, { onBeforePreload } = {}) {
     clearInterval: clock.clearIntervalFn,
     loadModules: async () => {},
     pause: (ms) => new Promise((resolve) => clock.setTimeoutFn(resolve, ms)),
+    within: (promise, ms) =>
+      new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = clock.setTimeoutFn(() => {
+          if (settled) return;
+          settled = true;
+          resolve(null);
+        }, ms);
+        promise.then(
+          (value) => {
+            if (settled) return;
+            settled = true;
+            clock.clearTimeoutFn(timer);
+            resolve(value);
+          },
+          (err) => {
+            if (settled) return;
+            settled = true;
+            clock.clearTimeoutFn(timer);
+            reject(err);
+          },
+        );
+      }),
   };
 
   const activity = {
@@ -395,6 +421,76 @@ function makeReadAheadWorld(chats, { onBeforePreload } = {}) {
   w.win.dispatchEvent(new Event('blur'));
   await w.clock.advance(2_500);
   check('secure chat re-warms after 10 min cooldown', w.preloadCalls.length === 3, w.preloadCalls);
+}
+
+// 4. warmSecureChat clears 15 s timeout on early resolve/reject and settles cleanly at 15 s
+{
+  // 4a. Early resolve clears the 15 s timer immediately
+  const wResolve = makeReadAheadWorld([
+    { threadKey: 401n, folderName: 'inbox', threadType: 15, authorityLevel: 80n, lastActivityTimestampMs: 1000n },
+  ]);
+  const clearedBefore = wResolve.clock.cleared.length;
+  wResolve.handle.onListReady();
+  await wResolve.clock.advance(15_250);
+  const lingering15sResolve = [...wResolve.clock.timers.values()].filter((t) => t.ms === 15_000).length;
+  check(
+    'warmSecureChat clears 15 s timer immediately on resolve',
+    wResolve.preloadCalls.length === 1 && lingering15sResolve === 0 && wResolve.clock.cleared.length === clearedBefore + 1,
+    { preloadCalls: wResolve.preloadCalls, lingering15sResolve, clearedDelta: wResolve.clock.cleared.length - clearedBefore },
+  );
+
+  // 4b. Early reject clears the 15 s timer immediately
+  const wReject = makeReadAheadWorld(
+    [{ threadKey: 402n, folderName: 'inbox', threadType: 15, authorityLevel: 80n, lastActivityTimestampMs: 1000n }],
+    { preloadImpl: () => Promise.reject(new Error('preload boom')) },
+  );
+  const clearedBeforeReject = wReject.clock.cleared.length;
+  wReject.handle.onListReady();
+  await wReject.clock.advance(15_100);
+  const lingering15sReject = [...wReject.clock.timers.values()].filter((t) => t.ms === 15_000).length;
+  check(
+    'warmSecureChat clears 15 s timer immediately on reject',
+    wReject.preloadCalls.length === 1 && lingering15sReject === 0 && wReject.clock.cleared.length === clearedBeforeReject + 1,
+    { preloadCalls: wReject.preloadCalls, lingering15sReject, clearedDelta: wReject.clock.cleared.length - clearedBeforeReject },
+  );
+
+  // 4c. Hanging preload times out cleanly at 15 s with zero unhandled rejections on late settle
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  let rejectLate;
+  const wHang = makeReadAheadWorld(
+    [
+      { threadKey: 403n, folderName: 'inbox', threadType: 15, authorityLevel: 80n, lastActivityTimestampMs: 1000n },
+      { threadKey: 404n, folderName: 'inbox', threadType: 15, authorityLevel: 80n, lastActivityTimestampMs: 900n },
+    ],
+    {
+      preloadImpl: (id) =>
+        id === '403'
+          ? new Promise((_res, rej) => {
+              rejectLate = rej;
+            })
+          : Promise.resolve(),
+    },
+  );
+  try {
+    wHang.handle.onListReady();
+    await wHang.clock.advance(15_000);
+    // Still waiting on 403 at t=15_000
+    await wHang.clock.advance(14_500);
+    check('hanging preload has not timed out before 15 s', wHang.preloadCalls.join(',') === '403', wHang.preloadCalls);
+    await wHang.clock.advance(1_000);
+    check(
+      'hanging preload settles at 15 s and proceeds to next chat',
+      wHang.preloadCalls.join(',') === '403,404',
+      wHang.preloadCalls,
+    );
+    rejectLate(new Error('late preload error'));
+    await new Promise((r) => setTimeout(r, 20));
+    check('late rejection after 15 s timeout causes zero unhandledRejection', unhandled.length === 0, unhandled);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
 }
 
 console.log(results.join('\n'));
