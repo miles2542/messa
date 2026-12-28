@@ -41,6 +41,7 @@ export interface ShortcutsDeps {
 const SEARCH_ICON_PREFIX = 'M7.5 1a6.5 6.5 0 1 0 3.835 1';
 const MUTE_BELL_UNMUTED_PREFIX = 'M2.5 6a5.5';
 const MUTE_BELL_MUTED_PREFIX = 'M2.5 6c0-.322';
+const BARE_FUNCTION_KEY_RE = /^F([1-9]|1[0-2])$/;
 
 export function isSearchCardVisible(doc: Document): boolean {
   const card = doc.querySelector<HTMLElement>(`[${ATTR_UI}="search-card"]`);
@@ -598,11 +599,34 @@ export function installShortcuts(rt: Runtime, deps: ShortcutsDeps): ShortcutsHan
         return;
       }
 
-      const inComposer = Boolean(deps.isComposerFocused?.());
+      // Skip composer/viewer DOM reads for keys that cannot match any bindable
+      // shortcut (Ctrl/Alt chords or bare F1-F12) or Markdown auto-wrap trigger.
+      const couldBeShortcut =
+        !event.metaKey &&
+        (event.ctrlKey || event.altKey || (!event.shiftKey && BARE_FUNCTION_KEY_RE.test(event.code || '')));
+      const maybeAutoWrapKey =
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        (event.key === '`' || event.key === '*' || event.key === '_' || event.key === '~');
+      if (!couldBeShortcut && !maybeAutoWrapKey) return;
+
       const composerFormattingEnabled = deps.isComposerFormattingEnabled ? deps.isComposerFormattingEnabled() : true;
-      const actionId = store.resolveAction(event, { inComposer, composerFormattingEnabled });
+      const isAutoWrapTrigger = maybeAutoWrapKey && composerFormattingEnabled;
+      if (!couldBeShortcut && !isAutoWrapTrigger) return;
+
+      let actionId: ShortcutActionId | null = null;
+      if (couldBeShortcut) {
+        const globalAction = store.resolveAction(event, { inComposer: false, composerFormattingEnabled });
+        const composerAction = composerFormattingEnabled
+          ? store.resolveAction(event, { inComposer: true, composerFormattingEnabled: true })
+          : globalAction;
+        actionId =
+          composerAction === globalAction ? globalAction : deps.isComposerFocused?.() ? composerAction : globalAction;
+      }
+
       if (!actionId) {
-        if (deps.onChatsPage() && !deps.isViewerOpen() && inComposer && composerFormattingEnabled) {
+        if (isAutoWrapTrigger && deps.onChatsPage() && !deps.isViewerOpen() && deps.isComposerFocused?.()) {
           if (deps.onComposerKeyDown?.(event)) {
             event.preventDefault();
             event.stopPropagation();
