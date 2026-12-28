@@ -359,6 +359,24 @@ function buildSpecs(tempRoot) {
       },
     },
     {
+      name: 'settings-lazy-dropdowns',
+      args: [
+        '--window', 'settings',
+        '--probe', path.join(SPECS_DIR, 'settings-lazy-dropdowns.js'),
+        '--ready', 'settings',
+        '--delay', '0',
+        '--wait', '45',
+        '--window-size', '900x700',
+      ],
+      verify(report) {
+        const r = report.result;
+        if (!r?.ok || r.closedOptCountAfterLoad !== 0 || !(r.nativeFontCount > 5)) {
+          throw new Error(`settings-lazy-dropdowns failed: ${JSON.stringify(r)}`);
+        }
+        return `closedOpts=0, fonts=${r.nativeFontCount}, open1=${r.firstOpenMs}ms, open2=${r.secondOpenMs}ms, i18n="${r.enAutoLabel}"->"${r.viAutoLabel}"`;
+      },
+    },
+    {
       name: 'scroll-lock-and-titlebar',
       args: [
         '--probe', path.join(SPECS_DIR, 'scroll-lock-and-titlebar.js'),

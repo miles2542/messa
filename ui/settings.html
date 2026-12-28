@@ -734,6 +734,8 @@
     cursor: pointer;
     box-shadow: none;
     transition: background-color 90ms var(--ease-out);
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 20px;
   }
   .dd-opt:active { transform: none; }
   .dd-opt.focused { background: var(--surface-hover); }
@@ -2516,7 +2518,7 @@
       if (!englishPlaceholders.has(el)) englishPlaceholders.set(el, el.getAttribute('placeholder'));
       el.setAttribute('placeholder', words[el.dataset.i18nPlaceholder] ?? englishPlaceholders.get(el));
     }
-    syncAllDropdowns();
+    syncAllDropdowns(true);
     syncSegmented();
     renderUpdateBanner();
     if (typeof renderAccent === 'function') renderAccent();
@@ -2525,13 +2527,18 @@
   /* Custom dropdown manager backed by hidden native <select> elements */
   const CHECK_SVG = '<svg class="dd-check" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6.5 4.8 9 10 3"/></svg>';
   const CHEVRON_SVG = '<svg class="dd-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.5 4.5 3.5 3.5 3.5-3.5"/></svg>';
+  const checkTpl = document.createElement('template');
+  checkTpl.innerHTML = CHECK_SVG;
+  const CHECK_ICON = checkTpl.content.firstElementChild;
   const dropdowns = [];
+  const dropdownBySelect = new Map();
   let openDropdown = null;
 
   function closeOpenDropdown(returnFocus = false) {
     if (!openDropdown) return;
     const dd = openDropdown;
     openDropdown = null;
+    dd.onClose();
     dd.wrap.classList.remove('open');
     dd.trigger.setAttribute('aria-expanded', 'false');
     dd.menu.classList.remove('open');
@@ -2571,32 +2578,102 @@
 
     let focusedIdx = -1;
     let optButtons = [];
+    let menuBuilt = false;
+    let menuDirty = true;
+    let builtSignature = null;
+    let typeahead = '';
+    let typeaheadTimer = null;
 
-    const setFocusIdx = (idx) => {
+    const resetTypeahead = () => {
+      typeahead = '';
+      if (typeaheadTimer) {
+        clearTimeout(typeaheadTimer);
+        typeaheadTimer = null;
+      }
+    };
+
+    const setFocusIdx = (idx, dir = 1) => {
       if (!optButtons.length) return;
-      focusedIdx = ((idx % optButtons.length) + optButtons.length) % optButtons.length;
-      optButtons.forEach((btn, i) => btn.classList.toggle('focused', i === focusedIdx));
+      const len = optButtons.length;
+      let next = ((idx % len) + len) % len;
+      for (let i = 0; i < len; i += 1) {
+        if (!optButtons[next].disabled) break;
+        next = (((next + dir) % len) + len) % len;
+      }
+      if (optButtons[next].disabled) return;
+      if (focusedIdx >= 0 && optButtons[focusedIdx]) {
+        optButtons[focusedIdx].classList.remove('focused');
+      }
+      focusedIdx = next;
+      optButtons[focusedIdx].classList.add('focused');
       optButtons[focusedIdx].scrollIntoView({ block: 'nearest' });
     };
 
-    const sync = () => {
-      trigger.disabled = Boolean(select.disabled);
+    const syncTrigger = () => {
+      const nextDisabled = Boolean(select.disabled);
+      if (trigger.disabled !== nextDisabled) trigger.disabled = nextDisabled;
       const selectedOpt = select.options[select.selectedIndex];
-      triggerLabel.textContent = selectedOpt ? selectedOpt.textContent : '';
-      if (select.id === 'font' && select.style.fontFamily) {
-        triggerLabel.style.fontFamily = select.style.fontFamily;
-      } else {
-        triggerLabel.style.fontFamily = '';
+      const nextLabel = selectedOpt ? selectedOpt.textContent : '';
+      if (triggerLabel.textContent !== nextLabel) triggerLabel.textContent = nextLabel;
+      const nextFont = select.id === 'font' && select.style.fontFamily ? select.style.fontFamily : '';
+      if (triggerLabel.style.fontFamily !== nextFont) triggerLabel.style.fontFamily = nextFont;
+    };
+
+    const getStructureSig = () => {
+      let sig = `${lang}\0`;
+      for (const node of select.childNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.tagName === 'OPTGROUP') {
+          sig += `G\x01${node.label}\0`;
+          for (const opt of node.children) {
+            if (opt.hidden) continue;
+            sig += `O\x01${opt.value}\x01${opt.textContent}\x01${opt.disabled ? 1 : 0}\x01${opt.style.fontFamily}\0`;
+          }
+        } else if (node.tagName === 'OPTION' && !node.hidden) {
+          sig += `O\x01${node.value}\x01${node.textContent}\x01${node.disabled ? 1 : 0}\x01${node.style.fontFamily}\0`;
+        }
       }
-      menu.replaceChildren();
-      optButtons = [];
+      return sig;
+    };
+
+    const syncSelection = () => {
+      const currentVal = select.value;
+      for (const btn of optButtons) {
+        const want = String((btn.dataset.value ?? '') === currentVal);
+        if (btn.getAttribute('aria-selected') !== want) {
+          btn.setAttribute('aria-selected', want);
+        }
+      }
+    };
+
+    const rebuildMenu = (precomputedSig = null) => {
+      const prevFocusedValue = focusedIdx >= 0 && optButtons[focusedIdx] ? optButtons[focusedIdx].dataset.value : null;
+      const frag = document.createDocumentFragment();
+      const nextButtons = [];
+      const currentVal = select.value;
+      const addOpt = (opt) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'dd-opt';
+        btn.setAttribute('role', 'option');
+        btn.dataset.value = opt.value;
+        btn.setAttribute('aria-selected', String(opt.value === currentVal));
+        if (opt.disabled) btn.disabled = true;
+        const span = document.createElement('span');
+        span.className = 'dd-opt-text';
+        span.textContent = opt.textContent;
+        if (opt.style.fontFamily) span.style.fontFamily = opt.style.fontFamily;
+        btn.append(span, CHECK_ICON.cloneNode(true));
+        nextButtons.push(btn);
+        frag.append(btn);
+      };
       for (const node of select.childNodes) {
         if (node.nodeType !== 1) continue;
         if (node.tagName === 'OPTGROUP') {
           const gl = document.createElement('div');
           gl.className = 'dd-group-label';
           gl.textContent = node.label;
-          menu.append(gl);
+          frag.append(gl);
           for (const opt of node.children) {
             if (opt.hidden) continue;
             addOpt(opt);
@@ -2605,33 +2682,55 @@
           addOpt(node);
         }
       }
+      menu.replaceChildren(frag);
+      optButtons = nextButtons;
+      focusedIdx = -1;
+      builtSignature = precomputedSig ?? getStructureSig();
+      menuBuilt = true;
+      menuDirty = false;
+      if (openDropdown === dd) {
+        let nextIdx = prevFocusedValue != null
+          ? optButtons.findIndex((b) => !b.disabled && b.dataset.value === prevFocusedValue)
+          : -1;
+        if (nextIdx < 0) nextIdx = optButtons.findIndex((b) => !b.disabled && b.getAttribute('aria-selected') === 'true');
+        if (nextIdx < 0) nextIdx = optButtons.findIndex((b) => !b.disabled);
+        if (nextIdx >= 0) setFocusIdx(nextIdx, 1);
+      }
     };
 
-    const addOpt = (opt) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'dd-opt';
-      btn.setAttribute('role', 'option');
-      const isSelected = opt.value === select.value;
-      btn.setAttribute('aria-selected', String(isSelected));
-      const span = document.createElement('span');
-      span.className = 'dd-opt-text';
-      span.textContent = opt.textContent;
-      if (opt.style.fontFamily) span.style.fontFamily = opt.style.fontFamily;
-      btn.append(span);
-      btn.insertAdjacentHTML('beforeend', CHECK_SVG);
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (select.value !== opt.value) {
-          select.value = opt.value;
-          select.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-        sync();
-        closeOpenDropdown(true);
-      });
-      optButtons.push(btn);
-      menu.append(btn);
+    const ensureMenuFresh = () => {
+      if (!menuBuilt || menuDirty) {
+        rebuildMenu();
+        return;
+      }
+      const sig = getStructureSig();
+      if (sig !== builtSignature) {
+        rebuildMenu(sig);
+        return;
+      }
+      syncSelection();
     };
+
+    const sync = (dirty = false) => {
+      if (dirty) menuDirty = true;
+      syncTrigger();
+      if (openDropdown === dd) {
+        ensureMenuFresh();
+      }
+    };
+
+    menu.addEventListener('click', (e) => {
+      const btn = e.target.closest('.dd-opt');
+      if (!btn || !menu.contains(btn) || btn.disabled) return;
+      e.stopPropagation();
+      const value = btn.dataset.value ?? '';
+      if (select.value !== value) {
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      closeOpenDropdown(true);
+      syncTrigger();
+    });
 
     const open = () => {
       if (select.disabled) return;
@@ -2640,14 +2739,16 @@
         return;
       }
       closeOpenDropdown(false);
-      sync();
+      syncTrigger();
+      ensureMenuFresh();
       openDropdown = dd;
       wrap.classList.add('open');
       trigger.setAttribute('aria-expanded', 'true');
       positionMenu(dd);
       menu.classList.add('open');
-      const selIdx = optButtons.findIndex((b) => b.getAttribute('aria-selected') === 'true');
-      setFocusIdx(selIdx >= 0 ? selIdx : 0);
+      let selIdx = optButtons.findIndex((b) => !b.disabled && b.getAttribute('aria-selected') === 'true');
+      if (selIdx < 0) selIdx = optButtons.findIndex((b) => !b.disabled);
+      if (selIdx >= 0) setFocusIdx(selIdx, 1);
     };
 
     trigger.addEventListener('click', (e) => {
@@ -2662,27 +2763,56 @@
         }
         return;
       }
-      if (e.key === 'ArrowDown') { e.preventDefault(); setFocusIdx(focusedIdx + 1); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); setFocusIdx(focusedIdx - 1); }
-      else if (e.key === 'Home') { e.preventDefault(); setFocusIdx(0); }
-      else if (e.key === 'End') { e.preventDefault(); setFocusIdx(optButtons.length - 1); }
+      if (e.key === 'ArrowDown') { e.preventDefault(); resetTypeahead(); setFocusIdx(focusedIdx + 1, 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); resetTypeahead(); setFocusIdx(focusedIdx - 1, -1); }
+      else if (e.key === 'Home') { e.preventDefault(); resetTypeahead(); setFocusIdx(0, 1); }
+      else if (e.key === 'End') { e.preventDefault(); resetTypeahead(); setFocusIdx(optButtons.length - 1, -1); }
       else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        if (focusedIdx >= 0 && optButtons[focusedIdx]) optButtons[focusedIdx].click();
+        resetTypeahead();
+        if (focusedIdx >= 0 && optButtons[focusedIdx] && !optButtons[focusedIdx].disabled) {
+          optButtons[focusedIdx].click();
+        }
       } else if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
         e.stopPropagation();
         closeOpenDropdown(true);
+      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const ch = e.key.toLowerCase();
+        typeahead += ch;
+        if (typeaheadTimer) clearTimeout(typeaheadTimer);
+        typeaheadTimer = setTimeout(resetTypeahead, 600);
+        const repeated = typeahead.length > 1 && [...typeahead].every((c) => c === ch);
+        const query = repeated ? ch : typeahead;
+        const len = optButtons.length;
+        if (len) {
+          const start = repeated || query.length === 1 ? focusedIdx + 1 : Math.max(0, focusedIdx);
+          for (let i = 0; i < len; i += 1) {
+            const idx = ((start + i) % len + len) % len;
+            const btn = optButtons[idx];
+            if (btn.disabled) continue;
+            if (btn.textContent.trim().toLowerCase().startsWith(query)) {
+              setFocusIdx(idx, 1);
+              break;
+            }
+          }
+        }
       }
     });
 
-    const dd = { wrap, select, trigger, menu, sync };
+    const dd = { wrap, select, trigger, menu, sync, onClose: resetTypeahead };
     dropdowns.push(dd);
-    sync();
+    dropdownBySelect.set(select, dd);
+    syncTrigger();
   }
 
-  function syncAllDropdowns() {
-    for (const dd of dropdowns) dd.sync();
+  function syncDropdown(select, dirty = false) {
+    const dd = dropdownBySelect.get(select);
+    if (dd) dd.sync(dirty);
+  }
+
+  function syncAllDropdowns(dirty = false) {
+    for (const dd of dropdowns) dd.sync(dirty);
   }
 
   for (const wrap of document.querySelectorAll('[data-for-select]')) {
@@ -2960,12 +3090,12 @@
         const normalized = value === 140 || value == null ? '' : String(value);
         const isPreset = normalized === '' || ['0', '60', '220', '350'].includes(normalized);
         if (customOpt) {
-          if (isPreset) {
-            customOpt.value = '';
-            customOpt.textContent = '';
-          } else {
-            customOpt.value = normalized;
-            customOpt.textContent = `${normalized} ms`;
+          const nextVal = isPreset ? '' : normalized;
+          const nextText = isPreset ? '' : `${normalized} ms`;
+          if (customOpt.value !== nextVal || customOpt.textContent !== nextText) {
+            customOpt.value = nextVal;
+            customOpt.textContent = nextText;
+            syncDropdown(input, true);
           }
         }
         input.value = normalized;
@@ -3016,10 +3146,17 @@
     pref('darkMode').value = prefs.darkMode === 'ENABLED' || prefs.darkMode === 'USE_SYSTEM' ? prefs.darkMode : 'DISABLED';
     const timed = prefs.muteUntil > 0 && prefs.muteUntil * 1000 > Date.now();
     const until = pref('muteFor').querySelector('[value="on"]');
-    until.hidden = !timed;
-    if (timed) {
-      const time = new Date(prefs.muteUntil * 1000).toLocaleTimeString(lang === 'vi' ? 'vi' : [], { hour: 'numeric', minute: '2-digit' });
-      until.textContent = say(`Until ${time}`, `Đến ${time}`);
+    const nextHidden = !timed;
+    const nextText = timed
+      ? (() => {
+          const time = new Date(prefs.muteUntil * 1000).toLocaleTimeString(lang === 'vi' ? 'vi' : [], { hour: 'numeric', minute: '2-digit' });
+          return say(`Until ${time}`, `Đến ${time}`);
+        })()
+      : until.textContent;
+    if (until.hidden !== nextHidden || until.textContent !== nextText) {
+      until.hidden = nextHidden;
+      until.textContent = nextText;
+      syncDropdown(pref('muteFor'), true);
     }
     pref('muteFor').value = prefs.muteUntil < 0 ? '-1' : timed ? 'on' : '0';
     document.querySelector('[data-active-status]').textContent =
@@ -3234,7 +3371,7 @@
     if (fonts.installed.length) choices.push(group(say('On this computer', 'Trên máy'), fonts.installed));
     fontSelect.replaceChildren(...choices);
     fontSelect.value = [...fontSelect.options].find((choice) => sameName(choice.value, saved ?? ''))?.value ?? '';
-    syncAllDropdowns();
+    syncDropdown(fontSelect, true);
   }
   function showFont() {
     const families = familiesOf(fontSelect.value);
@@ -3246,7 +3383,7 @@
     fontHint.innerHTML = missing
       ? say("This computer doesn't have this font, so Messenger keeps its own.", 'Máy này không có phông chữ này nên Messenger vẫn giữ phông cũ.')
       : (lang === 'vi' ? VI.fontHint : english.get(fontHint) ?? fontHint.innerHTML);
-    syncAllDropdowns();
+    syncDropdown(fontSelect);
   }
   fontSelect.addEventListener('change', showFont);
   async function loadFonts() {
@@ -3324,22 +3461,29 @@
       setUpdateBanner('error', { error: String(err) });
     }
   });
-  const refresh = () => {
+  let initialLoadInFlight = false;
+  const refresh = (ev) => {
     if (inFlightSaves > 0) return;
+    if (initialLoadInFlight && ev?.type === 'focus') return;
     const seq = ++renderSeq;
     invoke('get_settings').then((view) => {
       if (seq === renderSeq && inFlightSaves === 0) render(view);
     }, () => {});
   };
+  const initialSeq = ++renderSeq;
+  initialLoadInFlight = true;
   invoke('get_settings').then((view) => {
-    const seq = ++renderSeq;
-    if (seq === renderSeq && inFlightSaves === 0) render(view);
+    initialLoadInFlight = false;
+    if (initialSeq === renderSeq && inFlightSaves === 0) render(view);
     if (window.__fmessInitialSection) {
       const target = window.__fmessInitialSection;
       window.__fmessInitialSection = null;
       requestAnimationFrame(() => focusSection(target));
     }
-  }, (err) => { errorBox.textContent = String(err); });
+  }, (err) => {
+    initialLoadInFlight = false;
+    errorBox.textContent = String(err);
+  });
   window.__messaRefreshSettings = refresh;
   window.addEventListener('focus', refresh);
 
