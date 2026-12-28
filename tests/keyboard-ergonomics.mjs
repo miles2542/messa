@@ -1066,4 +1066,225 @@ function keyEvent(props) {
   assert.equal(floatBtn.hidden, true);
 }
 
+// ---------------------------------------------------------------------------
+// 10. Keydown fast path: zero DOM reads on ordinary typing, full chord parity
+// ---------------------------------------------------------------------------
+{
+  const env = createFakeEnv('/messages/t/101/');
+  const main = env.attach(env.doc.body, new FakeEl('div', { role: 'main' }));
+  const composer = env.attach(main, new FakeEl('div', { role: 'textbox', contenteditable: 'true' }));
+  env.doc.activeElement = composer;
+
+  let composerFocusedCalls = 0;
+  let rectCalls = 0;
+  let viewerOpenCalls = 0;
+  let formattingEnabled = true;
+  let inComposer = true;
+  let viewerOpen = false;
+  const origRect = composer.getBoundingClientRect.bind(composer);
+  composer.getBoundingClientRect = () => {
+    rectCalls += 1;
+    return origRect();
+  };
+
+  const events = [];
+  const store = createShortcutStore();
+  installShortcuts(env.rt, {
+    store,
+    onChatsPage: () => true,
+    isViewerOpen: () => {
+      viewerOpenCalls += 1;
+      return viewerOpen;
+    },
+    isComposerFocused: () => {
+      composerFocusedCalls += 1;
+      composer.getBoundingClientRect();
+      return inComposer;
+    },
+    isComposerFormattingEnabled: () => formattingEnabled,
+    onToggleSidebar: () => events.push('sidebar'),
+    onFormatComposer: (kind) => {
+      events.push(`format:${kind}`);
+      return true;
+    },
+    onComposerKeyDown: (ev) => {
+      events.push(`autowrap:${ev.key}`);
+      return true;
+    },
+    onMruTab: () => {
+      events.push('mru-tab');
+      return true;
+    },
+    onViewerZoom: (dir) => events.push(`viewer:${dir}`),
+  });
+
+  const resetCounts = () => {
+    composerFocusedCalls = 0;
+    rectCalls = 0;
+    viewerOpenCalls = 0;
+    events.length = 0;
+  };
+
+  // Ordinary typing, navigation, bare modifiers, Dead keys, Meta chords, and Ctrl+A
+  const ordinaryKeys = [
+    { key: 'a', code: 'KeyA' },
+    { key: 'A', code: 'KeyA', shiftKey: true },
+    { key: ' ', code: 'Space' },
+    { key: '1', code: 'Digit1' },
+    { key: 'Backspace', code: 'Backspace' },
+    { key: 'Enter', code: 'Enter' },
+    { key: 'ArrowLeft', code: 'ArrowLeft' },
+    { key: 'ArrowRight', code: 'ArrowRight' },
+    { key: 'ArrowUp', code: 'ArrowUp' },
+    { key: 'ArrowDown', code: 'ArrowDown' },
+    { key: 'Tab', code: 'Tab' },
+    { key: 'Dead', code: 'Backquote' },
+    { key: 'Shift', code: 'ShiftLeft', shiftKey: true },
+    { key: 'Control', code: 'ControlLeft', ctrlKey: true },
+    { key: 'Alt', code: 'AltLeft', altKey: true },
+    { key: 'k', code: 'KeyK', metaKey: true },
+    { key: 'a', code: 'KeyA', ctrlKey: true },
+    { key: 'F11', code: 'F11', shiftKey: true },
+  ];
+  for (const props of ordinaryKeys) {
+    resetCounts();
+    env.win.dispatch('keydown', keyEvent(props));
+    assert.equal(composerFocusedCalls, 0, `expected 0 isComposerFocused calls for ${JSON.stringify(props)}`);
+    assert.equal(rectCalls, 0, `expected 0 getBoundingClientRect calls for ${JSON.stringify(props)}`);
+    assert.equal(viewerOpenCalls, 0, `expected 0 isViewerOpen calls for ${JSON.stringify(props)}`);
+    assert.equal(events.length, 0, `expected no action for ${JSON.stringify(props)}`);
+  }
+
+  // IME composing / keyCode 229 exits before any DOM reads even on chords or triggers
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: '`', code: 'Backquote', isComposing: true }));
+  env.win.dispatch('keydown', keyEvent({ key: 'b', code: 'KeyB', ctrlKey: true, keyCode: 229 }));
+  assert.equal(composerFocusedCalls, 0);
+  assert.equal(rectCalls, 0);
+  assert.equal(viewerOpenCalls, 0);
+  assert.equal(events.length, 0);
+
+  // Markdown auto-wrap triggers work (both shifted US and bare non-US keys)
+  for (const evProps of [
+    { key: '`', code: 'Backquote', shiftKey: false },
+    { key: '*', code: 'Digit8', shiftKey: true },
+    { key: '*', code: 'BracketRight', shiftKey: false },
+    { key: '_', code: 'Minus', shiftKey: true },
+    { key: '~', code: 'Backquote', shiftKey: true },
+  ]) {
+    resetCounts();
+    const ev = keyEvent(evProps);
+    env.win.dispatch('keydown', ev);
+    assert.deepEqual(events, [`autowrap:${evProps.key}`]);
+    assert.equal(ev._prevented, true);
+  }
+
+  // Disabled composer formatting skips DOM reads for auto-wrap triggers and Ctrl+B
+  formattingEnabled = false;
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: '`', code: 'Backquote' }));
+  env.win.dispatch('keydown', keyEvent({ key: '*', code: 'Digit8', shiftKey: true }));
+  assert.equal(composerFocusedCalls, 0);
+  assert.equal(rectCalls, 0);
+  assert.equal(viewerOpenCalls, 0);
+  assert.equal(events.length, 0);
+
+  // With formatting disabled, Ctrl+B skips isComposerFocused and resolves toggle-sidebar,
+  // still yielding to fieldWithCursor when focus is in an editable field.
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: 'b', code: 'KeyB', ctrlKey: true }));
+  assert.equal(composerFocusedCalls, 0);
+  assert.equal(events.length, 0);
+  env.doc.activeElement = env.doc.body;
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: 'b', code: 'KeyB', ctrlKey: true }));
+  assert.equal(composerFocusedCalls, 0);
+  assert.deepEqual(events, ['sidebar']);
+  env.doc.activeElement = composer;
+  formattingEnabled = true;
+
+  // Auto-wrap suppressed outside composer or when viewer is open
+  inComposer = false;
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: '`', code: 'Backquote' }));
+  assert.equal(events.length, 0);
+  inComposer = true;
+  viewerOpen = true;
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: '`', code: 'Backquote' }));
+  assert.equal(events.length, 0);
+  viewerOpen = false;
+
+  // Ctrl+B precedence: bold inside composer, sidebar outside
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: 'b', code: 'KeyB', ctrlKey: true }));
+  assert.equal(composerFocusedCalls, 1);
+  assert.deepEqual(events, ['format:bold']);
+
+  inComposer = false;
+  env.doc.activeElement = env.doc.body;
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: 'b', code: 'KeyB', ctrlKey: true }));
+  assert.equal(composerFocusedCalls, 1);
+  assert.deepEqual(events, ['sidebar']);
+  env.doc.activeElement = composer;
+
+  // Composer-only Ctrl+I does not call isViewerOpen when outside composer
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: 'i', code: 'KeyI', ctrlKey: true }));
+  assert.equal(composerFocusedCalls, 1);
+  assert.equal(viewerOpenCalls, 0);
+  assert.equal(events.length, 0);
+
+  inComposer = true;
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: 'i', code: 'KeyI', ctrlKey: true }));
+  assert.equal(composerFocusedCalls, 1);
+  assert.deepEqual(events, ['format:italic']);
+
+  // Ctrl+Dead with Backquote code still triggers format-code
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: 'Dead', code: 'Backquote', ctrlKey: true }));
+  assert.deepEqual(events, ['format:code']);
+
+  // Global-only Ctrl+K skips isComposerFocused entirely
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: 'k', code: 'KeyK', ctrlKey: true }));
+  assert.equal(composerFocusedCalls, 0);
+  assert.equal(rectCalls, 0);
+
+  // Bare F11 invokes fullscreen; custom rebound bare F2 (global & composer) and Ctrl+Shift+Q work
+  const invokedBefore = env.invoked.length;
+  env.win.dispatch('keydown', keyEvent({ key: 'F11', code: 'F11' }));
+  assert.equal(env.invoked.length, invokedBefore + 1);
+  assert.equal(env.invoked.at(-1)?.args?.id, 'toggle-fullscreen');
+
+  store.setBinding('toggle-sidebar', 'F2');
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: 'F2', code: 'F2' }));
+  assert.equal(composerFocusedCalls, 0);
+  assert.deepEqual(events, ['sidebar']);
+
+  store.setBinding('format-bold', 'F3');
+  inComposer = true;
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: 'F3', code: 'F3' }));
+  assert.equal(composerFocusedCalls, 1);
+  assert.deepEqual(events, ['format:bold']);
+
+  store.setBinding('toggle-sidebar', 'Ctrl+Shift+KeyQ');
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: 'Q', code: 'KeyQ', ctrlKey: true, shiftKey: true }));
+  assert.deepEqual(events, ['sidebar']);
+
+  // Ctrl+Tab MRU and viewer zoom remain intact
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: 'Tab', code: 'Tab', ctrlKey: true }));
+  assert.deepEqual(events, ['mru-tab']);
+  viewerOpen = true;
+  resetCounts();
+  env.win.dispatch('keydown', keyEvent({ key: '=', code: 'Equal', ctrlKey: true }));
+  assert.deepEqual(events, ['viewer:in']);
+}
+
 console.log('PASS keyboard-ergonomics');
