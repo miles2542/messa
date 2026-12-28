@@ -32,6 +32,11 @@ const OFFLINE_URL: &str = "tauri://localhost/index.html";
 
 /// The page script, joined from src/inject/ by build.rs.
 const INJECTED_SCRIPT: &str = include_str!(concat!(env!("OUT_DIR"), "/inject.js"));
+/// Tags the injected script in V8 CPU profiles and stack traces (debug only).
+#[cfg(debug_assertions)]
+const INJECT_SOURCE_URL_SUFFIX: &str = "\n//# sourceURL=messa-inject.js";
+#[cfg(not(debug_assertions))]
+const INJECT_SOURCE_URL_SUFFIX: &str = "";
 
 /// Shared WebView2 browser args so main, popups, and Settings share one
 /// CoreWebView2Environment browser process.
@@ -913,7 +918,7 @@ fn initialization_script<R: Runtime>(app: &AppHandle<R>, is_popup: bool) -> Stri
             "window.__fmessDebug = {debug};\n\
              window.__fmessSettings = {};\n\
              window.__fmessDark = {dark};\n\
-             {INJECTED_SCRIPT}",
+             {INJECTED_SCRIPT}{INJECT_SOURCE_URL_SUFFIX}",
             settings::popup_page_settings(&settings)
         );
     }
@@ -925,7 +930,7 @@ fn initialization_script<R: Runtime>(app: &AppHandle<R>, is_popup: bool) -> Stri
          window.__fmessDark = {dark};\n\
          window.__fmessCustomIcon = {custom_icon};\n\
          window.__fmessSplashLogo = '{logo_uri}';\n\
-         {INJECTED_SCRIPT}",
+         {INJECTED_SCRIPT}{INJECT_SOURCE_URL_SUFFIX}",
         settings::page_settings(app, &settings)
     )
 }

@@ -246,6 +246,9 @@ function buildSpecs(tempRoot) {
         if (!report.perfMetrics || !(report.perfMetrics.Nodes > 0)) {
           throw new Error(`report.perfMetrics missing/invalid: ${JSON.stringify(report.perfMetrics)}`);
         }
+        if (!(r?.cpuProfileSamples > 0) || !(r?.cpuProfileMessaNodes > 0)) {
+          throw new Error(`CPU profile missing messa-inject.js frames: ${JSON.stringify(r)}`);
+        }
         if (!logText.includes('[notify-captured]') || !logText.includes(r.notificationTitle)) {
           throw new Error(`missing [notify-captured] for "${r.notificationTitle}" in Rust log`);
         }
@@ -258,7 +261,7 @@ function buildSpecs(tempRoot) {
             }
           }
         }
-        return `sent+deleted=${r.sentId}, notifyCaptured=yes, nodes=${report.perfMetrics.Nodes}, cspViolations=${r.cspViolationCount}`;
+        return `sent+deleted=${r.sentId}, notifyCaptured=yes, nodes=${report.perfMetrics.Nodes}, cpuSamples=${r.cpuProfileSamples}, messaFrames=${r.cpuProfileMessaNodes}, cspViolations=${r.cspViolationCount}`;
       },
     },
     {

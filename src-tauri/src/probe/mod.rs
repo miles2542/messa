@@ -49,6 +49,23 @@ fn fetch_perf_metrics<R: Runtime>(
     Err("Performance.getMetrics is only supported on Windows WebView2".into())
 }
 
+#[cfg(not(windows))]
+fn cpu_profile_start<R: Runtime>(
+    _window: &tauri::WebviewWindow<R>,
+    _interval_us: u32,
+    _timeout: Duration,
+) -> Result<serde_json::Value, String> {
+    Err("Profiler.start is only supported on Windows WebView2".into())
+}
+
+#[cfg(not(windows))]
+fn cpu_profile_stop<R: Runtime>(
+    _window: &tauri::WebviewWindow<R>,
+    _timeout: Duration,
+) -> Result<serde_json::Value, String> {
+    Err("Profiler.stop is only supported on Windows WebView2".into())
+}
+
 type ErrorLog = Arc<Mutex<Vec<String>>>;
 
 fn push_page_errors(log: &ErrorLog, label: &str, entries: Vec<String>) {
@@ -365,6 +382,78 @@ fn serve_perf_metrics_request<R: Runtime>(window: &tauri::WebviewWindow<R>, dead
     }
 }
 
+fn serve_cpu_profile_request<R: Runtime>(window: &tauri::WebviewWindow<R>, deadline: Instant) {
+    #[cfg(windows)]
+    use cdp::{cpu_profile_start, cpu_profile_stop};
+
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    let _ = window.eval_with_callback(
+        "JSON.stringify(window.__messaCpuProfileRequest ?? null)",
+        move |result| {
+            let _ = tx.send(result);
+        },
+    );
+    let Ok(result) = rx.recv_timeout(remaining.min(Duration::from_secs(5))) else {
+        return;
+    };
+    let Some(raw_req) = decode_eval_json::<serde_json::Value>(&result) else {
+        return;
+    };
+    if raw_req.is_null() {
+        return;
+    }
+    let _ = window.eval("window.__messaCpuProfileRequest = null;");
+    let timeout = remaining.min(Duration::from_secs(30));
+    let started = Instant::now();
+    let outcome = match config::parse_cpu_profile_request(&raw_req) {
+        Ok(Some(config::CpuProfileRequest::Start { interval_us })) => {
+            cpu_profile_start(window, interval_us, timeout)
+        }
+        Ok(Some(config::CpuProfileRequest::Stop)) => cpu_profile_stop(window, timeout),
+        Ok(None) => return,
+        Err(err) => Err(err),
+    };
+    match outcome {
+        Ok(payload) => {
+            let payload_json = payload.to_string();
+            let payload_bytes = payload_json.len();
+            let js = format!(
+                "window.__messaCpuProfileResult = {payload_json}; window.__messaCpuProfileError = null; window.__messaCpuProfileDone = (window.__messaCpuProfileDone || 0) + 1;"
+            );
+            if let Err(err) = window.eval(js) {
+                let err_msg = format!("eval cpuProfile result failed: {err}");
+                eprintln!(
+                    "[probe] {err_msg} (after {} ms, {payload_bytes} bytes)",
+                    started.elapsed().as_millis()
+                );
+                let err_json = serde_json::json!(err_msg);
+                let _ = window.eval(format!(
+                    "window.__messaCpuProfileResult = null; window.__messaCpuProfileError = {err_json}; window.__messaCpuProfileDone = (window.__messaCpuProfileDone || 0) + 1;"
+                ));
+            } else if started.elapsed() > Duration::from_secs(2) || payload_bytes > 2_000_000 {
+                eprintln!(
+                    "[probe] cpuProfile ok in {} ms ({payload_bytes} bytes)",
+                    started.elapsed().as_millis()
+                );
+            }
+        }
+        Err(err) => {
+            eprintln!(
+                "[probe] cpuProfile error in {} ms: {err}",
+                started.elapsed().as_millis()
+            );
+            let err_json = serde_json::json!(err);
+            let _ = window.eval(format!(
+                "window.__messaCpuProfileResult = null; window.__messaCpuProfileError = {err_json}; window.__messaCpuProfileDone = (window.__messaCpuProfileDone || 0) + 1;"
+            ));
+        }
+    }
+}
+
 enum StepOutcome {
     Ok {
         value: serde_json::Value,
@@ -410,6 +499,7 @@ fn execute_script_on_window<R: Runtime>(
         #[cfg(windows)]
         cdp::serve_input_request(window, overall_deadline);
         serve_perf_metrics_request(window, overall_deadline);
+        serve_cpu_profile_request(window, overall_deadline);
 
         let remaining = overall_deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -1102,11 +1192,11 @@ pub fn run<R: Runtime>(app: AppHandle<R>) {
 
 #[cfg(test)]
 mod tests {
-    use super::cdp::{cdp_commands_for_steps, parse_cdp_perf_metrics};
+    use super::cdp::{cdp_commands_for_steps, parse_cdp_cpu_profile, parse_cdp_perf_metrics};
     use super::config::{
-        build_probe_start_js, env_bool_from, loggable, parse_bool, parse_probe_steps,
-        validate_snapshot_path, write_report_atomic, ProbeConfig, ProbeReport, ReadyMode,
-        TargetWindow,
+        build_probe_start_js, env_bool_from, loggable, parse_bool, parse_cpu_profile_request,
+        parse_probe_steps, validate_snapshot_path, write_report_atomic, CpuProfileRequest,
+        ProbeConfig, ProbeReport, ReadyMode, TargetWindow, DEFAULT_CPU_PROFILE_INTERVAL_US,
     };
     use super::{
         classify_probe_action, is_settings_ready, parse_probe_envelope, ProbeAction, ProbeEnvelope,
@@ -1420,6 +1510,78 @@ mod tests {
     }
 
     #[test]
+    fn cpu_profile_request_and_response_helpers() {
+        assert_eq!(parse_cpu_profile_request(&json!(null)).unwrap(), None);
+        assert_eq!(
+            parse_cpu_profile_request(&json!({ "action": "start" })).unwrap(),
+            Some(CpuProfileRequest::Start {
+                interval_us: DEFAULT_CPU_PROFILE_INTERVAL_US,
+            })
+        );
+        assert_eq!(
+            parse_cpu_profile_request(&json!({ "action": "start", "intervalUs": 500 })).unwrap(),
+            Some(CpuProfileRequest::Start { interval_us: 500 })
+        );
+        assert_eq!(
+            parse_cpu_profile_request(&json!({ "action": "start", "intervalUs": 1 })).unwrap(),
+            Some(CpuProfileRequest::Start { interval_us: 100 })
+        );
+        assert_eq!(
+            parse_cpu_profile_request(&json!({ "action": "start", "intervalUs": 999_999 }))
+                .unwrap(),
+            Some(CpuProfileRequest::Start {
+                interval_us: 100_000,
+            })
+        );
+        assert_eq!(
+            parse_cpu_profile_request(&json!({ "action": "stop" })).unwrap(),
+            Some(CpuProfileRequest::Stop)
+        );
+        assert!(parse_cpu_profile_request(&json!("start")).is_err());
+        assert!(parse_cpu_profile_request(&json!({ "action": "pause" })).is_err());
+        assert!(
+            parse_cpu_profile_request(&json!({ "action": "start", "intervalUs": -5 })).is_err()
+        );
+
+        let profile = parse_cdp_cpu_profile(
+            r#"{
+              "profile": {
+                "nodes": [
+                  { "id": 1, "callFrame": { "functionName": "(root)", "url": "", "lineNumber": -1 }, "positionTicks": [{ "line": 1, "ticks": 3 }] },
+                  { "id": 2, "callFrame": { "functionName": "sync", "url": "messa-inject.js", "lineNumber": 42 } },
+                  { "id": 3, "callFrame": { "functionName": "render", "url": "https://static.xx.fbcdn.net/rsrc.php/v4/yA/r/AbCd123.js?token=secret", "lineNumber": 10 } },
+                  { "id": 4, "callFrame": { "functionName": "inline", "url": "https://www.facebook.com/messages/t/987654321012345/?foo=bar#frag", "lineNumber": 0 } },
+                  { "id": 5, "callFrame": { "functionName": "ext", "url": "chrome-extension://abcdef/script.js", "lineNumber": 1 } }
+                ],
+                "samples": [2, 3],
+                "timeDeltas": [500, 500],
+                "startTime": 1000,
+                "endTime": 2000
+              }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(profile["nodes"][0]["callFrame"]["url"], "");
+        assert!(profile["nodes"][0].get("positionTicks").is_none());
+        assert_eq!(profile["nodes"][1]["callFrame"]["url"], "messa-inject.js");
+        assert_eq!(
+            profile["nodes"][2]["callFrame"]["url"],
+            "https://static.xx.fbcdn.net/AbCd123.js"
+        );
+        assert_eq!(
+            profile["nodes"][3]["callFrame"]["url"],
+            "https://www.facebook.com/"
+        );
+        assert_eq!(
+            profile["nodes"][4]["callFrame"]["url"],
+            "chrome-extension:…"
+        );
+        assert_eq!(profile["samples"], json!([2, 3]));
+        assert!(parse_cdp_cpu_profile(r#"{"profile":{"samples":[]}}"#).is_err());
+        assert!(parse_cdp_cpu_profile(r#"{"other":1}"#).is_err());
+    }
+
+    #[test]
     fn probe_prelude_wrapper_contains_helpers_and_checks_syntax() {
         let js = build_probe_start_js("return window.__messaTest.fnv1a('hello');");
         for needle in [
@@ -1434,6 +1596,8 @@ mod tests {
             "type:",
             "key:",
             "perfMetrics:",
+            "cpuProfileStart:",
+            "cpuProfileStop:",
             "snapshot:",
             "fnv1a:",
             "isReadRow:",

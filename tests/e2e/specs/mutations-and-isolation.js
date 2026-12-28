@@ -93,6 +93,34 @@ assert(userSelect.composer === 'text', `expected composer user-select: text, got
 const metrics = await t.perfMetrics('mutations-and-isolation');
 assert(metrics && typeof metrics.Nodes === 'number' && metrics.Nodes > 0, `invalid CDP perf metrics: ${JSON.stringify(metrics)}`);
 
+// Check CDP Profiler start/stop captures valid samples including messa-inject.js frames.
+const profStart = await t.cpuProfileStart(200);
+assert(profStart && profStart.started === true, `invalid cpuProfileStart result: ${JSON.stringify(profStart)}`);
+const applySettings = window.__fmessApplySettings;
+assert(typeof applySettings === 'function', '__fmessApplySettings missing');
+const savedSettings = window.__fmessSettings || {};
+const burstEnd = performance.now() + 150;
+let burstIters = 0;
+while (performance.now() < burstEnd) {
+  applySettings(savedSettings);
+  burstIters += 1;
+}
+const profile = await t.cpuProfileStop();
+assert(
+  profile &&
+    Array.isArray(profile.nodes) &&
+    Array.isArray(profile.samples) &&
+    Array.isArray(profile.timeDeltas) &&
+    profile.samples.length > 0 &&
+    profile.samples.length === profile.timeDeltas.length,
+  `invalid CPU profile: nodes=${profile?.nodes?.length}, samples=${profile?.samples?.length}, deltas=${profile?.timeDeltas?.length}`,
+);
+const messaNodes = profile.nodes.filter((n) => n?.callFrame?.url === 'messa-inject.js');
+assert(
+  messaNodes.length > 0,
+  `expected messa-inject.js frames in CPU profile (burstIters=${burstIters}, nodes=${profile.nodes.length}, samples=${profile.samples.length})`,
+);
+
 return {
   sentId: sent.id,
   countBefore,
@@ -104,6 +132,9 @@ return {
   userSelect,
   perfNodes: metrics.Nodes,
   perfJsHeapBytes: metrics.JSHeapUsedSize ?? null,
+  cpuProfileSamples: profile.samples.length,
+  cpuProfileNodes: profile.nodes.length,
+  cpuProfileMessaNodes: messaNodes.length,
   preludeHash: hash1,
   readCheck,
 };
