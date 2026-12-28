@@ -499,14 +499,15 @@ export function installReadAhead(rt: Runtime, settings: FMessSettings, deps: Rea
         { passive: true },
       );
     }
-    rt.setInterval(() => {
-      if (!doc.hidden) scheduleWarm(0);
-    }, 4 * 60 * 1000);
     try {
       await rt.loadModules(['ReQL', 'LSDatabaseSingleton']);
       const db = await win.require?.('LSDatabaseSingleton').LSDatabaseSingleton;
       win.require?.('ReQL').fromTableAscending(db.tables.threads).subscribe(() => scheduleWarm(WARM.retryMs));
-    } catch {}
+    } catch {
+      rt.setInterval(() => {
+        if (!doc.hidden) scheduleWarm(0);
+      }, 4 * 60 * 1000);
+    }
   };
 
   const onListReady = (): void => {

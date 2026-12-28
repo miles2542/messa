@@ -376,10 +376,11 @@ test('switchThumbInk keeps white thumbs on medium-dark tracks and dark thumbs on
   assert.equal(graphiteTokens.dark.settingsSwitchThumbOn, '#09090b');
 });
 
-test('MutationObserver filters unrelated style/text mutations and only rescans on relevant ones', () => {
+test('MutationObserver classifies incrementally and ignores chat-list / Messa UI churn', () => {
   const prevMO = globalThis.MutationObserver;
   let capturedCb = null;
-  let scanCount = 0;
+  let docQsaCalls = 0;
+  let subtreeQsaCalls = 0;
   class FakeMutationObserver {
     constructor(cb) {
       capturedCb = cb;
@@ -389,6 +390,58 @@ test('MutationObserver filters unrelated style/text mutations and only rescans o
   }
   globalThis.MutationObserver = FakeMutationObserver;
   try {
+    const makeNode = ({ id = '', styleText = '', props = {}, ignoredAncestor = null, children = [] } = {}) => {
+      const attrs = new Map();
+      if (styleText) attrs.set('style', styleText);
+      let setAttrCalls = 0;
+      const node = {
+        nodeType: 1,
+        id,
+        isConnected: true,
+        attrs,
+        children,
+        get setAttrCalls() {
+          return setAttrCalls;
+        },
+        style: {
+          getPropertyValue(k) {
+            return props[k] || '';
+          },
+        },
+        hasAttribute(k) {
+          return attrs.has(k);
+        },
+        getAttribute(k) {
+          return attrs.get(k) ?? null;
+        },
+        setAttribute(k, v) {
+          setAttrCalls += 1;
+          attrs.set(k, v);
+        },
+        removeAttribute(k) {
+          attrs.delete(k);
+        },
+        closest(sel) {
+          if (ignoredAncestor && sel.includes(ignoredAncestor)) return {};
+          return null;
+        },
+        contains(other) {
+          return other === this || this.children.includes(other);
+        },
+        querySelectorAll(sel) {
+          if (sel.includes('[style*=')) {
+            subtreeQsaCalls += 1;
+            return this.children.filter((c) => {
+              const s = c.getAttribute('style') || '';
+              return s.includes('--chat-') || s.includes('--mwp-');
+            });
+          }
+          return [];
+        },
+      };
+      return node;
+    };
+
     const styles = new Map();
     const doc = {
       documentElement: {},
@@ -396,7 +449,7 @@ test('MutationObserver filters unrelated style/text mutations and only rescans o
       createElement() { return { id: '', textContent: '', remove() { styles.delete(this.id); } }; },
       getElementById(id) { return styles.get(id) ?? null; },
       querySelectorAll(sel) {
-        if (sel.includes('[style*=')) scanCount += 1;
+        if (sel.includes('[style*=')) docQsaCalls += 1;
         return [];
       },
     };
@@ -408,55 +461,60 @@ test('MutationObserver filters unrelated style/text mutations and only rescans o
     };
 
     installAccent(rt, { stockAccent: { baseHex: '#f6a68c' } }, { hasTheme: false });
-    assert.equal(scanCount, 1, 'initial install runs one scan');
+    assert.equal(docQsaCalls, 1, 'initial install runs one full-document scan');
     assert.ok(typeof capturedCb === 'function', 'observer callback registered');
 
-    // Unrelated style mutation (e.g. virtualized list transform) must NOT trigger a rescan.
-    capturedCb([
-      {
-        type: 'attributes',
-        target: {
-          hasAttribute: () => false,
-          getAttribute: (name) => (name === 'style' ? 'transform: translateY(10px);' : null),
-        },
-        addedNodes: [],
-      },
-    ]);
-    assert.equal(scanCount, 1, 'unrelated style mutation must not trigger scanChatHosts');
+    // Chat-list ([data-fmess-list]) row churn triggers 0 querySelectorAll calls and 0 attribute writes.
+    const listTarget = makeNode({ ignoredAncestor: '[data-fmess-list]' });
+    const listRow = makeNode({
+      ignoredAncestor: '[data-fmess-list]',
+      styleText: '--mwp-primary-theme-color: #4e4bf5;',
+      props: { '--mwp-primary-theme-color': '#4e4bf5' },
+    });
+    capturedCb([{ type: 'childList', target: listTarget, addedNodes: [listRow] }]);
+    capturedCb([{ type: 'attributes', target: listRow, addedNodes: [] }]);
+    assert.equal(docQsaCalls, 1, 'chat-list churn must not trigger document querySelectorAll');
+    assert.equal(subtreeQsaCalls, 0, 'chat-list churn must not trigger subtree querySelectorAll');
+    assert.equal(listRow.setAttrCalls, 0, 'chat-list churn must not write data-fmess-chat-theme');
 
-    // Text-only childList mutation must NOT trigger a rescan.
-    capturedCb([{ type: 'childList', target: {}, addedNodes: [{ nodeType: 3 }] }]);
-    assert.equal(scanCount, 1, 'text-node childList mutation must not trigger scanChatHosts');
+    // Messa UI container insertion (#fmess-*) must be ignored completely.
+    const toast = makeNode({ id: 'fmess-action-toast', styleText: '--chat-foo: 1;' });
+    capturedCb([{ type: 'childList', target: makeNode(), addedNodes: [toast] }]);
+    assert.equal(subtreeQsaCalls, 0, 'Messa UI insertion must not trigger subtree querySelectorAll');
+    assert.equal(toast.setAttrCalls, 0, 'Messa UI element must not be classified');
 
-    // Relevant --chat- style mutation MUST trigger a rescan.
-    capturedCb([
-      {
-        type: 'attributes',
-        target: {
-          hasAttribute: () => false,
-          getAttribute: (name) => (name === 'style' ? '--chat-composer-button-color: #0084ff;' : null),
-        },
-        addedNodes: [],
-      },
-    ]);
-    assert.equal(scanCount, 2, '--chat- style mutation must trigger scanChatHosts');
+    // Unrelated style mutation & text-only childList mutation must be ignored.
+    const plain = makeNode({ styleText: 'transform: translateY(10px);' });
+    capturedCb([{ type: 'attributes', target: plain, addedNodes: [] }]);
+    capturedCb([{ type: 'childList', target: makeNode(), addedNodes: [{ nodeType: 3 }] }]);
+    assert.equal(docQsaCalls, 1);
+    assert.equal(subtreeQsaCalls, 0);
+    assert.equal(plain.setAttrCalls, 0);
 
-    // Relevant --mwp- style mutation MUST trigger a rescan.
-    capturedCb([
-      {
-        type: 'attributes',
-        target: {
-          hasAttribute: () => false,
-          getAttribute: (name) => (name === 'style' ? '--mwp-primary-theme-color: #4e4bf5;' : null),
-        },
-        addedNodes: [],
-      },
-    ]);
-    assert.equal(scanCount, 3, '--mwp- style mutation must trigger scanChatHosts');
+    // Inline --mwp- style mutation classifies the element directly with 0 querySelectorAll calls.
+    const chatHost = makeNode({
+      styleText: '--mwp-primary-theme-color: #4e4bf5;',
+      props: { '--mwp-primary-theme-color': '#4e4bf5' },
+    });
+    capturedCb([{ type: 'attributes', target: chatHost, addedNodes: [] }]);
+    assert.equal(docQsaCalls, 1, 'attribute mutation must not trigger document querySelectorAll');
+    assert.equal(chatHost.getAttribute('data-fmess-chat-theme'), 'default');
 
-    // Element addition (nodeType === 1) MUST trigger a rescan.
-    capturedCb([{ type: 'childList', target: {}, addedNodes: [{ nodeType: 1 }] }]);
-    assert.equal(scanCount, 4, 'element addition must trigger scanChatHosts');
+    // Clearing --mwp- style removes data-fmess-chat-theme.
+    chatHost.attrs.set('style', 'color: inherit;');
+    capturedCb([{ type: 'attributes', target: chatHost, addedNodes: [] }]);
+    assert.equal(chatHost.getAttribute('data-fmess-chat-theme'), null);
+
+    // New [role="main"] subtree insertion scans only the inserted subtree and classifies its chat host.
+    const nestedCustomHost = makeNode({
+      styleText: '--mwp-primary-theme-color: #ff2e93;',
+      props: { '--mwp-primary-theme-color': '#ff2e93' },
+    });
+    const mainPane = makeNode({ children: [nestedCustomHost] });
+    capturedCb([{ type: 'childList', target: makeNode(), addedNodes: [mainPane] }]);
+    assert.equal(docQsaCalls, 1, 'subtree insertion must not trigger document querySelectorAll');
+    assert.equal(subtreeQsaCalls, 1, 'subtree insertion scans only the inserted subtree');
+    assert.equal(nestedCustomHost.getAttribute('data-fmess-chat-theme'), 'custom');
   } finally {
     globalThis.MutationObserver = prevMO;
   }

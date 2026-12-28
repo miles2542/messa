@@ -260,6 +260,19 @@ export function installPanes(rt: Runtime, settings: FMessSettings, deps: PanesDe
     return true;
   };
 
+  const removeAttrIfPresent = (el: Element, attr: string): void => {
+    if (el.hasAttribute(attr)) el.removeAttribute(attr);
+  };
+  const setAttrIfChanged = (el: Element, attr: string, value: string): void => {
+    if (el.getAttribute(attr) !== value) el.setAttribute(attr, value);
+  };
+  const toggleAttrIfChanged = (el: Element, attr: string, force: boolean): void => {
+    if (el.hasAttribute(attr) !== force) el.toggleAttribute(attr, force);
+  };
+  const removeIfConnected = (el: Element): void => {
+    if (el.isConnected) el.remove();
+  };
+
   const syncCompact = (snapshot?: SurfaceSnapshot): void => {
     const root = doc.documentElement;
     if (!root) return;
@@ -272,11 +285,11 @@ export function installPanes(rt: Runtime, settings: FMessSettings, deps: PanesDe
     };
 
     if (win.opener || !deps.onChatsPage()) {
-      root.removeAttribute(ATTR_COMPACT);
-      root.removeAttribute(ATTR_COMPACT_DETAILS);
-      root.removeAttribute(ATTR_DETAILS_OPEN);
-      compactBack.remove();
-      compactDetailsBack.remove();
+      removeAttrIfPresent(root, ATTR_COMPACT);
+      removeAttrIfPresent(root, ATTR_COMPACT_DETAILS);
+      removeAttrIfPresent(root, ATTR_DETAILS_OPEN);
+      removeIfConnected(compactBack);
+      removeIfConnected(compactDetailsBack);
       compactView = null;
       notifyIfChanged();
       return;
@@ -288,7 +301,7 @@ export function installPanes(rt: Runtime, settings: FMessSettings, deps: PanesDe
     const details =
       snapshot?.details ??
       (row && log && row.contains(log) && row.children.length > 1 ? row.children[1] : null);
-    root.toggleAttribute(ATTR_DETAILS_OPEN, Boolean(details));
+    toggleAttrIfChanged(root, ATTR_DETAILS_OPEN, Boolean(details));
 
     const thread = loc.pathname.match(/\/t\/([^/]+)/)?.[1] ?? null;
     if (thread !== compactThread) {
@@ -298,10 +311,10 @@ export function installPanes(rt: Runtime, settings: FMessSettings, deps: PanesDe
 
     const isCompact = win.innerWidth <= COMPACT_BREAKPOINT;
     if (!isCompact) {
-      root.removeAttribute(ATTR_COMPACT);
-      root.removeAttribute(ATTR_COMPACT_DETAILS);
-      compactBack.hidden = true;
-      compactDetailsBack.remove();
+      removeAttrIfPresent(root, ATTR_COMPACT);
+      removeAttrIfPresent(root, ATTR_COMPACT_DETAILS);
+      if (!compactBack.hidden) compactBack.hidden = true;
+      removeIfConnected(compactDetailsBack);
       notifyIfChanged();
       return;
     }
@@ -314,30 +327,31 @@ export function installPanes(rt: Runtime, settings: FMessSettings, deps: PanesDe
     if (!hasLog && compactView === 'chat' && !opening) {
       compactView = 'list';
     }
-    root.setAttribute(ATTR_COMPACT, opening ? (root.getAttribute(ATTR_COMPACT) ?? 'list') : compactView);
+    const nextCompact = opening ? (root.getAttribute(ATTR_COMPACT) ?? 'list') : compactView;
+    setAttrIfChanged(root, ATTR_COMPACT, nextCompact);
 
     const label = backLabel();
-    compactBack.setAttribute('aria-label', label);
-    compactBack.setAttribute('title', label);
-    compactDetailsBack.setAttribute('aria-label', label);
-    compactDetailsBack.setAttribute('title', label);
+    setAttrIfChanged(compactBack, 'aria-label', label);
+    setAttrIfChanged(compactBack, 'title', label);
+    setAttrIfChanged(compactDetailsBack, 'aria-label', label);
+    setAttrIfChanged(compactDetailsBack, 'title', label);
 
     const header = main?.querySelector(`[${ATTR_UI}="chat-header"]`) ?? null;
     if (compactView === 'chat' && header) {
       const hasNative = Boolean(nativeBackButton(header));
-      compactBack.hidden = hasNative;
+      if (compactBack.hidden !== hasNative) compactBack.hidden = hasNative;
       const line = headerLine(header);
       if (!hasNative && compactBack.parentElement !== line) line.prepend(compactBack);
-    } else {
+    } else if (!compactBack.hidden) {
       compactBack.hidden = true;
     }
 
     const showDetails = compactView === 'chat' && Boolean(details);
-    root.toggleAttribute(ATTR_COMPACT_DETAILS, showDetails);
+    toggleAttrIfChanged(root, ATTR_COMPACT_DETAILS, showDetails);
     if (showDetails && details) {
       if (compactDetailsBack.parentElement !== details) details.prepend(compactDetailsBack);
     } else {
-      compactDetailsBack.remove();
+      removeIfConnected(compactDetailsBack);
     }
     notifyIfChanged();
   };
@@ -473,7 +487,7 @@ export function installPanes(rt: Runtime, settings: FMessSettings, deps: PanesDe
     attachEdges({ list, details }) {
       if (list && listEdge.parentElement !== list) list.append(listEdge);
       if (details && detailsEdge.parentElement !== details) details.append(detailsEdge);
-      else if (!details) detailsEdge.remove();
+      else if (!details && detailsEdge.isConnected) detailsEdge.remove();
     },
     setWidths(widths) {
       if (!widths || typeof widths !== 'object') return;

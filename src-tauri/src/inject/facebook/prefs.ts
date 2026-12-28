@@ -197,6 +197,9 @@ const PREF_MODULES = [
 const FULL_LOAD_DEFER_MS = 15_000;
 const FOCUS_THROTTLE_MS = 60_000;
 const POLL_INTERVAL_MS = 120_000;
+const NOTIFICATION_PREF_DEBOUNCE_MS = 500;
+const REQL_PREF_RETRY_MS = 3_000;
+const REQL_PREF_MAX_TRIES = 10;
 
 export function installMessengerPrefs(
   rt: Runtime,
@@ -361,9 +364,71 @@ export function installMessengerPrefs(
     }, FULL_LOAD_DEFER_MS);
   };
   if (!win.opener) {
+    let notificationUnsub: (() => void) | null = null;
+    let notificationDebounceTimer: ReturnType<typeof rt.setTimeout> | 0 = 0;
+    let fallbackPollTimer: ReturnType<typeof rt.setInterval> | 0 = 0;
+
+    const stopFallbackPoll = (): void => {
+      if (!fallbackPollTimer) return;
+      rt.clearInterval(fallbackPollTimer);
+      fallbackPollTimer = 0;
+    };
+
+    const startFallbackPoll = (): void => {
+      if (fallbackPollTimer || notificationUnsub) return;
+      fallbackPollTimer = rt.setInterval(() => {
+        void (dialogLoaded ? reportMessengerPrefs() : reportFastMessengerPrefs());
+      }, POLL_INTERVAL_MS);
+    };
+
+    // Keep notification/mute sync active even while hidden to tray.
+    const scheduleNotificationPrefRefresh = (): void => {
+      if (notificationDebounceTimer) rt.clearTimeout(notificationDebounceTimer);
+      notificationDebounceTimer = rt.setTimeout(() => {
+        notificationDebounceTimer = 0;
+        void (dialogLoaded ? reportMessengerPrefs() : reportFastMessengerPrefs());
+      }, NOTIFICATION_PREF_DEBOUNCE_MS);
+    };
+
+    const subscribeNotificationSettings = async (tries = 0): Promise<void> => {
+      if (notificationUnsub) return;
+      try {
+        await rt.loadModules(['ReQL', 'LSDatabaseSingleton']);
+        const ReQL = win.require?.('ReQL');
+        const db = await win.require?.('LSDatabaseSingleton')?.LSDatabaseSingleton;
+        const table = db?.tables?.notification_settings;
+        if (!ReQL || !table) throw new Error('notification_settings unavailable');
+        const sub = ReQL.fromTableAscending(table).subscribe(() => {
+          scheduleNotificationPrefRefresh();
+        });
+        notificationUnsub =
+          typeof sub === 'function'
+            ? sub
+            : sub && typeof (sub as { unsubscribe?: () => void }).unsubscribe === 'function'
+              ? () => (sub as { unsubscribe: () => void }).unsubscribe()
+              : () => {};
+        stopFallbackPoll();
+      } catch {
+        if (tries + 1 < REQL_PREF_MAX_TRIES) {
+          rt.setTimeout(() => void subscribeNotificationSettings(tries + 1), REQL_PREF_RETRY_MS);
+        } else {
+          startFallbackPoll();
+        }
+      }
+    };
+
+    const refreshOnReturn = (): void => {
+      if (doc.hidden) return;
+      const now = Date.now();
+      if (now - lastFocusReportAt < FOCUS_THROTTLE_MS) return;
+      lastFocusReportAt = now;
+      void (dialogLoaded ? reportMessengerPrefs() : reportFastMessengerPrefs());
+    };
+
     win.addEventListener('load', () => {
       rt.setTimeout(reportFastOnceRead, 2000);
       scheduleFullLoad();
+      void subscribeNotificationSettings();
       rt.loadModules(['CometDarkMode'])
         .then(() =>
           win.require?.('CometDarkMode').onDarkModeChange(() =>
@@ -372,16 +437,10 @@ export function installMessengerPrefs(
         )
         .catch(() => {});
     });
-    win.addEventListener('focus', () => {
-      if (doc.hidden) return;
-      const now = Date.now();
-      if (now - lastFocusReportAt < FOCUS_THROTTLE_MS) return;
-      lastFocusReportAt = now;
-      void (dialogLoaded ? reportMessengerPrefs() : reportFastMessengerPrefs());
-    });
-    rt.setInterval(() => {
-      void (dialogLoaded ? reportMessengerPrefs() : reportFastMessengerPrefs());
-    }, POLL_INTERVAL_MS);
+    win.addEventListener('focus', refreshOnReturn);
+    if (typeof doc.addEventListener === 'function') {
+      doc.addEventListener('visibilitychange', refreshOnReturn, { passive: true });
+    }
   }
 
   deps.soundController.installAudioOverrides();

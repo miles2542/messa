@@ -58,6 +58,7 @@ export interface ThemeApplyHandle {
 export function installTheme(rt: Runtime, settings: FMessSettings, deps: ThemeApplyDeps): ThemeApplyHandle {
   const { win, doc } = rt;
   let theme: FMessThemeConfig | null = null;
+  let placingTheme = false;
   let hasAppliedFont = false;
   let lastFont: string | null | undefined;
   let lastFaces: FMessFontFace[] | undefined;
@@ -106,29 +107,56 @@ export function installTheme(rt: Runtime, settings: FMessSettings, deps: ThemeAp
     return colours ? `.__fb-dark-mode { ${colours} color-scheme: light; }\n` : '';
   };
 
+  const withBody = (fn: (root: HTMLElement) => void): void => {
+    rt.withRoot((root) => {
+      if (doc.body) {
+        fn(root);
+        return;
+      }
+      const ObserverCtor =
+        (win as unknown as { MutationObserver?: typeof MutationObserver }).MutationObserver ??
+        (typeof MutationObserver === 'function' ? MutationObserver : undefined);
+      if (!ObserverCtor) {
+        fn(root);
+        return;
+      }
+      if (placingTheme) return;
+      placingTheme = true;
+      const obs = new ObserverCtor(() => {
+        if (!doc.body) return;
+        obs.disconnect();
+        placingTheme = false;
+        fn(root);
+      });
+      obs.observe(root, { childList: true });
+    });
+  };
+
+  const placeTheme = (root: HTMLElement): void => {
+    const active = Boolean(theme);
+    let style = doc.getElementById(ID_THEME) as HTMLStyleElement | null;
+    if (!theme) {
+      style?.remove();
+    } else {
+      if (!style) {
+        style = doc.createElement('style');
+        style.id = ID_THEME;
+      }
+      const css = (theme.light ? lightColours() : '') + UNDER_EVERY_THEME + (theme.css ?? '');
+      if (style.textContent !== css) style.textContent = css;
+      if (!style.isConnected) root.append(style);
+    }
+    try {
+      deps.onThemeApplied(active);
+    } catch {}
+    try {
+      deps.onScheduleSearchSync();
+    } catch {}
+  };
+
   const applyTheme = (next: FMessThemeConfig | null | undefined): void => {
     theme = next?.css && !win.opener ? next : null;
-    const active = Boolean(theme);
-    rt.withRoot((root) => {
-      let style = doc.getElementById(ID_THEME) as HTMLStyleElement | null;
-      if (!theme) {
-        style?.remove();
-      } else {
-        if (!style) {
-          style = doc.createElement('style');
-          style.id = ID_THEME;
-        }
-        const css = (theme.light ? lightColours() : '') + UNDER_EVERY_THEME + (theme.css ?? '');
-        if (style.textContent !== css) style.textContent = css;
-        if (!style.isConnected) root.append(style);
-      }
-      try {
-        deps.onThemeApplied(active);
-      } catch {}
-      try {
-        deps.onScheduleSearchSync();
-      } catch {}
-    });
+    withBody(placeTheme);
   };
 
   const applyFont = (font: string | null | undefined, faces: FMessFontFace[] | undefined): void => {

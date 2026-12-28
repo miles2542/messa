@@ -906,6 +906,10 @@ export function classifyChatThemeHost(el: HTMLElement): 'default' | 'custom' {
   return 'custom';
 }
 
+const CHAT_HOST_SELECTOR = '[style*="--chat-"], [style*="--mwp-"]';
+const IGNORED_SUBTREE_SELECTOR =
+  '[data-fmess-list], [role="navigation"], [role="textbox"], #fmess-account-menu, #fmess-shortcut-modal, #fmess-mru-switcher, #fmess-action-toast, #fmess-shortcut-badges, #fmess-scroll-indicator';
+
 export function installAccent(
   rt: Runtime,
   settings: FMessSettings,
@@ -915,53 +919,126 @@ export function installAccent(
   let hasTheme = opts.hasTheme;
   let active = false;
   let observer: MutationObserver | null = null;
-  let scanScheduled = false;
+  let fullScanScheduled = false;
+  let flushScheduled = false;
+  const pendingEls = new Set<HTMLElement>();
+  const pendingSubtrees = new Set<Element>();
 
   const isPopup = Boolean(rt.win.opener);
 
+  const isIgnoredElement = (el: Element | null | undefined): boolean => {
+    if (!el) return true;
+    if (typeof el.id === 'string' && el.id.startsWith('fmess-')) return true;
+    return Boolean(el.closest?.(IGNORED_SUBTREE_SELECTOR));
+  };
+
+  const applyClassification = (el: HTMLElement): void => {
+    const kind = classifyChatThemeHost(el);
+    if (el.getAttribute(ATTR_CHAT_THEME) !== kind) {
+      el.setAttribute(ATTR_CHAT_THEME, kind);
+    }
+  };
+
   const scanChatHosts = (): void => {
-    scanScheduled = false;
+    fullScanScheduled = false;
+    pendingEls.clear();
+    pendingSubtrees.clear();
     if (!active) return;
     const root = rt.doc.documentElement;
     if (!root) return;
-    const hosts = rt.doc.querySelectorAll<HTMLElement>('[style*="--chat-"], [style*="--mwp-"]');
+    const hosts = rt.doc.querySelectorAll<HTMLElement>(CHAT_HOST_SELECTOR);
     for (const el of hosts) {
-      const kind = classifyChatThemeHost(el);
-      if (el.getAttribute(ATTR_CHAT_THEME) !== kind) {
-        el.setAttribute(ATTR_CHAT_THEME, kind);
-      }
+      applyClassification(el);
     }
   };
 
-  const scheduleScan = (): void => {
-    if (!active || scanScheduled) return;
-    scanScheduled = true;
+  const scheduleFullScan = (): void => {
+    if (!active || fullScanScheduled) return;
+    fullScanScheduled = true;
     rt.requestAnimationFrame(scanChatHosts);
   };
 
-  const isRelevantMutation = (records: MutationRecord[]): boolean => {
-    for (const rec of records) {
-      if (rec.type === 'attributes') {
-        const el = rec.target as Element;
-        if (el.hasAttribute?.(ATTR_CHAT_THEME)) return true;
-        const styleAttr = el.getAttribute?.('style') || '';
-        if (styleAttr.includes('--chat-') || styleAttr.includes('--mwp-')) return true;
-      } else if (rec.type === 'childList') {
-        for (const node of rec.addedNodes) {
-          if (node.nodeType === 1) return true;
+  const flushPendingHosts = (): void => {
+    flushScheduled = false;
+    if (!active) {
+      pendingEls.clear();
+      pendingSubtrees.clear();
+      return;
+    }
+    for (const el of pendingEls) {
+      if (el.isConnected === false) continue;
+      const styleAttr = el.getAttribute?.('style') || '';
+      if (styleAttr.includes('--chat-') || styleAttr.includes('--mwp-')) {
+        applyClassification(el);
+      } else if (el.hasAttribute?.(ATTR_CHAT_THEME)) {
+        el.removeAttribute(ATTR_CHAT_THEME);
+      }
+    }
+    const roots = [...pendingSubtrees].filter((root) => root.isConnected !== false);
+    const rootSet = new Set(roots);
+    for (const root of roots) {
+      let nested = false;
+      for (let parent = root.parentElement; parent; parent = parent.parentElement) {
+        if (rootSet.has(parent)) {
+          nested = true;
+          break;
+        }
+      }
+      if (!nested && !root.parentElement && roots.length > 1) {
+        nested = roots.some((other) => other !== root && Boolean(other.contains?.(root)));
+      }
+      if (nested) continue;
+      const rootStyle = root.getAttribute?.('style') || '';
+      if (rootStyle.includes('--chat-') || rootStyle.includes('--mwp-')) {
+        applyClassification(root as HTMLElement);
+      }
+      if (typeof root.querySelectorAll === 'function') {
+        for (const el of root.querySelectorAll<HTMLElement>(CHAT_HOST_SELECTOR)) {
+          applyClassification(el);
         }
       }
     }
-    return false;
+    pendingEls.clear();
+    pendingSubtrees.clear();
+  };
+
+  const scheduleFlush = (): void => {
+    if (!active || flushScheduled || fullScanScheduled) return;
+    flushScheduled = true;
+    rt.requestAnimationFrame(flushPendingHosts);
+  };
+
+  const queueMutations = (records: MutationRecord[]): void => {
+    let queued = false;
+    for (const rec of records) {
+      if (rec.type === 'attributes') {
+        const el = rec.target as Element;
+        if (isIgnoredElement(el)) continue;
+        const styleAttr = el.getAttribute?.('style') || '';
+        if (el.hasAttribute?.(ATTR_CHAT_THEME) || styleAttr.includes('--chat-') || styleAttr.includes('--mwp-')) {
+          pendingEls.add(el as HTMLElement);
+          queued = true;
+        }
+      } else if (rec.type === 'childList') {
+        const targetEl = rec.target as Element | null;
+        if (targetEl && isIgnoredElement(targetEl)) continue;
+        for (const node of rec.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          const el = node as Element;
+          if (isIgnoredElement(el)) continue;
+          pendingSubtrees.add(el);
+          queued = true;
+        }
+      }
+    }
+    if (queued) scheduleFlush();
   };
 
   const startObserver = (): void => {
     if (observer || typeof MutationObserver === 'undefined') return;
     const target = rt.doc.documentElement;
     if (!target) return;
-    observer = new MutationObserver((records) => {
-      if (isRelevantMutation(records)) scheduleScan();
-    });
+    observer = new MutationObserver(queueMutations);
     observer.observe(target, {
       childList: true,
       subtree: true,
@@ -975,7 +1052,10 @@ export function installAccent(
       observer.disconnect();
       observer = null;
     }
-    scanScheduled = false;
+    fullScanScheduled = false;
+    flushScheduled = false;
+    pendingEls.clear();
+    pendingSubtrees.clear();
   };
 
   const clearChatThemeAttrs = (): void => {
@@ -1030,7 +1110,7 @@ export function installAccent(
       sync();
     },
     scanChatHosts() {
-      if (active) scheduleScan();
+      if (active) scheduleFullScan();
     },
     isActive: () => active,
     destroy: teardown,

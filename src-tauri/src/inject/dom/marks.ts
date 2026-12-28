@@ -1,5 +1,9 @@
 import {
+  ATTR_HAS_ACCOUNT,
+  ATTR_LIST_HEADER_OUTER,
+  ATTR_LIST_HEADER_PARENT,
   ATTR_LIST_PANE,
+  ATTR_LIST_SEARCH,
   ATTR_UI,
   CSS_SEARCH_TOP,
   ID_ACCOUNT,
@@ -90,6 +94,10 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
   let markedInfo: Element | null = null;
   let markedListMenu: Element | null = null;
   let markedListMenuList: Element | null = null;
+  let markedListSearch: Element | null = null;
+  let markedListHeaderParent: Element | null = null;
+  let markedListHeaderOuters = new Set<Element>();
+  let markedHasAccount: Element | null = null;
   let ownedComposerMarks = new Set<Element>();
   let ownedEditMarks = new Set<Element>();
   let ownedDetailsMarks = new Set<Element>();
@@ -113,6 +121,15 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
   const isInsideTextbox = (node: Node | null | undefined): boolean => {
     const el = node instanceof ElementCtor ? node : node?.parentElement ?? null;
     return Boolean(el?.closest?.('[role="textbox"]'));
+  };
+
+  const setFlagAttr = (el: Element | null | undefined, attr: string, on: boolean): void => {
+    if (!el) return;
+    if (on) {
+      if (!el.hasAttribute(attr)) el.setAttribute(attr, '');
+    } else if (el.hasAttribute(attr)) {
+      el.removeAttribute(attr);
+    }
   };
 
   const releaseUnowned = (prev: Set<Element>, next: Set<Element>): void => {
@@ -443,15 +460,33 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
       ownedDetailsMarks = new Set();
     }
     if (list) {
+      const searchInput = list.querySelector('input[type="search"]');
+      const searchLabel = searchInput?.closest?.('label') ?? null;
+      const nextListSearch = searchLabel && list.contains(searchLabel) ? searchLabel : null;
+      if (nextListSearch !== markedListSearch) {
+        setFlagAttr(markedListSearch, ATTR_LIST_SEARCH, false);
+        setFlagAttr(nextListSearch, ATTR_LIST_SEARCH, true);
+        markedListSearch = nextListSearch;
+      } else if (nextListSearch) {
+        setFlagAttr(nextListSearch, ATTR_LIST_SEARCH, true);
+      }
+
       let listHeader: Element | null = list.querySelector(`#${ID_ACCOUNT}`)?.parentElement ?? null;
       if (!listHeader) {
         let cur: Element | null = list.querySelector('a[href="/messages/new/"]');
         while (cur && cur !== list && !cur.querySelector('h1')) cur = cur.parentElement;
         if (cur && cur !== list) listHeader = cur;
       }
+      let nextHeaderParent: Element | null = null;
+      const nextHeaderOuters = new Set<Element>();
+      let nextHasAccount: Element | null = null;
       if (listHeader && list.contains(listHeader)) {
         markAttr(listHeader, 'list-header', win);
-        const headerWrap = listHeader.parentElement?.parentElement ?? null;
+        const headerParent = listHeader.parentElement;
+        if (headerParent && headerParent !== list && headerParent.tagName === 'DIV') {
+          nextHeaderParent = headerParent;
+        }
+        const headerWrap = headerParent?.parentElement ?? null;
         if (
           headerWrap &&
           headerWrap !== list &&
@@ -459,8 +494,39 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
           !headerWrap.querySelector('[role="grid"]')
         ) {
           markAttr(headerWrap, 'list-header-wrap', win);
+          if (headerWrap.querySelector(`#${ID_ACCOUNT}`)) {
+            nextHasAccount = headerWrap;
+          }
+          for (let cur = headerWrap.parentElement; cur && cur !== list; cur = cur.parentElement) {
+            if (cur.tagName !== 'DIV') continue;
+            if (!cur.querySelector('input[type="search"]') && !cur.querySelector('[role="grid"]')) {
+              nextHeaderOuters.add(cur);
+            }
+          }
         }
       }
+      if (nextHeaderParent !== markedListHeaderParent) {
+        setFlagAttr(markedListHeaderParent, ATTR_LIST_HEADER_PARENT, false);
+        setFlagAttr(nextHeaderParent, ATTR_LIST_HEADER_PARENT, true);
+        markedListHeaderParent = nextHeaderParent;
+      } else if (nextHeaderParent) {
+        setFlagAttr(nextHeaderParent, ATTR_LIST_HEADER_PARENT, true);
+      }
+      for (const prevOuter of markedListHeaderOuters) {
+        if (!nextHeaderOuters.has(prevOuter)) setFlagAttr(prevOuter, ATTR_LIST_HEADER_OUTER, false);
+      }
+      for (const nextOuter of nextHeaderOuters) {
+        setFlagAttr(nextOuter, ATTR_LIST_HEADER_OUTER, true);
+      }
+      markedListHeaderOuters = nextHeaderOuters;
+      if (nextHasAccount !== markedHasAccount) {
+        setFlagAttr(markedHasAccount, ATTR_HAS_ACCOUNT, false);
+        setFlagAttr(nextHasAccount, ATTR_HAS_ACCOUNT, true);
+        markedHasAccount = nextHasAccount;
+      } else if (nextHasAccount) {
+        setFlagAttr(nextHasAccount, ATTR_HAS_ACCOUNT, true);
+      }
+
       const tablist = list.querySelector('[role="tablist"]');
       const tabsWrap = tablist?.parentElement?.parentElement?.parentElement ?? null;
       if (
