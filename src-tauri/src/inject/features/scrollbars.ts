@@ -65,6 +65,7 @@ export function installScrollbars(rt: Runtime): ScrollbarsHandle {
   let indicatorHeight = 0;
   let indicatorTransform = '';
   let coverScroller: Element | null = null;
+  let cachedBox: DOMRect | null = null;
   let coverChecked = false;
   let covered = false;
 
@@ -72,6 +73,7 @@ export function installScrollbars(rt: Runtime): ScrollbarsHandle {
 
   const resetCover = (): void => {
     coverScroller = null;
+    cachedBox = null;
     coverChecked = false;
     covered = false;
   };
@@ -101,22 +103,27 @@ export function installScrollbars(rt: Runtime): ScrollbarsHandle {
       setIndicatorVisible(false);
       return;
     }
-    const box = scroller.getBoundingClientRect();
-    const height = Math.max(24, (box.height * scroller.clientHeight) / scroller.scrollHeight);
-    const top = box.top + ((box.height - height) * scroller.scrollTop) / range;
     if (scroller !== coverScroller) {
       coverScroller = scroller;
+      cachedBox = null;
       coverChecked = false;
       covered = false;
     }
+    const box = cachedBox ?? (cachedBox = scroller.getBoundingClientRect());
+    const roundedHeight = Math.round(Math.max(24, (box.height * scroller.clientHeight) / scroller.scrollHeight));
+    const heightChanged = indicatorHeight === 0 || Math.abs(roundedHeight - indicatorHeight) >= 2;
+    const effectiveHeight = heightChanged ? roundedHeight : indicatorHeight;
+    const top = box.top + ((box.height - effectiveHeight) * scroller.scrollTop) / range;
+    const x = Math.round(box.right - 9);
+    const y = Math.round(top);
     if (!coverChecked) {
       const overlayOpen = Boolean(doc.querySelector(OVERLAY_SELECTOR)?.isConnected);
       const isMainScroller = Boolean(scroller.closest(UNCOVERED_SCROLLER_SELECTOR));
       if (overlayOpen || !isMainScroller) {
         coverChecked = true;
         bumpPerfStat('scrollbarHitTests', win);
-        covered = [top + 2, top + height / 2, top + height - 2].some((y) => {
-          const el = doc.elementFromPoint(box.right - 6, y);
+        covered = [top + 2, top + effectiveHeight / 2, top + effectiveHeight - 2].some((sampleY) => {
+          const el = doc.elementFromPoint(box.right - 6, sampleY);
           return Boolean(el && !scroller.contains(el));
         });
       }
@@ -127,12 +134,12 @@ export function installScrollbars(rt: Runtime): ScrollbarsHandle {
       hideIndicator = rt.setTimeout(resetCover, 800);
       return;
     }
-    if (height !== indicatorHeight) {
-      indicatorHeight = height;
-      indicator.style.height = `${height}px`;
+    if (heightChanged) {
+      indicatorHeight = roundedHeight;
+      indicator.style.height = `${roundedHeight}px`;
       bumpPerfStat('scrollbarIndicatorWrites', win);
     }
-    const transform = `translate(${box.right - 9}px, ${top}px)`;
+    const transform = `translate3d(${x}px, ${y}px, 0)`;
     if (transform !== indicatorTransform) {
       indicatorTransform = transform;
       indicator.style.transform = transform;
@@ -156,6 +163,10 @@ export function installScrollbars(rt: Runtime): ScrollbarsHandle {
     },
     { capture: true, passive: true },
   );
+
+  if (typeof win.addEventListener === 'function') {
+    win.addEventListener('resize', resetCover, { passive: true });
+  }
 
   return {
     getLastScrollAt: () => lastScrollAt,

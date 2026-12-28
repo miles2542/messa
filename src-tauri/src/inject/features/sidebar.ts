@@ -4,8 +4,12 @@ import type { Runtime } from '../runtime.ts';
 import {
   ATTR_CHATS,
   ATTR_COMPACT,
+  ATTR_HAS_ACCOUNT,
   ATTR_HIDE_SIDEBAR_TOGGLE,
+  ATTR_LIST_HEADER_OUTER,
+  ATTR_LIST_HEADER_PARENT,
   ATTR_LIST_PANE,
+  ATTR_LIST_SEARCH,
   ATTR_RESIZING,
   ATTR_SIDEBAR_COLLAPSED,
   ATTR_SIDEBAR_MODE,
@@ -167,11 +171,11 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     const list = doc.querySelector<HTMLElement>(`[${ATTR_LIST_PANE}]`);
     if (!list) return;
     if (doc.documentElement?.hasAttribute(ATTR_COMPACT)) {
-      list.inert = false;
+      if (list.inert) list.inert = false;
       return;
     }
     const shouldBeInert = isCollapsed() && (mode === 'hidden' || (mode === 'peek' && !peeking));
-    list.inert = shouldBeInert;
+    if (list.inert !== shouldBeInert) list.inert = shouldBeInert;
     if (shouldBeInert && doc.activeElement && list.contains?.(doc.activeElement)) {
       const target =
         findComposerTextbox(doc) ??
@@ -204,31 +208,35 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     const label = collapsed
       ? rt.say(`Expand sidebar${suffix}`, `Mở danh sách chat${suffix}`)
       : rt.say(`Collapse sidebar${suffix}`, `Thu gọn danh sách chat${suffix}`);
+    const expanded = collapsed ? 'false' : 'true';
     for (const btn of [headerToggle, floatToggle]) {
       if (!btn) continue;
-      btn.setAttribute('aria-label', label);
-      btn.title = label;
-      btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
+      if (btn.title !== label) btn.title = label;
+      if (btn.getAttribute('aria-expanded') !== expanded) btn.setAttribute('aria-expanded', expanded);
     }
   };
 
   const syncRootAttributes = (): void => {
     rt.withRoot((root) => {
-      root.setAttribute(ATTR_SIDEBAR_MODE, mode);
-      if (isCollapsed()) {
-        root.setAttribute(ATTR_SIDEBAR_COLLAPSED, '');
-      } else {
+      if (root.getAttribute(ATTR_SIDEBAR_MODE) !== mode) {
+        root.setAttribute(ATTR_SIDEBAR_MODE, mode);
+      }
+      const collapsed = isCollapsed();
+      if (collapsed) {
+        if (!root.hasAttribute(ATTR_SIDEBAR_COLLAPSED)) root.setAttribute(ATTR_SIDEBAR_COLLAPSED, '');
+      } else if (root.hasAttribute(ATTR_SIDEBAR_COLLAPSED)) {
         root.removeAttribute(ATTR_SIDEBAR_COLLAPSED);
       }
-      if (peeking && isCollapsed() && mode === 'peek') {
-        root.setAttribute(ATTR_SIDEBAR_PEEK, '');
+      if (peeking && collapsed && mode === 'peek') {
+        if (!root.hasAttribute(ATTR_SIDEBAR_PEEK)) root.setAttribute(ATTR_SIDEBAR_PEEK, '');
       } else {
         peeking = false;
-        root.removeAttribute(ATTR_SIDEBAR_PEEK);
+        if (root.hasAttribute(ATTR_SIDEBAR_PEEK)) root.removeAttribute(ATTR_SIDEBAR_PEEK);
       }
       if (hideToggle) {
-        root.setAttribute(ATTR_HIDE_SIDEBAR_TOGGLE, '');
-      } else {
+        if (!root.hasAttribute(ATTR_HIDE_SIDEBAR_TOGGLE)) root.setAttribute(ATTR_HIDE_SIDEBAR_TOGGLE, '');
+      } else if (root.hasAttribute(ATTR_HIDE_SIDEBAR_TOGGLE)) {
         root.removeAttribute(ATTR_HIDE_SIDEBAR_TOGGLE);
       }
     });
@@ -316,7 +324,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
 
     /* Compact avatar-only formatting shared by rail and peek modes */
     html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] h1,
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] label:has(input[type="search"]),
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] label[${ATTR_LIST_SEARCH}],
     html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] input[type="search"],
     html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="search"],
     html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="tablist"],
@@ -331,15 +339,15 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       display: flex !important;
       margin: 0 auto !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div:has([${ATTR_UI}="list-header-wrap"]):not(:has(input[type="search"])):not(:has([role="grid"])),
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div:has(> [${ATTR_UI}="list-header"]) {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div[${ATTR_LIST_HEADER_OUTER}],
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div[${ATTR_LIST_HEADER_PARENT}] {
       position: static !important;
       top: auto !important;
       right: auto !important;
       height: auto !important;
       min-height: 0 !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"]:has(#${ID_ACCOUNT}) {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"][${ATTR_HAS_ACCOUNT}] {
       position: static !important;
       top: auto !important;
       right: auto !important;
@@ -353,7 +361,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       height: auto !important;
       min-height: 48px !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"]:has(#${ID_ACCOUNT}) > div {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"][${ATTR_HAS_ACCOUNT}] > div {
       width: 100% !important;
       height: auto !important;
       min-height: 0 !important;
@@ -551,7 +559,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
         doc.body.append(floatToggle);
       }
     }
-    floatToggle.hidden = !show;
+    if (floatToggle.hidden !== !show) floatToggle.hidden = !show;
   };
 
   const findHeaderMount = (): Element | null => {
@@ -613,10 +621,18 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       if (headerToggle.parentElement !== mount) {
         mount.prepend(headerToggle);
       }
-      headerToggle.hidden = hideToggle;
+      if (headerToggle.hidden !== hideToggle) headerToggle.hidden = hideToggle;
       headerMounted = headerToggle.isConnected;
-    } else if (headerToggle) {
+    } else if (headerToggle && headerToggle.hidden !== hideToggle) {
       headerToggle.hidden = hideToggle;
+    }
+    const headerWrap = doc.querySelector(`[${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"]`);
+    if (headerWrap) {
+      const hasAccount = Boolean(headerWrap.querySelector(`#${ID_ACCOUNT}`));
+      if (headerWrap.hasAttribute(ATTR_HAS_ACCOUNT) !== hasAccount) {
+        if (hasAccount) headerWrap.setAttribute(ATTR_HAS_ACCOUNT, '');
+        else headerWrap.removeAttribute(ATTR_HAS_ACCOUNT);
+      }
     }
     ensureFloatToggle(!hideToggle && isCollapsed() && !headerMounted);
     syncListInert();

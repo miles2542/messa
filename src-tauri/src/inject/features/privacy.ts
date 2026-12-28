@@ -7,6 +7,8 @@ import {
   ATTR_NAME,
   ATTR_REDACT,
   ATTR_REDACT_ITEM,
+  ATTR_REDACT_REACTION,
+  ATTR_REDACT_WRAP,
   ATTR_UI,
   ATTR_UNREDACT,
   markAttr,
@@ -367,12 +369,12 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
     }
     /* Redact contact names, snippet previews, message bubbles, pinned banners, search results, tooltips, and dialog messages with solid charcoal pills */
     html[${ATTR_REDACT}] [role="navigation"] [role="row"] [dir="auto"],
-    html[${ATTR_REDACT}] [role="listbox"] [role="option"] [dir="auto"]:not(:has([dir="auto"])),
+    html[${ATTR_REDACT}] [role="listbox"] [role="option"] [dir="auto"]:not([${ATTR_REDACT_WRAP}]),
     html[${ATTR_REDACT}] [data-fmess-ui="chat-header"] [dir="auto"]:not([role="button"] *),
-    html[${ATTR_REDACT}] [role="main"] :is([role="banner"], [data-fmess-ui="pinned-banner"]) :is([dir="auto"], span):not(:has([dir="auto"])):not(:has(span)):not([role="button"]):not([role="button"] *),
-    html[${ATTR_REDACT}] [role="main"] [role="log"] [dir="auto"]:not(:has([dir="auto"])),
+    html[${ATTR_REDACT}] [role="main"] :is([role="banner"], [data-fmess-ui="pinned-banner"]) :is([dir="auto"], span):not([${ATTR_REDACT_WRAP}]):not([role="button"]):not([role="button"] *),
+    html[${ATTR_REDACT}] [role="main"] [role="log"] [dir="auto"]:not([${ATTR_REDACT_WRAP}]),
     html[${ATTR_REDACT}] [role="main"] [data-fmess-ui="details"] > div:first-child [dir="auto"]:not([role="button"] *):not([role="tab"] *):not([role="listitem"] *):not([${ATTR_UNREDACT}]),
-    html[${ATTR_REDACT}] [${ATTR_REDACT_ITEM}] [dir="auto"]:not(:has([dir="auto"])),
+    html[${ATTR_REDACT}] [${ATTR_REDACT_ITEM}] [dir="auto"]:not([${ATTR_REDACT_WRAP}]),
     html[${ATTR_REDACT}] [role="dialog"] :is([role="article"], [role="listitem"], [dir="auto"], time):not([role="dialog"] h2 *):not([role="dialog"] [role="heading"] *):not([role="button"] *),
     html[${ATTR_REDACT}] #fmess-account-menu .mm-zone-head-name,
     html[${ATTR_REDACT}] [role="tooltip"] {
@@ -417,7 +419,8 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
       visibility: hidden !important;
     }
     /* Redact message reactions attached to bubbles */
-    html[${ATTR_REDACT}] [role="main"] [role="log"] [role="button"]:is(:has(img[src*="emoji.php"]), [aria-label*="reaction" i], [aria-label*="cảm xúc" i]) {
+    html[${ATTR_REDACT}] [role="main"] [role="log"] [role="button"]:is([${ATTR_REDACT_REACTION}], [aria-label*="reaction" i], [aria-label*="cảm xúc" i]),
+    html[${ATTR_REDACT}] [role="main"] [role="log"] [role="button"] img[src*="emoji.php"] {
       filter: grayscale(1) contrast(0) brightness(0.6) !important;
     }
     /* Exclude composer input and buttons so composition remains visible.
@@ -534,14 +537,34 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
         }
       }
     }
+    const syncFlag = (el: Element, attr: string, on: boolean): void => {
+      if (el.hasAttribute(attr) !== on) {
+        if (on) el.setAttribute(attr, '');
+        else el.removeAttribute(attr);
+      }
+    };
+    for (const el of root.querySelectorAll?.(
+      `[role="listbox"] [role="option"] [dir="auto"], [role="main"] [role="log"] [dir="auto"], [${ATTR_REDACT_ITEM}] [dir="auto"]`,
+    ) ?? []) {
+      syncFlag(el, ATTR_REDACT_WRAP, Boolean(el.querySelector('[dir="auto"]')));
+    }
+    for (const el of root.querySelectorAll?.(
+      '[role="main"] [role="banner"] [dir="auto"], [role="main"] [role="banner"] span, [role="main"] [data-fmess-ui="pinned-banner"] [dir="auto"], [role="main"] [data-fmess-ui="pinned-banner"] span',
+    ) ?? []) {
+      syncFlag(el, ATTR_REDACT_WRAP, Boolean(el.querySelector('[dir="auto"], span')));
+    }
+    for (const btn of root.querySelectorAll?.('[role="main"] [role="log"] [role="button"]') ?? []) {
+      syncFlag(btn, ATTR_REDACT_REACTION, Boolean(btn.querySelector('img[src*="emoji.php"]')));
+    }
   };
 
   let redactFrame = 0;
   const redactWatcher = new MutationObserver((records) => {
     if (redactFrame) return;
     const relevant = records.some((record) => {
-      if (record.type === 'attributes') return true;
       const target = record.target.nodeType === 1 ? (record.target as Element) : record.target.parentElement;
+      if (target?.closest?.('[role="navigation"]')) return false;
+      if (record.type === 'attributes') return true;
       if (target?.closest?.('[role="textbox"], [data-fmess-ui="composer"]')) return false;
       return record.addedNodes.length > 0 || record.removedNodes.length > 0;
     });
@@ -577,6 +600,8 @@ export function installPrivacy(rt: Runtime, settings: FMessSettings): PrivacyHan
     } else {
       for (const el of doc.querySelectorAll(`[${ATTR_UNREDACT}]`)) el.removeAttribute(ATTR_UNREDACT);
       for (const el of doc.querySelectorAll(`[${ATTR_REDACT_ITEM}]`)) el.removeAttribute(ATTR_REDACT_ITEM);
+      for (const el of doc.querySelectorAll(`[${ATTR_REDACT_WRAP}]`)) el.removeAttribute(ATTR_REDACT_WRAP);
+      for (const el of doc.querySelectorAll(`[${ATTR_REDACT_REACTION}]`)) el.removeAttribute(ATTR_REDACT_REACTION);
       for (const el of doc.querySelectorAll(`[${ATTR_UI}="pinned-banner"]`)) {
         unmarkAttr(el, 'pinned-banner', rt.win);
       }

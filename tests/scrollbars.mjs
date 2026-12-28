@@ -32,6 +32,8 @@ class FakeEl {
     };
     this.textContent = '';
     this.id = attrs.id ?? '';
+    this.rect = { top: 40, left: 0, right: 320, bottom: 440, width: 320, height: 400 };
+    this.rectCalls = 0;
     if (parent) parent.children.push(this);
   }
   getAttribute(name) {
@@ -92,7 +94,8 @@ class FakeEl {
     return null;
   }
   getBoundingClientRect() {
-    return { top: 40, left: 0, right: 320, bottom: 440, width: 320, height: 400 };
+    this.rectCalls += 1;
+    return this.rect;
   }
 }
 
@@ -138,10 +141,16 @@ function createHarness() {
     },
   };
 
+  const winListeners = new Map();
   const win = {
     opener: null,
     __fmessDebug: true,
     __fmessPerfStats: createEmptyPerfStats(),
+    addEventListener: (type, fn) => {
+      const list = winListeners.get(type) ?? [];
+      list.push(fn);
+      winListeners.set(type, list);
+    },
   };
 
   const rt = {
@@ -198,6 +207,9 @@ function createHarness() {
     },
     fireScroll(target) {
       for (const fn of listeners.get('scroll') ?? []) fn({ target });
+    },
+    fireResize() {
+      for (const fn of winListeners.get('resize') ?? []) fn({});
     },
     flushRaf() {
       const pending = [...rafs.values()];
@@ -443,6 +455,65 @@ const check = (name, ok, detail) => results.push(`${ok ? 'PASS' : 'FAIL'} ${name
       statsHits: h.stats.scrollbarHitTests,
       opacity: h.indicator.style.opacity,
     });
+  } finally {
+    h.cleanup();
+  }
+}
+
+// 8. Burst rect caching, resize invalidation, integer translate3d, and 2px height hysteresis.
+{
+  const h = createHarness();
+  try {
+    const list = new FakeEl('div', { [ATTR_LIST_PANE]: '' });
+    list.rect = { top: 40.4, left: 0, right: 320.6, bottom: 440.4, width: 320.6, height: 400 };
+    list.clientHeight = 400;
+    list.scrollHeight = 1600; // exact height = 100px
+    list.scrollTop = 100;
+
+    h.fireScroll(list);
+    h.flushRaf();
+    check('burst rect cache: first frame measures getBoundingClientRect once', list.rectCalls === 1, list.rectCalls);
+    check('uses integer translate3d transform', /^translate3d\(\d+px, \d+px, 0\)$/.test(h.indicator.style.transform), h.indicator.style.transform);
+    check('initial rounded height is 100px', h.indicator.style.height === '100px', h.indicator.style.height);
+
+    // Second & third frames in same burst: 0 additional getBoundingClientRect calls.
+    // Also test 1px height jitter (1600 -> 1585 gives 100.9 -> rounds to 101, delta 1px < 2px): height NOT rewritten.
+    const writesAfterFirst = h.stats.scrollbarIndicatorWrites;
+    list.scrollHeight = 1585;
+    list.scrollTop = 250;
+    h.fireScroll(list);
+    h.flushRaf();
+    check('burst rect cache: second frame reuses cached rect (0 new reads)', list.rectCalls === 1, list.rectCalls);
+    check('height hysteresis: 1px rounded delta does not rewrite indicator.style.height', h.indicator.style.height === '100px' && h.stats.scrollbarIndicatorWrites === writesAfterFirst + 1, {
+      height: h.indicator.style.height,
+      writesDelta: h.stats.scrollbarIndicatorWrites - writesAfterFirst,
+    });
+
+    // >= 2px height change DOES rewrite indicator.style.height.
+    list.scrollHeight = 1520; // 400*400/1520 = 105.26 -> 105px (delta 5px >= 2px)
+    list.scrollTop = 400;
+    h.fireScroll(list);
+    h.flushRaf();
+    check('height hysteresis: >=2px delta updates indicator.style.height', h.indicator.style.height === '105px', h.indicator.style.height);
+    check('burst rect cache: still 1 getBoundingClientRect call in same burst', list.rectCalls === 1, list.rectCalls);
+
+    // Window resize invalidates cached rect immediately.
+    h.fireResize();
+    list.rect = { top: 40, left: 0, right: 360, bottom: 440, width: 360, height: 400 };
+    list.scrollTop = 450;
+    h.fireScroll(list);
+    h.flushRaf();
+    check('resize invalidates cached rect and updates transform x', list.rectCalls === 2 && h.indicator.style.transform.startsWith('translate3d(351px,'), {
+      rectCalls: list.rectCalls,
+      transform: h.indicator.style.transform,
+    });
+
+    // 800ms hide timeout also invalidates cached rect.
+    h.advance(800);
+    list.scrollTop = 500;
+    h.fireScroll(list);
+    h.flushRaf();
+    check('800ms idle reset invalidates cached rect for next burst', list.rectCalls === 3, list.rectCalls);
   } finally {
     h.cleanup();
   }

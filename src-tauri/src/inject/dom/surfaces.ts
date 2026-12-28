@@ -70,10 +70,22 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
   let observedRow: Element | null = null;
   let observedBody: Element | null = null;
   let observedParent: Element | null = null;
+  let observedListHead: Element | null = null;
   let observingBootSubtree = false;
   let lastSnapshot: SurfaceSnapshot | null = null;
   let pendingForce = false;
   let menuPending = false;
+  let bootSettleTries = 0;
+  let bootSettleTimer: ReturnType<typeof rt.setTimeout> | 0 = 0;
+  const BOOT_SETTLE_MS = 1000;
+  const BOOT_SETTLE_MAX_TRIES = 15;
+
+  const clearBootSettle = (): void => {
+    if (bootSettleTimer) {
+      rt.clearTimeout(bootSettleTimer);
+      bootSettleTimer = 0;
+    }
+  };
 
   const scheduleSync = (): void => {
     if (syncFrame || win.opener || !deps.onChatsPage()) return;
@@ -93,7 +105,10 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
             shouldSync = true;
             break;
           }
-          if (m.target === observedBody) {
+          if (m.target === observedListHead) {
+            pendingForce = true;
+            shouldSync = true;
+          } else if (m.target === observedBody) {
             for (const list of [m.addedNodes, m.removedNodes]) {
               for (const node of list) {
                 if (!sawDialog && nodeMatchesRole(node, '[role="dialog"]')) sawDialog = true;
@@ -115,13 +130,18 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
     if (!containerObserver) return;
     const nextRow = row && row !== main ? row : null;
     const nextBody = doc.body ?? null;
-    const nextParent = main && !list && main.parentElement && main.parentElement !== nextBody ? main.parentElement : null;
+    const nextParent = main && main.parentElement && main.parentElement !== nextBody ? main.parentElement : null;
+    const nextListHead =
+      list && !doc.getElementById('fmess-account')
+        ? (list.querySelector(`[${ATTR_UI}="list-header"]`) ?? list.firstElementChild)
+        : null;
     const nextBootSubtree = !main;
     if (
       main === observedMain &&
       nextRow === observedRow &&
       nextBody === observedBody &&
       nextParent === observedParent &&
+      nextListHead === observedListHead &&
       nextBootSubtree === observingBootSubtree
     ) {
       return;
@@ -131,6 +151,7 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
     observedRow = nextRow;
     observedBody = nextBody;
     observedParent = nextParent;
+    observedListHead = nextListHead;
     observingBootSubtree = nextBootSubtree;
     if (nextBootSubtree) {
       const bootRoot = nextBody ?? doc.documentElement;
@@ -140,6 +161,7 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
     if (main) containerObserver.observe(main, { childList: true });
     if (nextRow) containerObserver.observe(nextRow, { childList: true });
     if (nextParent) containerObserver.observe(nextParent, { childList: true });
+    if (nextListHead) containerObserver.observe(nextListHead, { childList: true });
     if (nextBody) containerObserver.observe(nextBody, { childList: true });
   };
 
@@ -185,6 +207,8 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
     const hasMenu = sawMenu || Boolean(doc.querySelector('[role="menu"]'));
     deps.onDialogMutation?.();
     lastSnapshot = { main, list, log, details, row };
+    if (main?.isConnected && list?.isConnected) clearBootSettle();
+    else scheduleBootSettle();
     deps.onUpdate(lastSnapshot, { changed, forced, hasMenu, listChanged });
   };
 
@@ -192,10 +216,31 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
     searchedLog = null;
   };
 
-  // Slow reconciliation fallback; primary updates come from route, resize, visibility, clicks, and container observers.
-  rt.setInterval(() => {
-    if (!doc.hidden) sync();
-  }, 5000);
+  const scheduleBootSettle = (): void => {
+    if (bootSettleTimer || win.opener || bootSettleTries >= BOOT_SETTLE_MAX_TRIES) return;
+    bootSettleTimer = rt.setTimeout(() => {
+      bootSettleTimer = 0;
+      bootSettleTries += 1;
+      if (!doc.hidden && deps.onChatsPage()) sync();
+      if (!(lastSnapshot?.main?.isConnected && lastSnapshot?.list?.isConnected) && bootSettleTries < BOOT_SETTLE_MAX_TRIES) {
+        scheduleBootSettle();
+      }
+    }, BOOT_SETTLE_MS);
+  };
+
+  win.addEventListener(
+    'focus',
+    () => {
+      if (
+        !lastSnapshot?.main?.isConnected ||
+        !lastSnapshot?.list?.isConnected ||
+        (lastSnapshot.log && !lastSnapshot.row?.isConnected)
+      ) {
+        scheduleSync();
+      }
+    },
+    { passive: true },
+  );
 
   doc.addEventListener(
     'click',

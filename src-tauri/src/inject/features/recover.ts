@@ -164,10 +164,14 @@ export function installRecover(rt: Runtime, env: RecoverEnv = {}): RecoverHandle
     let stuckSince = 0;
     let chatStuckSince = 0;
 
-    const openChatStuck = (): boolean =>
-      /\/e2ee\/t\//.test(loc.pathname) &&
-      Boolean(doc.querySelector?.('[role="main"] [role="log"] [data-visualcompletion="loading-state"]')) &&
-      !doc.querySelector?.('[role="main"] [data-message-id]');
+    const openChatStuck = (): boolean => {
+      if (doc.hidden) return false;
+      return (
+        /\/e2ee\/t\//.test(loc.pathname) &&
+        Boolean(doc.querySelector?.('[role="main"] [role="log"] [data-visualcompletion="loading-state"]')) &&
+        !doc.querySelector?.('[role="main"] [data-message-id]')
+      );
+    };
 
     const encryptedChatsStuck = (): boolean => {
       if (doc.hidden) return false;
