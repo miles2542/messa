@@ -5,7 +5,6 @@ use tauri::{
 };
 
 use crate::{
-    about,
     i18n::{self, pick, Lang},
     settings, show_main_window, update,
     webview::{self, messages_url},
@@ -124,6 +123,7 @@ pub fn menu_shortcut<R: Runtime>(app: AppHandle<R>, id: String) {
     if [
         MESSAGES,
         SETTINGS,
+        ABOUT,
         RELOAD,
         BACK,
         FORWARD,
@@ -165,7 +165,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, id: &str) {
         }
         SETTINGS => webview::open_settings_window(app),
         CHECK_FOR_UPDATES => update::check_from_tray(app),
-        ABOUT => about::show(app),
+        ABOUT => webview::open_settings_section(app, Some("sec-about")),
         ZOOM_IN => settings::zoom_by(app, 1),
         ZOOM_OUT => settings::zoom_by(app, -1),
         ZOOM_RESET => settings::zoom_by(app, 0),

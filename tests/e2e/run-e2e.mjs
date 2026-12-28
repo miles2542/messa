@@ -736,6 +736,66 @@ function buildSpecs(tempRoot) {
       },
     },
     {
+      name: 'about-in-settings',
+      setup() {
+        const stepsPath = path.join(tempRoot, 'about-in-settings.steps.json');
+        const steps = [
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'about-settings-open-main.js'),
+            ready: 'chats',
+          },
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'about-settings-verify.js'),
+            ready: 'settings',
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'about-settings-open-main.js'),
+            ready: 'chats',
+          },
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'about-settings-verify-open.js'),
+            ready: 'settings',
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'about-settings-reopen-main.js'),
+            ready: 'chats',
+          },
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'about-settings-verify-resume.js'),
+            ready: 'settings',
+          },
+        ];
+        fs.writeFileSync(stepsPath, JSON.stringify(steps, null, 2), 'utf8');
+        return stepsPath;
+      },
+      argsFor(stepsPath) {
+        return [
+          '--steps', stepsPath,
+          '--ready', 'chats',
+          '--delay', '0.5',
+          '--wait', '60',
+          '--window-size', '1200x800',
+        ];
+      },
+      verify(report) {
+        const steps = report.result?.steps;
+        if (!Array.isArray(steps) || steps.length !== 6) {
+          throw new Error(`about-in-settings expected 6 steps, got ${steps?.length}`);
+        }
+        const results = steps.map((s) => s.result);
+        if (results.some((r) => !r?.ok)) {
+          throw new Error(`about-in-settings step failed: ${JSON.stringify(results)}`);
+        }
+        return `version=${results[1].version}, links=${results[1].linkCount}, openJump=${results[3].jumpedWhileOpen}, resumed=${results[5].activeTarget}`;
+      },
+    },
+    {
       name: 'badge-mode-settings',
       setup() {
         const stepsPath = path.join(tempRoot, 'badge-mode-settings.steps.json');

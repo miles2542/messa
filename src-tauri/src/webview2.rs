@@ -161,11 +161,13 @@ pub(crate) fn show_settings<R: tauri::Runtime>(
     window: &tauri::WebviewWindow<R>,
     opened: u64,
     background_probe: bool,
+    section: Option<&str>,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
     use windows_core::Interface;
 
     let target = window.clone();
+    let reopen_script = crate::webview::settings_reopen_script(section);
     let result = window.with_webview(move |webview| {
         if opened != crate::webview::settings_generation() {
             return;
@@ -198,7 +200,7 @@ pub(crate) fn show_settings<R: tauri::Runtime>(
             let _ = target.show();
             let _ = target.set_focus();
         }
-        let _ = target.eval("window.__messaRefreshSettings?.();");
+        let _ = target.eval(&reopen_script);
     });
     if let Err(error) = result {
         eprintln!("could not reach WebView2 to resume Settings: {error}");

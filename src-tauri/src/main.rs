@@ -1,7 +1,6 @@
 // Messa: an unofficial desktop shell for Messenger on the web.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod about;
 mod badge;
 mod downloads;
 mod fonts;
