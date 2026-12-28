@@ -68,6 +68,13 @@ Build and run the full automated test suite:
 node tests/run-all.mjs
 ```
 
+### Linux (best-effort)
+
+Windows is the primary supported platform, though Messa also builds on Linux with WebKitGTK. Install these system packages before building or running a standalone binary:
+
+- **Debian / Ubuntu:** `libwebkit2gtk-4.1-dev`, `gstreamer1.0-plugins-good` (required for audio and video playback), `libayatana-appindicator3-dev` (or `libappindicator3-dev`), and `librsvg2-dev`.
+- **Arch / CachyOS:** `webkit2gtk-4.1`, `gst-plugins-good` (required for audio and video playback), `libappindicator` (renamed from `libappindicator-gtk3`), and `librsvg`.
+
 ## Themes
 
 A theme is a single `.css` file added in **Settings › Theme › Add…**. Start from [`themes/starter/starter.css`](themes/starter/starter.css) or read [`themes/README.md`](themes/README.md).
