@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::SystemTime,
 };
 
@@ -100,29 +100,36 @@ fn font_data_uri(path: &Path, data: &[u8]) -> Option<String> {
 
 /// Read the way the system's fonts are listed (fontdb), names in Mac Roman
 /// included; ttf-parser only for a variable font's weights.
-fn read_face(data: &[u8]) -> Option<FileFace> {
+fn read_face(data: Arc<Vec<u8>>) -> Option<FileFace> {
     let mut db = fontdb::Database::new();
-    db.load_font_data(data.to_vec());
+    db.load_font_source(fontdb::Source::Binary(data));
     let info = db.faces().next()?;
+    let id = info.id;
     // The typographic family ("Inter"), or for a font without one its family
     // ("Inter Medium"), in English if it has one: the way CSS names it.
     let family = info.families.first()?.0.trim().to_owned();
     if family.is_empty() {
         return None;
     }
-    let weight = ttf_parser::Face::parse(data, 0)
-        .ok()
-        .and_then(|face| {
-            face.variation_axes()
-                .into_iter()
-                .find(|axis| axis.tag == Tag::from_bytes(b"wght"))
+    let fallback_weight = info.weight.0.to_string();
+    let italic = info.style != fontdb::Style::Normal;
+    let weight = db
+        .with_face_data(id, |bytes, _| {
+            ttf_parser::Face::parse(bytes, 0)
+                .ok()
+                .and_then(|face| {
+                    face.variation_axes()
+                        .into_iter()
+                        .find(|axis| axis.tag == Tag::from_bytes(b"wght"))
+                })
+                .map(|axis| format!("{} {}", axis.min_value.round(), axis.max_value.round()))
         })
-        .map(|axis| format!("{} {}", axis.min_value.round(), axis.max_value.round()))
-        .unwrap_or_else(|| info.weight.0.to_string());
+        .flatten()
+        .unwrap_or(fallback_weight);
     Some(FileFace {
         family,
         weight,
-        italic: info.style != fontdb::Style::Normal,
+        italic,
     })
 }
 
@@ -154,7 +161,7 @@ fn added_in_dir(dir: &Path, cache: &mut HashMap<PathBuf, CachedFont>) -> Vec<(Pa
         seen.insert(path.clone());
         let cached = match cache.get(&path) {
             Some(entry) if entry.stamp == stamp => Some(entry.face.clone()),
-            _ => match fs::read(&path).ok().and_then(|data| read_face(&data)) {
+            _ => match fs::read(&path).ok().map(Arc::new).and_then(read_face) {
                 Some(face) => {
                     cache.insert(
                         path.clone(),
@@ -247,11 +254,11 @@ fn faces_for_in_dir(
                 }
             }
             _ => {
-                let Some(data) = fs::read(&path).ok() else {
+                let Some(data) = fs::read(&path).ok().map(Arc::new) else {
                     cache.remove(&path);
                     continue;
                 };
-                let Some(face) = read_face(&data) else {
+                let Some(face) = read_face(Arc::clone(&data)) else {
                     cache.remove(&path);
                     continue;
                 };
@@ -390,11 +397,11 @@ fn add_file(path: &Path, dir: &Path, lang: Lang) -> Result<String, String> {
             Lang::Vi => format!("{shown} nặng hơn 10 MB, quá lớn để Messa đưa vào trang"),
         });
     }
-    let data = fs::read(path).map_err(|err| match lang {
+    let data = Arc::new(fs::read(path).map_err(|err| match lang {
         Lang::En => format!("could not read {shown}: {err}"),
         Lang::Vi => format!("Không đọc được {shown}: {err}"),
-    })?;
-    let face = read_face(&data).ok_or_else(|| match lang {
+    })?);
+    let face = read_face(Arc::clone(&data)).ok_or_else(|| match lang {
         Lang::En => format!("{shown} isn't a font Messa can read (a .ttf or .otf file)"),
         Lang::Vi => format!("{shown} không phải phông chữ Messa đọc được (file .ttf hoặc .otf)"),
     })?;
@@ -409,9 +416,11 @@ fn add_file(path: &Path, dir: &Path, lang: Lang) -> Result<String, String> {
                 path.extension().unwrap_or_default().to_string_lossy()
             )),
         })
-        .find(|target| fs::read(target).map_or(true, |existing| existing == data))
+        .find(|target| {
+            fs::read(target).map_or(true, |existing| existing.as_slice() == data.as_slice())
+        })
         .expect("an unused name");
-    fs::write(&target, &data).map_err(|err| match lang {
+    fs::write(&target, data.as_slice()).map_err(|err| match lang {
         Lang::En => format!("could not save the font to {}: {err}", target.display()),
         Lang::Vi => format!("Không lưu được phông chữ vào {}: {err}", target.display()),
     })?;
@@ -467,7 +476,82 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_a_font_is_turned_down() {
-        assert_eq!(read_face(b"body { color: red }"), None);
+        assert_eq!(read_face(Arc::new(b"body { color: red }".to_vec())), None);
+    }
+
+    #[test]
+    fn read_face_shares_arc_buffer_without_cloning_and_matches_load_font_data() {
+        let mut sys = fontdb::Database::new();
+        sys.load_system_fonts();
+        let files: Vec<PathBuf> = sys
+            .faces()
+            .filter_map(|face| match &face.source {
+                fontdb::Source::File(path) if face.index == 0 => Some(path.clone()),
+                _ => None,
+            })
+            .filter(|path| fs::metadata(path).is_ok_and(|meta| meta.len() <= MAX_FILE))
+            .collect();
+        assert!(!files.is_empty(), "no system fonts found");
+
+        let mut checked = 0usize;
+        let mut saw_variable = false;
+        for path in files.iter().take(40) {
+            let Ok(raw) = fs::read(path) else {
+                continue;
+            };
+            let shared = Arc::new(raw.clone());
+            let expected_ptr = shared.as_ptr();
+
+            let mut db_shared = fontdb::Database::new();
+            let source = Arc::clone(&shared) as Arc<dyn AsRef<[u8]> + Sync + Send>;
+            db_shared.load_font_source(fontdb::Source::Binary(source));
+            if let Some(info) = db_shared.faces().next() {
+                let id = info.id;
+                let shared_ptr = db_shared.with_face_data(id, |bytes, _| bytes.as_ptr());
+                assert_eq!(
+                    shared_ptr,
+                    Some(expected_ptr),
+                    "fontdb::Source::Binary must borrow the shared Arc buffer without copying"
+                );
+            }
+            drop(db_shared);
+            assert_eq!(Arc::strong_count(&shared), 1);
+
+            let mut db_ref = fontdb::Database::new();
+            db_ref.load_font_data(raw.clone());
+            let expected = db_ref.faces().next().and_then(|info| {
+                let family = info.families.first()?.0.trim().to_owned();
+                if family.is_empty() {
+                    return None;
+                }
+                let weight = ttf_parser::Face::parse(&raw, 0)
+                    .ok()
+                    .and_then(|face| {
+                        face.variation_axes()
+                            .into_iter()
+                            .find(|axis| axis.tag == Tag::from_bytes(b"wght"))
+                    })
+                    .map(|axis| {
+                        saw_variable = true;
+                        format!("{} {}", axis.min_value.round(), axis.max_value.round())
+                    })
+                    .unwrap_or_else(|| info.weight.0.to_string());
+                Some(FileFace {
+                    family,
+                    weight,
+                    italic: info.style != fontdb::Style::Normal,
+                })
+            });
+            assert_eq!(
+                read_face(shared),
+                expected,
+                "mismatch for {}",
+                path.display()
+            );
+            checked += 1;
+        }
+        assert!(checked > 0, "expected to verify at least one font file");
+        let _ = saw_variable;
     }
 
     #[test]
@@ -486,7 +570,7 @@ mod tests {
         assert!(!files.is_empty(), "no system fonts found");
         let read = files
             .iter()
-            .filter_map(|path| read_face(&fs::read(path).ok()?))
+            .filter_map(|path| read_face(Arc::new(fs::read(path).ok()?)))
             .count();
         assert!(
             read * 10 >= files.len() * 9,
@@ -595,7 +679,9 @@ mod tests {
 
         // Overwrite with a different-sized font -> invalidates and updates metadata + src.
         fs::copy(second, &target).unwrap();
-        let expected_b = read_face(&fs::read(&target).unwrap()).unwrap().family;
+        let expected_b = read_face(Arc::new(fs::read(&target).unwrap()))
+            .unwrap()
+            .family;
         let updated = faces_for_in_dir(&dir, Some(&expected_b), &mut cache);
         assert_eq!(updated.len(), 1);
         assert_eq!(updated[0].family, expected_b);
