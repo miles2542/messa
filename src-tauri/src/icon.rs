@@ -386,10 +386,12 @@ mod prep_stats {
         DECODES.with(|c| c.set(c.get() + 1));
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn trim() {
         TRIMS.with(|c| c.set(c.get() + 1));
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn png_encode() {
         PNG_ENCODES.with(|c| c.set(c.get() + 1));
     }
