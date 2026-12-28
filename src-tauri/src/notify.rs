@@ -215,13 +215,74 @@ fn resolve_app_id<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     Some(app.config().identifier.clone())
 }
 
+#[cfg(windows)]
+pub fn has_app_id<R: Runtime>(app: &AppHandle<R>) -> bool {
+    resolve_app_id(app).is_some()
+}
+
+#[cfg(windows)]
+fn resolve_icon_target<R: Runtime>(
+    app: &AppHandle<R>,
+    key: &str,
+) -> (String, Option<std::path::PathBuf>) {
+    let file_name = format!("notification-icon-{key}.png");
+    let icon = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|dir| dir.join(&file_name));
+    (file_name, icon)
+}
+
+#[cfg(any(windows, test))]
+const DEFAULT_ICON_BYTES: &[u8] = include_bytes!("../icons/128x128@2x.png");
+
+#[cfg(any(windows, test))]
+fn resolve_icon_bytes(png: Option<&[u8]>) -> &[u8] {
+    png.unwrap_or(DEFAULT_ICON_BYTES)
+}
+
+#[cfg(any(windows, test))]
+fn mirror_notification_icons(dir: &std::path::Path, file_name: &str, icon_bytes: &[u8]) {
+    let _ = std::fs::create_dir_all(dir);
+    let mut names = std::collections::BTreeSet::from([
+        file_name.to_owned(),
+        "notification-icon.png".to_owned(),
+    ]);
+    let themes = crate::themes::BUILT_IN.iter().map(|(id, _)| *id);
+    names.extend(
+        themes
+            .chain(["default"])
+            .map(|key| format!("notification-icon-{key}.png")),
+    );
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let candidate = entry.file_name().to_string_lossy().into_owned();
+        if candidate.starts_with("notification-icon") && candidate.ends_with(".png") {
+            names.insert(candidate);
+        }
+    }
+    for target_name in names {
+        let target = dir.join(target_name);
+        let up_to_date = std::fs::metadata(&target)
+            .is_ok_and(|meta| meta.len() == icon_bytes.len() as u64)
+            && std::fs::read(&target).is_ok_and(|existing| existing == icon_bytes);
+        if !up_to_date {
+            let _ = std::fs::write(&target, icon_bytes);
+        }
+    }
+}
+
 /// Windows shows notifications only from apps it knows by their app ID
 /// (AppUserModelID): the installer's Start menu shortcut carries it, but the
 /// MSI's doesn't, and a copy run from elsewhere has none. So Messa registers
 /// the ID itself, with its name and icon, and runs under it. The name is the
 /// one at the top of each notification: the App name from Settings.
 #[cfg(windows)]
-pub fn register_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
+pub fn register_app_id<R: Runtime>(
+    app: &AppHandle<R>,
+    name: &str,
+    prepared: &mut crate::icon::BootIcon,
+) {
     use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 
     let Some(raw_id) = resolve_app_id(app) else {
@@ -233,13 +294,8 @@ pub fn register_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
     let id = raw_id.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
 
-    let (key, png) = crate::icon::notification_icon(app);
-    let file_name = format!("notification-icon-{key}.png");
-    let icon = app
-        .path()
-        .app_data_dir()
-        .ok()
-        .map(|dir| dir.join(&file_name));
+    let (key, png) = prepared.take_notification_icon();
+    let (file_name, icon) = resolve_icon_target(app, &key);
     let name = name.to_owned();
     // Keep synthetic/toast-smoke registration synchronous so tests observe
     // the HKCU key deterministically before probing settings.
@@ -288,12 +344,7 @@ pub fn name_app_id<R: Runtime>(app: &AppHandle<R>, name: &str) {
         return;
     };
     let (key, png) = crate::icon::notification_icon(app);
-    let file_name = format!("notification-icon-{key}.png");
-    let icon = app
-        .path()
-        .app_data_dir()
-        .ok()
-        .map(|dir| dir.join(&file_name));
+    let (file_name, icon) = resolve_icon_target(app, &key);
     let gen = APP_ID_NAME_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     sync_app_id(&id, icon.as_deref(), &file_name, png.as_deref(), name, gen);
 }
@@ -321,36 +372,10 @@ fn sync_app_id(
         KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
     };
 
-    const DEFAULT_ICON_BYTES: &[u8] = include_bytes!("../icons/128x128@2x.png");
-    let icon_bytes = png.unwrap_or(DEFAULT_ICON_BYTES);
+    let icon_bytes = resolve_icon_bytes(png);
     let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     if let Some(dir) = icon.and_then(std::path::Path::parent) {
-        let _ = std::fs::create_dir_all(dir);
-        let mut names = std::collections::BTreeSet::from([
-            file_name.to_owned(),
-            "notification-icon.png".to_owned(),
-        ]);
-        let themes = crate::themes::BUILT_IN.iter().map(|(id, _)| *id);
-        names.extend(
-            themes
-                .chain(["default"])
-                .map(|key| format!("notification-icon-{key}.png")),
-        );
-        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let candidate = entry.file_name().to_string_lossy().into_owned();
-            if candidate.starts_with("notification-icon") && candidate.ends_with(".png") {
-                names.insert(candidate);
-            }
-        }
-        for target_name in names {
-            let target = dir.join(target_name);
-            let up_to_date = std::fs::metadata(&target)
-                .is_ok_and(|meta| meta.len() == icon_bytes.len() as u64)
-                && std::fs::read(&target).is_ok_and(|existing| existing == icon_bytes);
-            if !up_to_date {
-                let _ = std::fs::write(&target, icon_bytes);
-            }
-        }
+        mirror_notification_icons(dir, file_name, icon_bytes);
     }
     unsafe {
         let mut key: HKEY = std::ptr::null_mut();
@@ -459,5 +484,63 @@ mod tests {
         assert_eq!(shown.0.len(), Shown::KEPT);
         assert!(!shown.add("mid.3"));
         assert!(shown.add("mid.1"));
+    }
+
+    #[test]
+    fn resolve_icon_bytes_uses_embedded_default_when_none() {
+        assert_eq!(resolve_icon_bytes(None), DEFAULT_ICON_BYTES);
+        let override_bytes = b"custom-png-bytes";
+        assert_eq!(resolve_icon_bytes(Some(override_bytes)), override_bytes);
+    }
+
+    #[test]
+    fn mirror_notification_icons_preserves_legacy_aliases_and_existing_variants() {
+        struct TempDir(std::path::PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = TempDir(std::env::temp_dir().join(format!(
+            "messa-notify-mirror-{}-{nanos}",
+            std::process::id()
+        )));
+        std::fs::create_dir_all(&dir.0).expect("create temp dir");
+        let historical = dir.0.join("notification-icon-oldvariant.png");
+        std::fs::write(&historical, b"stale").expect("write historical");
+
+        let default_bytes = resolve_icon_bytes(None);
+        mirror_notification_icons(&dir.0, "notification-icon-default.png", default_bytes);
+
+        let mut expected = vec![
+            "notification-icon.png".to_string(),
+            "notification-icon-default.png".to_string(),
+            "notification-icon-oldvariant.png".to_string(),
+        ];
+        for (id, _) in crate::themes::BUILT_IN {
+            expected.push(format!("notification-icon-{id}.png"));
+        }
+        for name in &expected {
+            assert_eq!(
+                std::fs::read(dir.0.join(name)).expect("read alias"),
+                default_bytes,
+                "{name} should match default bytes"
+            );
+        }
+
+        let custom = b"override-png";
+        mirror_notification_icons(&dir.0, "notification-icon-teams.deadbeef.png", custom);
+        expected.push("notification-icon-teams.deadbeef.png".to_string());
+        for name in &expected {
+            assert_eq!(
+                std::fs::read(dir.0.join(name)).expect("read updated alias"),
+                custom,
+                "{name} should be updated to override bytes"
+            );
+        }
     }
 }

@@ -173,7 +173,9 @@ fn main() {
             let handle = app.handle();
             let settings = settings::init(handle);
             #[cfg(windows)]
-            notify::register_app_id(handle, settings.app_name());
+            let mut boot_icon = icon::prepare_boot(handle, &settings, notify::has_app_id(handle));
+            #[cfg(windows)]
+            notify::register_app_id(handle, settings.app_name(), &mut boot_icon);
             #[cfg(target_os = "linux")]
             {
                 linux::check_gstreamer_runtime();
@@ -189,13 +191,11 @@ fn main() {
             webview::create_main_window(handle, &settings)?;
             settings::schedule_dnd_resume_on_boot(handle, settings.dnd_resume.clone());
             menu::install(handle)?;
+            #[cfg(windows)]
+            icon::apply_boot(handle, boot_icon);
+            #[cfg(not(windows))]
             if icon::has_override(&settings) {
                 icon::apply(handle);
-            } else {
-                #[cfg(windows)]
-                if let Some(window) = handle.get_webview_window(MAIN_WINDOW) {
-                    icon::apply_to(&window);
-                }
             }
             notify::route_clicks(handle)?;
             if !synthetic && !probe_mode && probe_profile.is_none() {
