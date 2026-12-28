@@ -68,6 +68,13 @@ Chạy bộ kiểm thử tự động:
 node tests/run-all.mjs
 ```
 
+### Linux (hỗ trợ không chính thức)
+
+Windows vẫn là nền tảng chính thức, nhưng bạn có thể tự build Messa trên Linux bằng WebKitGTK. Cài sẵn các gói hệ thống sau trước khi build hoặc chạy bản thực thi trực tiếp:
+
+- **Debian / Ubuntu:** `libwebkit2gtk-4.1-dev`, `gstreamer1.0-plugins-good` (cần cho phát âm thanh và video), `libayatana-appindicator3-dev` (hoặc `libappindicator3-dev`) và `librsvg2-dev`.
+- **Arch / CachyOS:** `webkit2gtk-4.1`, `gst-plugins-good` (cần cho phát âm thanh và video), `libappindicator` (tên mới của `libappindicator-gtk3`) và `librsvg`.
+
 ## Tự làm theme
 
 Theme là một file `.css` duy nhất, thêm vào ở **Cài đặt › Theme › Thêm…**. Bắt đầu từ [`themes/starter/starter.css`](themes/starter/starter.css) hoặc xem hướng dẫn tại [`themes/README.md`](themes/README.md).

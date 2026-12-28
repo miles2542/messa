@@ -179,6 +179,8 @@ pub fn create_main_window<R: Runtime>(
     apply_default_main_chrome(&window, settings);
     #[cfg(windows)]
     configure_webview2(&window, initial_probe);
+    #[cfg(target_os = "linux")]
+    crate::linux::configure_messenger_webview(&window);
     if start_hidden {
         schedule_low_memory_if_hidden(app);
     }
@@ -570,6 +572,8 @@ pub fn open_settings_section<R: Runtime>(app: &AppHandle<R>, section: Option<&st
                     );
                 }
                 icon::apply_to(&window);
+                #[cfg(target_os = "linux")]
+                crate::linux::configure_settings_webview(&window);
             }
             Err(err) => eprintln!("could not open settings: {err}"),
         }
@@ -741,7 +745,18 @@ pub fn set_memory_usage_low<R: Runtime>(
     });
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn set_memory_usage_low<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    low: bool,
+    expected_gen: Option<u64>,
+) {
+    if low {
+        crate::linux::trim_hidden_memory(window, expected_gen, &MEMORY_TARGET_GEN);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn set_memory_usage_low<R: Runtime>(
     _window: &tauri::WebviewWindow<R>,
     _low: bool,
@@ -978,6 +993,8 @@ fn open_popup<R: Runtime>(
             }
             restore_normal_memory(app);
             icon::apply_to(&window);
+            #[cfg(target_os = "linux")]
+            crate::linux::configure_messenger_webview(&window);
             NewWindowResponse::Create { window }
         }
         Err(err) => {

@@ -309,6 +309,9 @@ fn scan_system_fonts() -> Vec<String> {
         })
         .filter(|family| !family.is_empty() && !family.starts_with('.'))
         .collect();
+    drop(db);
+    #[cfg(target_os = "linux")]
+    crate::linux::trim_heap();
     sorted(names)
 }
 
