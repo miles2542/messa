@@ -1,6 +1,7 @@
 // Runs the page script's reply from a notification (createReplyController)
 // against a fake Messenger. `node tests/notification-reply.mjs`
-import { createReplyController } from '../src-tauri/src/inject/features/notification-reply.ts';
+import { createReplyController, installNotificationReply } from '../src-tauri/src/inject/features/notification-reply.ts';
+import { installRoutes } from '../src-tauri/src/inject/features/routes.ts';
 
 const waitFor = async (check, ms) => {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) {
@@ -210,6 +211,76 @@ const check = (name, ok, detail) => results.push(`${ok ? 'PASS' : 'FAIL'} ${name
     'strayDrafts caps at 30 entries with FIFO eviction',
     evictedText === '' && retainedText === 'draft-30',
     { evictedText, retainedText },
+  );
+}
+{
+  const invocations = [];
+  const winListeners = [];
+  const docListeners = [];
+  const root = { toggleAttribute() {}, hasAttribute: () => false };
+  const loc = { pathname: '/messages/t/123456/', href: 'https://www.facebook.com/messages/t/123456/' };
+  const doc = {
+    documentElement: root,
+    body: null,
+    activeElement: null,
+    hasFocus: () => true,
+    execCommand: () => true,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: (type, fn) => docListeners.push({ type, fn }),
+  };
+  const win = {
+    focus() {},
+    addEventListener: (type, fn) => winListeners.push({ type, fn }),
+  };
+  const rt = {
+    win,
+    doc,
+    loc,
+    invoke: (cmd, args) => {
+      invocations.push({ cmd, args });
+      return Promise.resolve();
+    },
+    say: (en) => en,
+    waitFor: async () => null,
+    withRoot: (use) => use(root),
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    setInterval: () => 0,
+    clearInterval: () => {},
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+  };
+  const prevKeyboardEvent = globalThis.KeyboardEvent;
+  const prevHistory = globalThis.history;
+  globalThis.KeyboardEvent = class {
+    constructor(_type, init) { Object.assign(this, init); }
+  };
+  globalThis.history = { pushState() {}, replaceState() {}, back() {} };
+  try {
+    installNotificationReply(rt, {
+      shown: new Map(),
+      createNotification: () => ({ onclick: null }),
+      openThread: () => {},
+    });
+    const routes = installRoutes(rt, {
+      isViewerOpen: () => false,
+      onViewerTick: () => {},
+      onViewerToggle: () => {},
+    });
+    loc.pathname = '/messages/t/789012/';
+    routes.syncRoute();
+  } finally {
+    if (prevKeyboardEvent === undefined) delete globalThis.KeyboardEvent;
+    else globalThis.KeyboardEvent = prevKeyboardEvent;
+    if (prevHistory === undefined) delete globalThis.history;
+    else globalThis.history = prevHistory;
+  }
+  check(
+    'does not attach focus listener or invoke clear_notifications on focus/route change',
+    !winListeners.some((l) => l.type === 'focus') &&
+      invocations.every((call) => call.cmd !== 'clear_notifications'),
+    { winEvents: winListeners.map((l) => l.type), invocations },
   );
 }
 

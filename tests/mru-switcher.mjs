@@ -5,6 +5,7 @@ import {
   createMruSwitcher,
   extractThreadKey,
   ID_MRU_SWITCHER,
+  MAX_META_CACHE,
   normalizeThreadHref,
   wrapIndex,
 } from '../src-tauri/src/inject/features/mru-switcher.ts';
@@ -656,6 +657,82 @@ run('unmounted/virtualized MRU target navigates via pushState + popstate without
   assert.deepEqual(h.pushStates, ['/messages/e2ee/t/102/']);
   assert.deepEqual(h.popStates, ['/messages/e2ee/t/102/']);
   assert.equal(h.loc.pathname, '/messages/e2ee/t/102/');
+});
+
+run('metaByKey stays bounded after scanning >200 rows while preserving MRU, visible, and active session entries', () => {
+  const initial = Array.from({ length: 10 }, (_, i) => ({
+    id: `mru-${i}`,
+    title: `MRU ${i}`,
+    avatarUrl: `https://cdn.example/mru-${i}.jpg`,
+  }));
+  const h = createHarness(initial);
+
+  // Visit 5 rows so mruKeys holds ['mru-4', 'mru-3', 'mru-2', 'mru-1', 'mru-0'].
+  for (let i = 1; i <= 4; i += 1) {
+    h.loc.pathname = `/messages/t/mru-${i}/`;
+    h.switcher.recordRoute(h.loc.pathname);
+  }
+  assert.deepEqual(h.switcher.getHistory(), ['mru-4', 'mru-3', 'mru-2', 'mru-1', 'mru-0']);
+
+  // Scroll through 220 distinct non-MRU rows across 22 visible batches of 10.
+  for (let batch = 0; batch < 22; batch += 1) {
+    const rows = Array.from({ length: 10 }, (_, j) => {
+      const idx = batch * 10 + j;
+      return { id: `scan-${idx}`, title: `Scan ${idx}`, avatarUrl: `https://cdn.example/scan-${idx}.jpg` };
+    });
+    h.setVisibleChats(rows);
+    // Trigger scanVisibleChats + pruneMeta while staying on current MRU chat.
+    h.switcher.recordRoute('/messages/t/mru-4/');
+  }
+
+  assert.ok(
+    h.switcher.getMetaCacheSize() <= MAX_META_CACHE,
+    `expected meta cache <= ${MAX_META_CACHE}, got ${h.switcher.getMetaCacheSize()}`,
+  );
+
+  // Open HUD and verify all MRU entries retained original titles and visible rows retained theirs.
+  h.fireKey('keydown', { key: 'Tab', code: 'Tab', ctrlKey: true });
+  h.advance(160);
+  const hud = h.getHud();
+  assert.ok(hud);
+  const titles = hud.querySelectorAll('.fmess-mru-title').map((el) => el.textContent);
+  // First 5 are MRU (mru-4..mru-0); next 3 are the first 3 currently visible rows (scan-210..scan-212).
+  assert.deepEqual(titles, ['MRU 4', 'MRU 3', 'MRU 2', 'MRU 1', 'MRU 0', 'Scan 210', 'Scan 211', 'Scan 212']);
+
+  // Even if the DOM changes while the switcher is open, the active session snapshot keeps its entries intact.
+  h.setVisibleChats([{ id: 'other-1', title: 'Other 1' }]);
+  h.switcher.syncPrivacy();
+  const titlesWhileOpen = h.getHud().querySelectorAll('.fmess-mru-title').map((el) => el.textContent);
+  assert.deepEqual(titlesWhileOpen, ['MRU 4', 'MRU 3', 'MRU 2', 'MRU 1', 'MRU 0', 'Scan 210', 'Scan 211', 'Scan 212']);
+  h.switcher.cancel();
+
+  // An evicted row (scan-0: not in mruKeys, not visible, not in session) loses cached metadata -> fallback title.
+  h.loc.pathname = '/messages/t/scan-0/';
+  h.switcher.recordRoute('/messages/t/scan-0/');
+  h.fireKey('keydown', { key: 'Tab', code: 'Tab', ctrlKey: true });
+  h.advance(160);
+  const evictedTitle = h.getHud().querySelectorAll('.fmess-mru-title')[0]?.textContent;
+  assert.equal(evictedTitle, 'Conversation');
+  h.switcher.cancel();
+
+  // Simultaneously visible rows exceeding MAX_META_CACHE are all retained while visible, then pruned after scrolling past.
+  const largeVisible = Array.from({ length: 80 }, (_, i) => ({
+    id: `big-${i}`,
+    title: `Big ${i}`,
+  }));
+  h.setVisibleChats(largeVisible);
+  h.switcher.recordRoute('/messages/t/mru-4/');
+  assert.ok(h.switcher.getMetaCacheSize() >= 80, `expected >= 80 visible rows kept, got ${h.switcher.getMetaCacheSize()}`);
+
+  h.setVisibleChats([{ id: 'tail-1', title: 'Tail 1' }]);
+  h.switcher.recordRoute('/messages/t/mru-4/');
+  assert.ok(
+    h.switcher.getMetaCacheSize() <= MAX_META_CACHE,
+    `expected meta cache pruned <= ${MAX_META_CACHE}, got ${h.switcher.getMetaCacheSize()}`,
+  );
+
+  h.switcher.dispose();
+  assert.equal(h.switcher.getMetaCacheSize(), 0);
 });
 
 console.log(results.join('\n'));

@@ -333,12 +333,28 @@ export function createRuntime(env: RuntimeEnv = {}): Runtime {
     });
 
   const within = <T>(promise: Promise<T>, ms: number): Promise<T | null> =>
-    Promise.race([
-      promise,
-      new Promise<null>((resolve) => {
-        nativeSetTimeout(() => resolve(null), ms);
-      }),
-    ]);
+    new Promise<T | null>((resolve, reject) => {
+      let settled = false;
+      const timer = nativeSetTimeout(() => {
+        if (settled) return;
+        settled = true;
+        resolve(null);
+      }, ms);
+      promise.then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          nativeClearTimeout(timer);
+          resolve(value);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          nativeClearTimeout(timer);
+          reject(err);
+        },
+      );
+    });
 
   const waitFor = async <T>(check: () => T | null | undefined | false, ms: number): Promise<T | null> => {
     for (const end = Date.now() + ms; Date.now() < end; await new Promise<void>((resolve) => { nativeSetTimeout(resolve, 100); })) {

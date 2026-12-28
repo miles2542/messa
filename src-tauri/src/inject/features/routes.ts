@@ -6,7 +6,6 @@ export interface RoutesDeps {
   isViewerOpen: () => boolean;
   onViewerTick: () => void;
   onViewerToggle: (open: boolean) => void;
-  onClearOpenChatNotifications: () => void;
   onRouteChange?: () => void;
 }
 
@@ -116,7 +115,6 @@ export function installRoutes(rt: Runtime, deps: RoutesDeps): RoutesHandle {
       if (anotherChat) chatVisit += 1;
       if (/^\/messages\/(e2ee\/)?t\//.test(lastPath)) {
         focusComposer();
-        rt.setTimeout(() => deps.onClearOpenChatNotifications());
         if (anotherChat) {
           const previousBox = findComposerTextbox(doc);
           const visit = chatVisit;

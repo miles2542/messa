@@ -415,12 +415,6 @@ fn sync_app_id(
     }
 }
 
-/// Called by inject.js when a chat is read in Messa. Currently a no-op on Windows.
-#[tauri::command]
-pub fn clear_notifications(thread: String) {
-    let _ = thread;
-}
-
 /// A click on a notification brings Messa forward and replays the click in
 /// the page, so Messenger's own handler opens the right conversation.
 pub fn route_clicks<R: Runtime>(app: &AppHandle<R>) -> tauri_plugin_notification::Result<()> {
