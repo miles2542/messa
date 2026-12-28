@@ -4,20 +4,20 @@
 //
 // Live-account safeguards:
 //   - NEVER sends messages (no Enter in composer, no Send button clicks).
-//   - NEVER opens unread chats (strict DOM + MWPIsThreadUnread guard).
+//   - NEVER opens unread chats (live href re-lookup + hit-target check + isReadRow guard immediately before click).
 //   - NEVER clicks call/video buttons.
 //   - NEVER logs contact names, message text, thread IDs, or auth tokens.
-//   - Always clears composer draft (Ctrl+A + Backspace) and verifies empty.
+//   - Refuses to type into a composer with a pre-existing draft, and strictly asserts connected empty composer after clear.
 //
 // Usage:
-//   node tests/app/bench.mjs [--runs 2] [--window-size 1280x800] [--priority normal] [--out <file.json>] [--md <file.md>]
+//   node tests/app/bench.mjs [--runs 2] [--window-size 1280x800] [--priority normal] [--probe-profile <dir>] [--out <file.json>] [--md <file.md>]
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { acquireLease, parsePriority } from './probe-queue.mjs';
+import { DEFAULT_PROBE_PROFILE, acquireLease, getLeaseInfo, parsePriority } from './probe-queue.mjs';
 import { queryMessaMemory } from './sample-memory.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -29,12 +29,13 @@ function fail(msg) {
   process.exit(1);
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const opts = {
     runs: 2,
     windowSize: '1280x800',
     priority: 'normal',
     queueWait: 300,
+    probeProfile: DEFAULT_PROBE_PROFILE,
     out: null,
     md: null,
   };
@@ -71,6 +72,9 @@ function parseArgs(argv) {
         opts.queueWait = val;
         break;
       }
+      case '--probe-profile':
+        opts.probeProfile = path.resolve(next());
+        break;
       case '--out':
         opts.out = path.resolve(next());
         break;
@@ -80,7 +84,7 @@ function parseArgs(argv) {
       case '--help':
       case '-h':
         console.log(
-          'Usage: node tests/app/bench.mjs [--runs 2] [--window-size 1280x800] [--priority high|normal|low|0..9] [--queue-wait <s>] [--out <file.json>] [--md <file.md>]',
+          'Usage: node tests/app/bench.mjs [--runs 2] [--window-size 1280x800] [--priority high|normal|low|0..9] [--queue-wait <s>] [--probe-profile <dir>] [--out <file.json>] [--md <file.md>]',
         );
         process.exit(0);
       default:
@@ -90,7 +94,198 @@ function parseArgs(argv) {
   return opts;
 }
 
-const PROBE_SCRIPT = `
+// Self-contained helpers exported for unit tests AND serialized verbatim into PROBE_SCRIPT.
+export function normalizeComposerText(text) {
+  return String(text || '').replace(/[\u200b\ufeff]/g, '').trim();
+}
+
+export function extractThreadIdFromHref(href) {
+  const m = String(href || '').match(/\/t\/(\d+)/);
+  return m ? m[1] : null;
+}
+
+export async function revalidateReadRowByHref(href, deps = {}) {
+  const doc = deps.doc || document;
+  const win = deps.win || window;
+  const isReadRow = deps.isReadRow || win.__messaTest?.isReadRow;
+  const expectedId = deps.expectedThreadId ?? extractThreadIdFromHref(href);
+  if (!href || typeof href !== 'string') {
+    return { ok: false, reason: 'missing-href' };
+  }
+
+  const links = [...doc.querySelectorAll('[role="navigation"] [role="grid"] a[href]')];
+  const link = links.find((el) => el.getAttribute('href') === href) || null;
+  if (!link) return { ok: false, reason: 'link-disappeared' };
+  if (link.isConnected === false) return { ok: false, reason: 'link-disconnected' };
+
+  const actualId = extractThreadIdFromHref(link.getAttribute('href'));
+  if (expectedId && actualId !== expectedId) {
+    return { ok: false, reason: 'thread-id-mismatch' };
+  }
+
+  const r = link.getBoundingClientRect();
+  if (
+    r.width < 20 ||
+    r.height < 20 ||
+    r.top < 0 ||
+    r.bottom > win.innerHeight ||
+    r.left < 0 ||
+    r.left >= win.innerWidth
+  ) {
+    return { ok: false, reason: 'link-out-of-view' };
+  }
+
+  const cx = Math.round(r.left + Math.min(r.width / 2, 120));
+  const cy = Math.round(r.top + r.height / 2);
+  if (cx < 0 || cy < 0 || cx >= win.innerWidth || cy >= win.innerHeight) {
+    return { ok: false, reason: 'click-point-out-of-view' };
+  }
+
+  if (typeof doc.elementFromPoint === 'function') {
+    const hit = doc.elementFromPoint(cx, cy);
+    if (!hit || (hit !== link && !link.contains(hit))) {
+      return { ok: false, reason: 'hit-target-mismatch' };
+    }
+  }
+
+  // Catch any unread marker placed on the enclosing row wrapper outside the anchor.
+  const row = link.closest?.('[role="row"]');
+  if (
+    row &&
+    row !== link &&
+    (row.matches?.('[data-fmess-unread], [aria-label*="unread" i]') ||
+      row.querySelector?.('[data-fmess-unread], [aria-label*="unread" i]'))
+  ) {
+    return { ok: false, reason: 'row-unread-marker' };
+  }
+
+  if (typeof isReadRow !== 'function') {
+    return { ok: false, reason: 'missing-isReadRow' };
+  }
+  let check;
+  try {
+    check = await isReadRow(link);
+  } catch {
+    return { ok: false, reason: 'isReadRow-error' };
+  }
+  if (!check || check.read !== true) {
+    return { ok: false, reason: check?.reason || 'became-unread' };
+  }
+
+  return { ok: true, link, cx, cy, href, readReason: check.reason || 'read' };
+}
+
+export async function runSafeTypingPhase({
+  queryComposer,
+  sendInput,
+  sleep,
+  chunks = ['bench ', 'draft ', 'probe ', '12345'],
+}) {
+  const tb = queryComposer();
+  if (!tb || tb.isConnected === false) {
+    return {
+      skipped: true,
+      skipReason: 'missing-composer',
+      composerCleared: true,
+      composerConfirmedEmpty: true,
+      remainingLength: 0,
+    };
+  }
+
+  const preExisting = normalizeComposerText(tb.textContent);
+  if (preExisting.length > 0) {
+    return {
+      skipped: true,
+      skipReason: 'pre-existing-draft',
+      preExistingDraftLength: preExisting.length,
+      composerCleared: true,
+      composerConfirmedEmpty: false,
+      remainingLength: preExisting.length,
+    };
+  }
+
+  const r = tb.getBoundingClientRect();
+  await sendInput([
+    { click: [Math.round(r.left + Math.min(40, r.width / 2)), Math.round(r.top + r.height / 2)] },
+  ]);
+  await sleep(100);
+
+  // Re-verify after focusing in case a saved draft hydrated into the composer.
+  const focusedTb = queryComposer();
+  if (!focusedTb || focusedTb.isConnected === false) {
+    return {
+      skipped: true,
+      skipReason: 'composer-disconnected-before-type',
+      composerCleared: true,
+      composerConfirmedEmpty: true,
+      remainingLength: 0,
+    };
+  }
+  const draftAfterFocus = normalizeComposerText(focusedTb.textContent);
+  if (draftAfterFocus.length > 0) {
+    return {
+      skipped: true,
+      skipReason: 'pre-existing-draft',
+      preExistingDraftLength: draftAfterFocus.length,
+      composerCleared: true,
+      composerConfirmedEmpty: false,
+      remainingLength: draftAfterFocus.length,
+    };
+  }
+
+  for (const c of chunks) {
+    await sendInput([{ type: c }]);
+    await sleep(80);
+  }
+
+  const clearComposer = async (refocus) => {
+    if (refocus) {
+      const target = queryComposer();
+      if (target && target.isConnected !== false) {
+        const cr = target.getBoundingClientRect();
+        await sendInput([
+          { click: [Math.round(cr.left + Math.min(40, cr.width / 2)), Math.round(cr.top + cr.height / 2)] },
+        ]);
+        await sleep(60);
+      }
+    }
+    await sendInput([
+      { key: 'a', modifiers: ['ctrl'] },
+      { key: 'Backspace' },
+    ]);
+    await sleep(120);
+  };
+
+  await clearComposer(false);
+  let currentTb = queryComposer();
+  let remaining = currentTb && currentTb.isConnected !== false ? normalizeComposerText(currentTb.textContent) : null;
+  if (remaining !== null && remaining.length > 0) {
+    await clearComposer(true);
+    currentTb = queryComposer();
+    remaining = currentTb && currentTb.isConnected !== false ? normalizeComposerText(currentTb.textContent) : null;
+  }
+
+  if (!currentTb || currentTb.isConnected === false || remaining === null) {
+    return {
+      skipped: false,
+      composerCleared: false,
+      composerConfirmedEmpty: false,
+      remainingLength: null,
+      clearError: 'composer-disconnected',
+    };
+  }
+
+  const confirmedEmpty = remaining.length === 0;
+  return {
+    skipped: false,
+    composerCleared: confirmedEmpty,
+    composerConfirmedEmpty: confirmedEmpty,
+    remainingLength: remaining.length,
+  };
+}
+
+export function buildProbeScript() {
+  return `
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const median = (arr) => {
   if (!arr.length) return null;
@@ -116,6 +311,11 @@ const fnv1a = (input) => {
   }
   return (h >>> 0).toString(16).padStart(8, '0');
 };
+
+${normalizeComposerText.toString()}
+${extractThreadIdFromHref.toString()}
+${revalidateReadRowByHref.toString()}
+${runSafeTypingPhase.toString()}
 
 const sendInput = async (steps) => {
   const prev = window.__fmessInputDone || 0;
@@ -153,6 +353,8 @@ const metricDelta = (before, after) => ({
   JSEventListenersDelta: round2((after.JSEventListeners ?? 0) - (before.JSEventListeners ?? 0)),
   JSHeapUsedMBDelta: round2(((after.JSHeapUsedSize ?? 0) - (before.JSHeapUsedSize ?? 0)) / (1024 * 1024)),
 });
+
+const afterNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null);
 
 const measurePhase = async (fn) => {
   const perfBefore = await getPerfMetrics();
@@ -211,81 +413,23 @@ const measurePhase = async (fn) => {
   };
 };
 
-const afterNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null);
-
-// Safe DOM unread check matching features/notifications.ts hidden-text logic.
-const rowTexts = (row) => {
-  const texts = [];
-  const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const isEmoji = node instanceof HTMLImageElement && node.alt && node.getBoundingClientRect().width <= 24;
-    if (node.nodeType !== Node.TEXT_NODE && !isEmoji) continue;
-    const text = isEmoji ? node.alt : node.textContent.trim();
-    const box = (isEmoji ? node : node.parentElement)?.getBoundingClientRect();
-    if (text && box) texts.push({ text, visible: box.width > 1 && box.height > 1 });
-  }
-  return texts;
-};
-
-const isDomUnread = (row) => {
-  const texts = rowTexts(row);
-  const nameIdx = texts.findIndex((part) => part.visible);
-  if (nameIdx < 0) return true; // fail closed: unknown structure treated as unread
-  if (texts.slice(nameIdx + 1).some((part) => !part.visible)) return true;
-  // Also fail closed on bold name/preview spans (Messenger marks unread rows bold).
-  const spans = [...row.querySelectorAll('span')].filter((el) => {
-    const r = el.getBoundingClientRect();
-    return r.width > 1 && r.height > 1 && el.childElementCount === 0 && el.textContent.trim().length > 0;
-  });
-  return spans.some((el) => {
-    const w = parseInt(getComputedStyle(el).fontWeight, 10);
-    return Number.isFinite(w) && w >= 600;
-  });
-};
-
-const loadModules = (names) =>
-  new Promise((resolve) => {
-    const timer = setTimeout(resolve, 10000);
-    try {
-      window.require('Bootloader').loadModules(names, () => {
-        clearTimeout(timer);
-        resolve();
-      }, 'messa-bench');
-    } catch {
-      clearTimeout(timer);
-      resolve();
-    }
-  });
-
-const int64Key = (id) => [Number(BigInt(id) >> 32n), Number(BigInt(id) & 0xffffffffn)];
-
 const pickReadChats = async (limit = 3) => {
-  let db = null;
-  let ReQL = null;
-  let isThreadUnreadForViewer = null;
-  let unreadGuardMode = 'dom-only';
+  const isReadRow = window.__messaTest?.isReadRow;
+  if (typeof isReadRow !== 'function') {
+    return { picked: [], skippedUnread: 0, unreadGuardMode: 'missing-isReadRow', totalVisibleLinks: 0 };
+  }
 
-  try {
-    await loadModules(['ReQL', 'LSDatabaseSingleton', 'MWPIsThreadUnread']);
-    ReQL = window.require('ReQL');
-    db = await window.require('LSDatabaseSingleton').LSDatabaseSingleton;
-    const mod = window.require('MWPIsThreadUnread');
-    if (typeof mod?.isThreadUnreadForViewer === 'function') {
-      isThreadUnreadForViewer = mod.isThreadUnreadForViewer;
-      unreadGuardMode = 'dom+MWPIsThreadUnread';
-    }
-  } catch {}
-
-  const currentId = location.pathname.match(/\\/t\\/(\\d+)/)?.[1] ?? null;
+  const currentId = extractThreadIdFromHref(location.pathname);
   const links = [...document.querySelectorAll('[role="navigation"] [role="grid"] a[href*="/t/"]')];
   const seen = new Set();
   const picked = [];
   let skippedUnread = 0;
+  let sawMwpRead = false;
 
   for (const link of links) {
     if (picked.length >= limit) break;
     const href = link.getAttribute('href') || '';
-    const id = href.match(/\\/t\\/(\\d+)/)?.[1];
+    const id = extractThreadIdFromHref(href);
     if (!id || seen.has(id)) continue;
     seen.add(id);
     if (id === currentId) continue;
@@ -293,28 +437,22 @@ const pickReadChats = async (limit = 3) => {
     const r = link.getBoundingClientRect();
     if (r.width < 20 || r.height < 20 || r.top < 0 || r.bottom > window.innerHeight) continue;
 
-    if (isDomUnread(link)) {
+    const check = await revalidateReadRowByHref(href, { expectedThreadId: id, isReadRow });
+    if (!check.ok) {
       skippedUnread += 1;
       continue;
     }
-
-    if (isThreadUnreadForViewer && ReQL && db?.tables?.threads) {
-      try {
-        const thread = await ReQL.firstAsync(ReQL.fromTableAscending(db.tables.threads).getKeyRange(int64Key(id)));
-        if (!thread || isThreadUnreadForViewer(thread)) {
-          skippedUnread += 1;
-          continue;
-        }
-      } catch {
-        skippedUnread += 1;
-        continue;
-      }
-    }
-
-    picked.push({ id, link });
+    if (check.readReason === 'dom+mwp-read') sawMwpRead = true;
+    // Store only href and thread id; never retain stale DOM references or coordinates.
+    picked.push({ id, href });
   }
 
-  return { picked, skippedUnread, unreadGuardMode, totalVisibleLinks: seen.size };
+  return {
+    picked,
+    skippedUnread,
+    unreadGuardMode: sawMwpRead ? 'dom+MWPIsThreadUnread' : 'messaTest.isReadRow(dom-only)',
+    totalVisibleLinks: seen.size,
+  };
 };
 
 const mainFingerprint = () => {
@@ -327,33 +465,59 @@ const mainFingerprint = () => {
   return fnv1a(combined);
 };
 
+const isScrollableY = (el) => {
+  if (!el || !(el instanceof Element)) return false;
+  const st = getComputedStyle(el);
+  return /(auto|scroll)/.test(st.overflowY) && el.scrollHeight > el.clientHeight + 20;
+};
+
 const findScrollable = (startEl) => {
+  if (!startEl) return null;
   for (let el = startEl; el && el !== document.body; el = el.parentElement) {
-    const st = getComputedStyle(el);
-    if (/(auto|scroll)/.test(st.overflowY) && el.scrollHeight > el.clientHeight + 20) {
-      return el;
+    if (isScrollableY(el)) return el;
+  }
+  let best = null;
+  let bestRange = 0;
+  for (const el of startEl.querySelectorAll('*')) {
+    if (!isScrollableY(el)) continue;
+    const range = el.scrollHeight - el.clientHeight;
+    if (range > bestRange) {
+      best = el;
+      bestRange = range;
     }
   }
-  return startEl;
+  return best || startEl;
 };
 
 const startPerf = await getPerfMetrics();
 const { picked, skippedUnread, unreadGuardMode, totalVisibleLinks } = await pickReadChats(3);
 
-// Phase 1: Verified chat switching (anonymized header/log fingerprint OR pathname change).
+// Phase 1: Verified chat switching with immediate href/coordinate/isReadRow revalidation before each click.
 const chatSwitchPhase = await measurePhase(async () => {
   const attempts = [];
+  let revalidatedCount = 0;
+  let skippedOnRevalidate = 0;
+
   for (const cand of picked) {
-    const prevPath = location.pathname;
-    const prevFp = mainFingerprint();
-    const r = cand.link.getBoundingClientRect();
-    if (r.width < 10 || r.height < 10) {
-      attempts.push({ succeeded: false, pathChanged: false, fpChanged: false, settleMs: null });
+    const check = await revalidateReadRowByHref(cand.href, { expectedThreadId: cand.id });
+    if (!check.ok) {
+      skippedOnRevalidate += 1;
+      attempts.push({
+        succeeded: false,
+        revalidated: false,
+        skipReason: check.reason,
+        pathChanged: false,
+        fpChanged: false,
+        settleMs: null,
+      });
       continue;
     }
+    revalidatedCount += 1;
 
+    const prevPath = location.pathname;
+    const prevFp = mainFingerprint();
     const t0 = performance.now();
-    await sendInput([{ click: [Math.round(r.left + Math.min(r.width / 2, 120)), Math.round(r.top + r.height / 2)] }]);
+    await sendInput([{ click: [check.cx, check.cy] }]);
 
     let changed = false;
     let pathChanged = false;
@@ -388,7 +552,14 @@ const chatSwitchPhase = await measurePhase(async () => {
     if (changed && settleMs === null) {
       settleMs = round2(performance.now() - t0);
     }
-    attempts.push({ succeeded: changed, pathChanged, fpChanged, settleMs });
+    attempts.push({
+      succeeded: changed,
+      revalidated: true,
+      readReason: check.readReason,
+      pathChanged,
+      fpChanged,
+      settleMs,
+    });
     await sleep(300);
   }
 
@@ -397,6 +568,8 @@ const chatSwitchPhase = await measurePhase(async () => {
     unreadGuardMode,
     skippedUnread,
     totalVisibleLinks,
+    revalidatedCount,
+    skippedOnRevalidate,
     switchesAttempted: attempts.length,
     switchesSucceeded: attempts.filter((a) => a.succeeded).length,
     medianSettleMs: round2(median(succeededLatencies)),
@@ -405,39 +578,14 @@ const chatSwitchPhase = await measurePhase(async () => {
   };
 });
 
-// Phase 2: Composer typing + guaranteed Ctrl+A + Backspace draft clear (never sends!).
-const typingPhase = await measurePhase(async () => {
-  const tb = document.querySelector('[role="main"] [role="textbox"][contenteditable="true"]');
-  if (!tb) return { skipped: true, composerCleared: true };
-  const r = tb.getBoundingClientRect();
-  await sendInput([{ click: [Math.round(r.left + Math.min(40, r.width / 2)), Math.round(r.top + r.height / 2)] }]);
-  await sleep(100);
-
-  const chunks = ['bench ', 'draft ', 'probe ', '12345'];
-  for (const c of chunks) {
-    await sendInput([{ type: c }]);
-    await sleep(80);
-  }
-
-  const clearComposer = async () => {
-    await sendInput([
-      { key: 'a', modifiers: ['ctrl'] },
-      { key: 'Backspace' },
-    ]);
-    await sleep(120);
-  };
-  await clearComposer();
-  let remaining = (tb.textContent || '').replace(/\\u200b/g, '').trim();
-  if (remaining.length > 0) {
-    await clearComposer();
-    remaining = (tb.textContent || '').replace(/\\u200b/g, '').trim();
-  }
-  return {
-    skipped: false,
-    composerCleared: remaining.length === 0,
-    remainingLength: remaining.length,
-  };
-});
+// Phase 2: Composer typing with pre-existing draft guard + guaranteed connected empty check (never sends!).
+const typingPhase = await measurePhase(async () =>
+  runSafeTypingPhase({
+    queryComposer: () => document.querySelector('[role="main"] [role="textbox"][contenteditable="true"]'),
+    sendInput,
+    sleep,
+  }),
+);
 
 // Phase 3: Message log scroll.
 const logScrollPhase = await measurePhase(async () => {
@@ -452,18 +600,28 @@ const logScrollPhase = await measurePhase(async () => {
     await sendInput([{ wheel: [cx, cy, 0, -420] }]);
     await sleep(60);
   }
+  const mid = scroller.scrollTop;
   for (let i = 0; i < 6; i += 1) {
     await sendInput([{ wheel: [cx, cy, 0, 420] }]);
     await sleep(60);
   }
   await sleep(150);
-  return { skipped: false, beforeScrollTop: Math.round(before), afterScrollTop: Math.round(scroller.scrollTop) };
+  return {
+    skipped: false,
+    scrollableFound: scroller.scrollHeight > scroller.clientHeight + 20,
+    beforeScrollTop: Math.round(before),
+    midScrollTop: Math.round(mid),
+    afterScrollTop: Math.round(scroller.scrollTop),
+    maxScrollDelta: Math.round(Math.abs(mid - before)),
+  };
 });
 
 // Phase 4: Chat list scroll.
 const listScrollPhase = await measurePhase(async () => {
-  const grid = document.querySelector('[role="navigation"] [role="grid"]');
-  const scroller = findScrollable(grid);
+  const listRoot =
+    document.querySelector('[data-fmess-list]') ||
+    document.querySelector('[role="navigation"] [role="grid"]');
+  const scroller = findScrollable(listRoot);
   if (!scroller) return { skipped: true };
   const r = scroller.getBoundingClientRect();
   const cx = Math.round(r.left + r.width / 2);
@@ -473,12 +631,20 @@ const listScrollPhase = await measurePhase(async () => {
     await sendInput([{ wheel: [cx, cy, 0, 420] }]);
     await sleep(60);
   }
+  const mid = scroller.scrollTop;
   for (let i = 0; i < 6; i += 1) {
     await sendInput([{ wheel: [cx, cy, 0, -420] }]);
     await sleep(60);
   }
   await sleep(150);
-  return { skipped: false, beforeScrollTop: Math.round(before), afterScrollTop: Math.round(scroller.scrollTop) };
+  return {
+    skipped: false,
+    scrollableFound: scroller.scrollHeight > scroller.clientHeight + 20,
+    beforeScrollTop: Math.round(before),
+    midScrollTop: Math.round(mid),
+    afterScrollTop: Math.round(scroller.scrollTop),
+    maxScrollDelta: Math.round(Math.abs(mid - before)),
+  };
 });
 
 const endPerf = await getPerfMetrics();
@@ -498,6 +664,7 @@ return {
   },
 };
 `;
+}
 
 function mean(nums) {
   const valid = nums.filter((n) => typeof n === 'number' && Number.isFinite(n));
@@ -525,10 +692,11 @@ function fmtDelta(onVal, offVal, unit = '') {
   return `${sign}${diff}${unit}${pct}`;
 }
 
-async function runSingle(label, injectOn, opts, probePath, tmpDir, leaseToken) {
+async function runSingle(label, injectOn, opts, probePath, tmpDir, leaseToken, queueDir) {
   const outPath = path.join(tmpDir, `${label}.report.json`);
   const args = [
     '--probe', probePath,
+    '--probe-profile', opts.probeProfile,
     '--out', outPath,
     '--perf-metrics',
     '--ready', 'chats',
@@ -545,8 +713,23 @@ async function runSingle(label, injectOn, opts, probePath, tmpDir, leaseToken) {
   const sampleLoop = (async () => {
     while (sampling) {
       try {
-        const sample = queryMessaMemory();
-        if (sample.running) memSamples.push(sample);
+        const leaseInfo = getLeaseInfo(queueDir);
+        const activeChildPid =
+          leaseInfo &&
+          !leaseInfo.corrupt &&
+          leaseInfo.token === leaseToken &&
+          Number.isInteger(leaseInfo.childPid) &&
+          leaseInfo.childPid > 0
+            ? leaseInfo.childPid
+            : null;
+        const isolationMode = activeChildPid !== null ? 'root-pid' : 'profile-dir';
+        const sample =
+          activeChildPid !== null
+            ? queryMessaMemory({ rootPid: activeChildPid })
+            : queryMessaMemory({ profileDir: opts.probeProfile });
+        if (sample.running) {
+          memSamples.push({ ...sample, isolationMode, rootPid: activeChildPid });
+        }
       } catch {}
       await new Promise((r) => setTimeout(r, 1200));
     }
@@ -576,12 +759,23 @@ async function runSingle(label, injectOn, opts, probePath, tmpDir, leaseToken) {
   if (proc.code !== 0 || report.status !== 'ok') {
     throw new Error(`${label}: probe failed (status=${report.status}, error=${report.error || proc.stderr.trim()})`);
   }
-  if (report.result?.phases?.typing?.extra?.composerCleared === false) {
+  const typingExtra = report.result?.phases?.typing?.extra;
+  if (typingExtra && !typingExtra.skipped && typingExtra.composerConfirmedEmpty !== true) {
+    throw new Error(
+      `${label}: composer was NOT confirmed empty after typing (remainingLength=${typingExtra.remainingLength ?? 'unknown'})!`,
+    );
+  }
+  if (typingExtra?.composerCleared === false) {
     throw new Error(`${label}: composer draft was NOT cleared!`);
   }
 
+  const hostPids = [...new Set(memSamples.flatMap((s) => s.hostPids || []))].sort((a, b) => a - b);
+  const isolationModes = [...new Set(memSamples.map((s) => s.isolationMode).filter(Boolean))].sort();
   const mem = {
     sampleCount: memSamples.length,
+    isolationMode: isolationModes.length === 1 ? isolationModes[0] : (isolationModes.join('+') || 'none'),
+    profileDir: opts.probeProfile,
+    hostPids,
     hostWorkingSetMB: median(memSamples.map((s) => s.hostWorkingSetMB)),
     webviewWorkingSetMB: median(memSamples.map((s) => s.webviewWorkingSetMB)),
     webviewPrivateMB: median(memSamples.map((s) => s.webviewPrivateMB)),
@@ -602,7 +796,7 @@ async function runSingle(label, injectOn, opts, probePath, tmpDir, leaseToken) {
   };
 }
 
-function summarizeGroup(runs) {
+export function summarizeGroup(runs) {
   const sumPhase = (key) => {
     const phases = runs.map((r) => r.result.phases[key]);
     return {
@@ -664,7 +858,7 @@ function summarizeGroup(runs) {
   };
 }
 
-function buildMarkdown(summary, meta) {
+export function buildMarkdown(summary, meta) {
   const { on, off } = summary;
   const rows = [
     ['Ready time', fmt(on.readyMs, ' ms'), fmt(off.readyMs, ' ms'), fmtDelta(on.readyMs, off.readyMs, ' ms')],
@@ -720,8 +914,9 @@ async function main() {
   const runId = crypto.randomBytes(4).toString('hex');
   const tmpDir = path.join(os.tmpdir(), `messa-bench-${runId}`);
   const probePath = path.join(tmpDir, 'bench-probe.js');
+  const queueDir = path.join(opts.probeProfile, 'probe-queue');
   fs.mkdirSync(tmpDir, { recursive: true });
-  fs.writeFileSync(probePath, PROBE_SCRIPT, 'utf8');
+  fs.writeFileSync(probePath, buildProbeScript(), 'utf8');
 
   const sequence = [];
   const runResults = [];
@@ -738,6 +933,7 @@ async function main() {
       priority: opts.priority,
       label: 'bench',
       worktree: REPO_ROOT,
+      queueDir,
       queueWaitSec: opts.queueWait,
       onWait: ({ position, waiting, ticketId }) => {
         console.error(`[bench] queued (${ticketId}, position ${position}/${waiting}, priority=${opts.priority})`);
@@ -747,7 +943,7 @@ async function main() {
       for (const [tag, injectOn] of [[`ON${i}`, true], [`OFF${i}`, false]]) {
         sequence.push(tag);
         console.error(`[bench] running ${tag} (inject=${injectOn ? 'ON' : 'OFF'}, window=${opts.windowSize})...`);
-        const res = await runSingle(tag, injectOn, opts, probePath, tmpDir, lease.token);
+        const res = await runSingle(tag, injectOn, opts, probePath, tmpDir, lease.token, queueDir);
         runResults.push(res);
       }
     }
@@ -784,4 +980,9 @@ async function main() {
   console.log(md);
 }
 
-main().catch((err) => fail(err?.stack || String(err)));
+const isDirectRun =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isDirectRun) {
+  main().catch((err) => fail(err?.stack || String(err)));
+}
