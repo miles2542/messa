@@ -188,7 +188,7 @@ html :is(div, span, a, h1, h2, h3, h4, input, textarea, button, label, p) {
 /* The window: Teams' grey behind everything. */
 html[data-fmess-chats],
 html[data-fmess-chats] body,
-html[data-fmess-chats] :has(> [data-fmess-list]) {
+html[data-fmess-chats] [data-fmess-list-parent] {
   background: var(--tm-window) !important;
 }
 
@@ -448,11 +448,11 @@ html[data-fmess-chats] #fmess-account {
 }
 /* Teams keeps the account avatar in the top-right band; don't duplicate it in the collapsed rail. */
 html[data-fmess-chats][data-fmess-sidebar-collapsed]:is([data-fmess-sidebar-mode="rail"], [data-fmess-sidebar-mode="peek"]) body [data-fmess-list] #fmess-account,
-html[data-fmess-chats][data-fmess-sidebar-collapsed]:is([data-fmess-sidebar-mode="rail"], [data-fmess-sidebar-mode="peek"]) body [data-fmess-list] [data-fmess-ui="list-header-wrap"]:has(#fmess-account) {
+html[data-fmess-chats][data-fmess-sidebar-collapsed]:is([data-fmess-sidebar-mode="rail"], [data-fmess-sidebar-mode="peek"]) body [data-fmess-list] [data-fmess-ui="list-header-wrap"][data-fmess-has-account] {
   display: none !important;
 }
 /* The title row: 60px and a line (Teams' 61), the title 32px in. */
-html[data-fmess-chats] [data-fmess-list] div:has(> div > div > #fmess-account) {
+html[data-fmess-chats] [data-fmess-list] [data-fmess-ui="list-header-wrap"][data-fmess-has-account] {
   display: flex !important;
   align-items: center !important;
   box-sizing: content-box !important;
@@ -461,8 +461,8 @@ html[data-fmess-chats] [data-fmess-list] div:has(> div > div > #fmess-account) {
   padding: 0 16px 0 32px !important;
   border-bottom: 1px solid var(--tm-stroke-subtle) !important;
 }
-html[data-fmess-chats] [data-fmess-list] div:has(> div > div > #fmess-account) > div,
-html[data-fmess-chats] [data-fmess-list] div:has(> #fmess-account) {
+html[data-fmess-chats] [data-fmess-list] [data-fmess-ui="list-header-wrap"][data-fmess-has-account] > div,
+html[data-fmess-chats] [data-fmess-list] [data-fmess-ui="list-header"] {
   flex: 1 1 auto !important;
   padding: 0 !important;
 }
@@ -483,12 +483,12 @@ html[data-fmess-chats][lang^="en"] [data-fmess-list] h1::after {
   color: var(--tm-fg1);
 }
 /* Its icons: 32px buttons side by side, 16px from the edge. */
-html[data-fmess-chats] [data-fmess-list] div:has(> div > span > [data-fmess-ui="list-menu"]) {
+html[data-fmess-chats] [data-fmess-list] [data-fmess-ui="list-header"] div:has(> div > span > [data-fmess-ui="list-menu"]) {
   gap: 0 !important;
   margin: 0 !important;
   padding: 0 !important;
 }
-html[data-fmess-chats] [data-fmess-list] div:has(> span > :is([data-fmess-ui="list-menu"], a[href="/messages/new/"])) {
+html[data-fmess-chats] [data-fmess-list] [data-fmess-ui="list-header"] div:has(> span > :is([data-fmess-ui="list-menu"], a[href="/messages/new/"])) {
   width: 32px !important;
   height: 32px !important;
   margin: 0 !important;
@@ -589,19 +589,18 @@ html[data-fmess-media] #fmess-search-box {
 /* Messenger's field (with its back button while searching) takes no room in
    the list and can't be seen, but can take the focus; with it, it covers the
    "Chat" title's row, and the results show under it. */
-html[data-fmess-chats] [data-fmess-list] > div > div > div:has(input[type="search"]):not(:has([role="grid"], [role="tablist"])),
-html[data-fmess-chats] [data-fmess-list] > div > div > div > div:has(input[type="search"]):not(:has([role="grid"], [role="tablist"])) {
+html[data-fmess-chats] [data-fmess-list] [data-fmess-list-search-outer] {
   /* Over the title's row, which comes before it. */
   z-index: 5 !important;
   height: 0 !important;
   min-height: 0 !important;
   padding: 0 !important;
 }
-html[data-fmess-chats] [data-fmess-list] div:has(> label input[type="search"]):not(:focus-within) {
+html[data-fmess-chats] [data-fmess-list] [data-fmess-list-search-wrap]:not(:focus-within) {
   opacity: 0 !important;
   pointer-events: none !important;
 }
-html[data-fmess-chats] [data-fmess-list] div:has(> label input[type="search"]):focus-within {
+html[data-fmess-chats] [data-fmess-list] [data-fmess-list-search-wrap]:focus-within {
   position: absolute !important;
   z-index: 3 !important;
   left: 0 !important;
@@ -615,15 +614,15 @@ html[data-fmess-chats] [data-fmess-list] div:has(> label input[type="search"]):f
   box-sizing: border-box !important;
   background: var(--tm-window) !important;
 }
-html[data-fmess-chats] [data-fmess-list] label:has(input[type="search"]):is(:hover, :focus-within) {
+html[data-fmess-chats] [data-fmess-list] label[data-fmess-list-search]:is(:hover, :focus-within) {
   background: var(--tm-card) !important;
 }
 /* Focused, Teams' box only turns white: no ring. */
-html[data-fmess-chats] [data-fmess-list] label:has(input[type="search"]),
-html[data-fmess-chats] [data-fmess-list] label:has(input[type="search"]) * {
+html[data-fmess-chats] [data-fmess-list] label[data-fmess-list-search],
+html[data-fmess-chats] [data-fmess-list] label[data-fmess-list-search] * {
   box-shadow: none !important;
 }
-html[data-fmess-chats] [data-fmess-list] label > span:has(> svg) {
+html[data-fmess-chats] [data-fmess-list] label[data-fmess-list-search] > span {
   flex: none !important;
   justify-content: center !important;
   width: 51px !important;
@@ -653,7 +652,7 @@ html[data-fmess-chats] [data-fmess-list] input[type="search"]::placeholder {
 html[data-fmess-chats][lang^="en"] [data-fmess-list] input[type="search"]::placeholder {
   color: transparent !important;
 }
-html[data-fmess-chats][lang^="en"] [data-fmess-list] label:has(input[type="search"]:placeholder-shown)::after {
+html[data-fmess-chats][lang^="en"] [data-fmess-list] label[data-fmess-list-search]:has(> input:placeholder-shown)::after {
   content: "Search";
   position: absolute;
   left: 60px;
@@ -677,13 +676,13 @@ html[data-fmess-chats] [data-fmess-list] [role="tablist"] {
 /* The pills' row: 8px above and below, a line (Teams' 41px), the pills
    32px in, under the title; the chats start 6px under the line, as Teams'
    first section does. */
-html[data-fmess-chats] [data-fmess-list] div:has(> div > div > [role="tablist"]) {
+html[data-fmess-chats] [data-fmess-list] [data-fmess-ui="list-tabs-wrap"] {
   margin: 0 0 6px !important;
   padding: 8px 0 8px 32px !important;
   border-bottom: 1px solid var(--tm-stroke-subtle) !important;
 }
-html[data-fmess-chats] [data-fmess-list] div:has(> div > [role="tablist"]),
-html[data-fmess-chats] [data-fmess-list] div:has(> [role="tablist"]),
+html[data-fmess-chats] [data-fmess-list] [data-fmess-ui="list-tabs-wrap"] > div,
+html[data-fmess-chats] [data-fmess-list] [data-fmess-ui="list-tabs-wrap"] > div > div,
 html[data-fmess-chats] [data-fmess-list] [role="tablist"] {
   height: 24px !important;
   min-height: 0 !important;
@@ -795,16 +794,16 @@ html[data-fmess-chats] [data-fmess-list] [role="row"] a[role="link"][aria-curren
   }
   /* The time on the name's line, at the right, as in Teams; the " · "
      before it goes. Names leave it room. */
-  div:has(> div[style*="height: 8px"]) {
+  :where([data-fmess-list] [role="row"]) div:has(> div[style*="height: 8px"]) {
     position: relative !important;
   }
-  div[style*="height: 8px"] + div > span:last-child:has(abbr) {
+  :where([data-fmess-list] [role="row"]) div[style*="height: 8px"] + div > span:last-child:has(abbr) {
     position: absolute !important;
     top: 2px !important;
     right: 0 !important;
     padding: 0 !important;
   }
-  div[style*="height: 8px"] + div > span:has(+ span:last-child abbr) {
+  :where([data-fmess-list] [role="row"]) div[style*="height: 8px"] + div > span:has(+ span:last-child abbr) {
     display: none !important;
   }
   div > span[dir="auto"]:first-child {
@@ -819,7 +818,7 @@ html[data-fmess-chats] [data-fmess-list] [role="row"]:hover {
   --tm-row-hovered: 1;
 }
 @container style(--tm-row-hovered: 1) {
-  span:has(> span > span > span > abbr) {
+  :where([data-fmess-list] [role="row"]) span:has(> span > span > span > abbr) {
     visibility: hidden !important;
   }
   /* The row's right-hand marks (the "seen by" pictures, the unread dot):
@@ -1302,7 +1301,7 @@ html[data-fmess-chats] [role="main"] [data-scope="messages_table"] > [role="pres
 html[data-fmess-chats] [role="main"] [data-scope="messages_table"][data-fmess-reacted] [role="toolbar"] > [role="presentation"] > [role="presentation"] {
   visibility: hidden !important;
 }
-html[data-fmess-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"]) {
+html[data-fmess-chats] [role="main"] [role="toolbar"] [data-fmess-ui="action-group"] {
   --tm-actions: 1;
   position: absolute !important;
   z-index: 2 !important;
@@ -1338,7 +1337,7 @@ html[data-fmess-chats] [role="main"] [role="toolbar"] > [role="presentation"] > 
    the pointer had left: the card shows only on the message under the
    pointer, while one of its menus is open, or while a key (Tab) has put the
    focus on one of its buttons. */
-html[data-fmess-chats] [role="main"] [data-scope="messages_table"]:not(:hover):not(:has([aria-expanded="true"], :focus-visible)) [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"]) {
+html[data-fmess-chats] [role="main"] [data-scope="messages_table"]:not(:hover):not([data-fmess-actions-open]) [role="toolbar"] [data-fmess-ui="action-group"] {
   display: none !important;
 }
 /* A bridge to the card: while a message shows its card, the strip the card
@@ -1349,7 +1348,7 @@ html[data-fmess-chats] [role="main"] [data-scope="messages_table"]:not(:hover):n
    the card was gone before it was reached: on a tall message, whose card
    is far from the pointer, nearly always. The card stacks above the
    messages (z-index 2), so its bridge does too. */
-html[data-fmess-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"])::before {
+html[data-fmess-chats] [role="main"] [role="toolbar"] [data-fmess-ui="action-group"]::before {
   content: '';
   position: absolute;
   z-index: -1;
@@ -1359,7 +1358,7 @@ html[data-fmess-chats] [role="main"] [role="toolbar"] > [role="presentation"] > 
   width: 100vw;
 }
 @container style(--tm-own: 1) {
-  html[data-fmess-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"])::before {
+  html[data-fmess-chats] [role="main"] [role="toolbar"] [data-fmess-ui="action-group"]::before {
     left: auto;
     right: -8px;
   }
@@ -1367,7 +1366,7 @@ html[data-fmess-chats] [role="main"] [role="toolbar"] > [role="presentation"] > 
 /* Text under the bridge can be selected: once the pointer rests there, off
    the card's buttons, it isn't on its way to the card, and the bridge lets
    it through (data-fmess-rested). */
-html[data-fmess-chats] [role="main"] [role="toolbar"][data-fmess-rested] > [role="presentation"] > [role="presentation"]:has([role="button"])::before {
+html[data-fmess-chats] [role="main"] [role="toolbar"][data-fmess-rested] [data-fmess-ui="action-group"]::before {
   display: none;
 }
 /* The card hangs over the message above, and each message sits in a box of
@@ -1375,11 +1374,11 @@ html[data-fmess-chats] [role="main"] [role="toolbar"][data-fmess-rested] > [role
    paints over, so the pointer reached that message instead of the card,
    which it could see, and Messenger moved the actions there. While a
    message has its card, its box comes first, as Teams' card does. */
-html[data-fmess-chats] [role="main"] [role="log"] div:has(> div > [role="none"] > [role="article"] [role="toolbar"] [role="button"]) {
+html[data-fmess-chats] [role="main"] [role="log"] [data-fmess-active-msg] {
   z-index: 1 !important;
 }
 @container style(--tm-own: 1) {
-  html[data-fmess-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"]) {
+  html[data-fmess-chats] [role="main"] [role="toolbar"] [data-fmess-ui="action-group"] {
     left: auto !important;
     right: 8px !important;
   }
@@ -1410,17 +1409,17 @@ html[data-fmess-chats] [role="main"] [role="log"] div:has(> div > [role="none"] 
   .fmess-quick-reaction:hover img {
     transform: scale(1.15);
   }
-  div:has(> span > div > [role="button"]),
-  span:has(> div > [role="button"]),
-  div:not(.fmess-quick-reactions):has(> [role="button"]) {
+  [data-fmess-ui="action-group"] > div:not(.fmess-quick-reactions),
+  [data-fmess-ui="action-group"] > div:not(.fmess-quick-reactions) > span,
+  [data-fmess-ui="action-group"] > div:not(.fmess-quick-reactions) > span > div {
     flex: none !important;
     width: 32px !important;
     height: 32px !important;
   }
-  div:has(> span path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5"])) { order: 1; }
-  div:has(> span path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"])) { order: 2; margin-left: 9px !important; position: relative !important; }
-  div:has(> span path:is([d^="M456 410a2"], [d^="M8.25 4a1.75"])) { order: 3; }
-  div:has(> span path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"]))::before {
+  [data-fmess-ui="action-item-react"] { order: 1; }
+  [data-fmess-ui="action-item-reply"] { order: 2; margin-left: 9px !important; position: relative !important; }
+  [data-fmess-ui="action-item-more"] { order: 3; }
+  [data-fmess-ui="action-item-reply"]::before {
     content: "";
     position: absolute;
     left: -5px;
@@ -1445,21 +1444,21 @@ html[data-fmess-chats] [role="main"] [role="log"] div:has(> div > [role="none"] 
     --primary-icon: var(--tm-fg2) !important;
     --secondary-icon: var(--tm-fg2) !important;
   }
-  [role="button"]:is(:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5"])), :has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"])), :has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75"]))) svg {
+  :is([data-fmess-ui="action-react"], [data-fmess-ui="action-reply"], [data-fmess-ui="action-more"]) svg {
     background: var(--tm-fg2);
   }
-  [role="button"]:is(:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5"])), :has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"])), :has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75"]))) svg * {
+  :is([data-fmess-ui="action-react"], [data-fmess-ui="action-reply"], [data-fmess-ui="action-more"]) svg * {
     visibility: hidden;
   }
-  [role="button"]:is(:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5"])), :has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"])), :has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75"]))):hover svg {
+  :is([data-fmess-ui="action-react"], [data-fmess-ui="action-reply"], [data-fmess-ui="action-more"]):hover svg {
     background: var(--tm-brand-icon);
   }
-  [role="button"]:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5"])) svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17 9a8 8 0 1 0-7.41 7.98A5.46 5.46 0 0 1 9.2 16H9a7 7 0 1 1 7-6.8c.34.1.67.23.98.39L17 9Zm-7.98 5c.03-.34.1-.68.19-1H9a4 4 0 0 1-3.11-1.49.5.5 0 1 0-.78.63A5 5 0 0 0 9 14h.02Zm3.48-6.5a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm-5 0a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-4-2a.5.5 0 0 0-1 0V14h-1.5a.5.5 0 0 0 0 1H14v1.5a.5.5 0 0 0 1 0V15h1.5a.5.5 0 0 0 0-1H15v-1.5Z'/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
-  [role="button"]:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5"])):hover svg { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17 9a8 8 0 1 0-7.41 7.98A5.48 5.48 0 0 1 9.02 14H9a5 5 0 0 1-3.89-1.86.5.5 0 1 1 .78-.63A4 4 0 0 0 9.2 13a5.5 5.5 0 0 1 7.77-3.41L17 9Zm-6.5-1.5a1 1 0 1 1 2 0 1 1 0 0 1-2 0Zm-5 0a1 1 0 1 1 2 0 1 1 0 0 1-2 0Zm13.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-4-2a.5.5 0 0 0-1 0V14h-1.5a.5.5 0 0 0 0 1H14v1.5a.5.5 0 0 0 1 0V15h1.5a.5.5 0 0 0 0-1H15v-1.5Z'/%3E%3C/svg%3E"); }
-  [role="button"]:has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"])) svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17.5 4c.28 0 .5.22.5.5a7.5 7.5 0 0 1-7.5 7.5H3.7l3.65 3.65a.5.5 0 0 1-.7.7l-4.5-4.5a.5.5 0 0 1 0-.7l4.5-4.5a.5.5 0 1 1 .7.7L3.71 11h6.79A6.5 6.5 0 0 0 17 4.5c0-.28.22-.5.5-.5Z'/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
-  [role="button"]:has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C"])):hover svg { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17.25 4c.41 0 .75.34.75.75 0 4-3.25 7.25-7.25 7.25H4.56l3.22 3.22a.75.75 0 1 1-1.06 1.06l-4.5-4.5a.75.75 0 0 1 0-1.06l4.5-4.5a.75.75 0 0 1 1.06 1.06L4.56 10.5h6.19a5.75 5.75 0 0 0 5.75-5.75c0-.41.34-.75.75-.75Z'/%3E%3C/svg%3E"); }
-  [role="button"]:has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75"])) svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6.25 10a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Zm5 0a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0ZM15 11.25a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Z'/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
-  [role="button"]:has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75"])):hover svg { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6.75 10a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Zm5 0a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0ZM15 11.75a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5Z'/%3E%3C/svg%3E"); }
+  [data-fmess-ui="action-react"] svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17 9a8 8 0 1 0-7.41 7.98A5.46 5.46 0 0 1 9.2 16H9a7 7 0 1 1 7-6.8c.34.1.67.23.98.39L17 9Zm-7.98 5c.03-.34.1-.68.19-1H9a4 4 0 0 1-3.11-1.49.5.5 0 1 0-.78.63A5 5 0 0 0 9 14h.02Zm3.48-6.5a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm-5 0a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-4-2a.5.5 0 0 0-1 0V14h-1.5a.5.5 0 0 0 0 1H14v1.5a.5.5 0 0 0 1 0V15h1.5a.5.5 0 0 0 0-1H15v-1.5Z'/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
+  [data-fmess-ui="action-react"]:hover svg { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17 9a8 8 0 1 0-7.41 7.98A5.48 5.48 0 0 1 9.02 14H9a5 5 0 0 1-3.89-1.86.5.5 0 1 1 .78-.63A4 4 0 0 0 9.2 13a5.5 5.5 0 0 1 7.77-3.41L17 9Zm-6.5-1.5a1 1 0 1 1 2 0 1 1 0 0 1-2 0Zm-5 0a1 1 0 1 1 2 0 1 1 0 0 1-2 0Zm13.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-4-2a.5.5 0 0 0-1 0V14h-1.5a.5.5 0 0 0 0 1H14v1.5a.5.5 0 0 0 1 0V15h1.5a.5.5 0 0 0 0-1H15v-1.5Z'/%3E%3C/svg%3E"); }
+  [data-fmess-ui="action-reply"] svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17.5 4c.28 0 .5.22.5.5a7.5 7.5 0 0 1-7.5 7.5H3.7l3.65 3.65a.5.5 0 0 1-.7.7l-4.5-4.5a.5.5 0 0 1 0-.7l4.5-4.5a.5.5 0 1 1 .7.7L3.71 11h6.79A6.5 6.5 0 0 0 17 4.5c0-.28.22-.5.5-.5Z'/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
+  [data-fmess-ui="action-reply"]:hover svg { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17.25 4c.41 0 .75.34.75.75 0 4-3.25 7.25-7.25 7.25H4.56l3.22 3.22a.75.75 0 1 1-1.06 1.06l-4.5-4.5a.75.75 0 0 1 0-1.06l4.5-4.5a.75.75 0 0 1 1.06 1.06L4.56 10.5h6.19a5.75 5.75 0 0 0 5.75-5.75c0-.41.34-.75.75-.75Z'/%3E%3C/svg%3E"); }
+  [data-fmess-ui="action-more"] svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6.25 10a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Zm5 0a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0ZM15 11.25a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Z'/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
+  [data-fmess-ui="action-more"]:hover svg { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6.75 10a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Zm5 0a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0ZM15 11.75a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5Z'/%3E%3C/svg%3E"); }
 }
 
 /* Reactions under a message: Teams' white pill with a thin line. */

@@ -48,6 +48,13 @@ export const UI_MARKS = {
     'edit-emoji',
     'edit-done',
     'more-emojis',
+    'action-group',
+    'action-item-react',
+    'action-item-reply',
+    'action-item-more',
+    'action-react',
+    'action-reply',
+    'action-more',
   ],
 } as const;
 
@@ -60,6 +67,15 @@ export const THEME_CONTRACT = {
     'data-fmess-details',
     'data-fmess-hover',
     'data-fmess-list',
+    'data-fmess-list-parent',
+    'data-fmess-list-search',
+    'data-fmess-list-search-wrap',
+    'data-fmess-list-search-outer',
+    'data-fmess-list-header-parent',
+    'data-fmess-list-header-outer',
+    'data-fmess-has-account',
+    'data-fmess-active-msg',
+    'data-fmess-actions-open',
     'data-fmess-media',
     'data-fmess-name',
     'data-fmess-reacted',
@@ -136,6 +152,7 @@ export const ATTR_DARK = 'data-fmess-dark';
 export const ATTR_MAIN = 'data-fmess-main';
 export const ATTR_OVERLAY_SCROLLBARS = 'data-fmess-overlay-scrollbars';
 export const ATTR_LIST_PANE = 'data-fmess-list';
+export const ATTR_LIST_PARENT = 'data-fmess-list-parent';
 export const ATTR_CHAT_ROW = 'data-fmess-chat-row';
 export const ATTR_RESIZING = 'data-fmess-resizing';
 export const ATTR_COMPACT = 'data-fmess-compact';
@@ -152,9 +169,13 @@ export const ATTR_REDACT_ITEM = 'data-fmess-redact-item';
 export const ATTR_REDACT_WRAP = 'data-fmess-redact-wrap';
 export const ATTR_REDACT_REACTION = 'data-fmess-redact-reaction';
 export const ATTR_LIST_SEARCH = 'data-fmess-list-search';
+export const ATTR_LIST_SEARCH_WRAP = 'data-fmess-list-search-wrap';
+export const ATTR_LIST_SEARCH_OUTER = 'data-fmess-list-search-outer';
 export const ATTR_LIST_HEADER_PARENT = 'data-fmess-list-header-parent';
 export const ATTR_LIST_HEADER_OUTER = 'data-fmess-list-header-outer';
 export const ATTR_HAS_ACCOUNT = 'data-fmess-has-account';
+export const ATTR_ACTIVE_MSG = 'data-fmess-active-msg';
+export const ATTR_ACTIONS_OPEN = 'data-fmess-actions-open';
 export const ATTR_UNCHECKED = 'data-fmess-unchecked';
 export const ATTR_SIDEBAR_COLLAPSED = 'data-fmess-sidebar-collapsed';
 export const ATTR_SIDEBAR_MODE = 'data-fmess-sidebar-mode';

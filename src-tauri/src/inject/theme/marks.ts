@@ -1,6 +1,33 @@
 // Theme-only semantic DOM markers (`data-fmess-ui`) kept separate from core
 // feature markers in `dom/marks.ts`.
-import { bumpPerfStat, markAttr, type ThemeUiMark } from './contract.ts';
+import { bumpPerfStat, markAttr, unmarkAttr, type ThemeUiMark } from './contract.ts';
+
+// Messenger icon path prefixes for message hover actions (legacy + Dec 2026 redraw).
+export const MESSAGE_ACTION_ICONS: ReadonlyArray<{
+  prefixes: readonly string[];
+  item: ThemeUiMark;
+  button: ThemeUiMark;
+}> = [
+  { prefixes: ['M111 203a9.5', 'M13.5 10a1.5'], item: 'action-item-react', button: 'action-react' },
+  { prefixes: ['M101 936.5c', 'M6.497 1.035C'], item: 'action-item-reply', button: 'action-reply' },
+  { prefixes: ['M456 410a2', 'M8.25 4a1.75'], item: 'action-item-more', button: 'action-more' },
+];
+
+export const THEME_ACTION_MARKS: ReadonlySet<string> = new Set<ThemeUiMark>([
+  'action-group',
+  'action-item-react',
+  'action-item-reply',
+  'action-item-more',
+  'action-react',
+  'action-reply',
+  'action-more',
+]);
+
+export interface MessageActionsResult {
+  group: HTMLElement | null;
+  reactButton: HTMLElement | null;
+  hasOpenMenu: boolean;
+}
 
 const THEME_COMPOSER_ICONS: ReadonlyArray<readonly [string, ThemeUiMark]> = [
   ['M16.6915026,12.4744748', 'send'],
@@ -150,4 +177,77 @@ export function markThemeListMenu(list: Element | null | undefined, win?: Window
 export function markThemeReactions(menu: Element, win?: Window): void {
   bumpPerfStat('themeMarkRuns', win);
   markAttr(menu.querySelector('[role="button"]'), 'more-emojis', win);
+}
+
+const isQuickReactionEl = (el: Element): boolean =>
+  Boolean(el.classList?.contains?.('fmess-quick-reactions') || el.classList?.contains?.('fmess-quick-reaction'));
+
+const isInsideQuickReactions = (el: Element, stop: Element): boolean => {
+  for (let cur: Element | null = el; cur && cur !== stop; cur = cur.parentElement) {
+    if (isQuickReactionEl(cur)) return true;
+  }
+  return false;
+};
+
+export function markThemeMessageActions(toolbar: Element, win?: Window): MessageActionsResult {
+  let firstBtn: HTMLElement | null = null;
+  for (const btn of toolbar.querySelectorAll<HTMLElement>('[role="button"]')) {
+    if (!isInsideQuickReactions(btn, toolbar)) {
+      firstBtn = btn;
+      break;
+    }
+  }
+  if (!firstBtn) {
+    return { group: null, reactButton: null, hasOpenMenu: false };
+  }
+  let item: Element = firstBtn;
+  while (item.parentElement && item.parentElement !== toolbar) {
+    let count = 0;
+    for (const btn of item.parentElement.querySelectorAll('[role="button"]')) {
+      if (!isInsideQuickReactions(btn, toolbar)) {
+        count += 1;
+        if (count > 1) break;
+      }
+    }
+    if (count > 1) break;
+    item = item.parentElement;
+  }
+  const group = (item.parentElement && item.parentElement !== toolbar ? item.parentElement : null) as HTMLElement | null;
+  if (!group) {
+    return { group: null, reactButton: null, hasOpenMenu: false };
+  }
+  bumpPerfStat('themeMarkRuns', win);
+  markAttr(group, 'action-group', win);
+
+  let reactButton: HTMLElement | null = null;
+  let hasOpenMenu = false;
+  for (const child of group.children) {
+    if (isQuickReactionEl(child)) continue;
+    const btn = child.querySelector<HTMLElement>('[role="button"]');
+    if (!btn) continue;
+    if (btn.getAttribute('aria-expanded') === 'true') hasOpenMenu = true;
+    const path = btn.querySelector('svg path')?.getAttribute('d') ?? '';
+    const match = path ? MESSAGE_ACTION_ICONS.find((spec) => spec.prefixes.some((p) => path.startsWith(p))) : undefined;
+    if (match) {
+      markAttr(child, match.item, win);
+      markAttr(btn, match.button, win);
+      if (match.button === 'action-react') reactButton = btn;
+    } else {
+      const prevItem = child.getAttribute('data-fmess-ui');
+      if (prevItem && THEME_ACTION_MARKS.has(prevItem)) unmarkAttr(child, prevItem as ThemeUiMark, win);
+      const prevBtn = btn.getAttribute('data-fmess-ui');
+      if (prevBtn && THEME_ACTION_MARKS.has(prevBtn)) unmarkAttr(btn, prevBtn as ThemeUiMark, win);
+    }
+  }
+  return { group, reactButton, hasOpenMenu };
+}
+
+export function clearThemeMessageActions(root: Element | null | undefined, win?: Window): void {
+  if (!root) return;
+  for (const el of root.querySelectorAll('[data-fmess-ui]')) {
+    const name = el.getAttribute('data-fmess-ui');
+    if (name && THEME_ACTION_MARKS.has(name)) {
+      unmarkAttr(el, name as ThemeUiMark, win);
+    }
+  }
 }

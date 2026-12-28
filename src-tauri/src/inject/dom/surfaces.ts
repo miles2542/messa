@@ -1,5 +1,5 @@
 import type { Runtime } from '../runtime.ts';
-import { ATTR_CHAT_ROW, ATTR_LIST_PANE, ATTR_UI, ID_ACCOUNT, bumpPerfStat } from '../theme/contract.ts';
+import { ATTR_CHAT_ROW, ATTR_LIST_PANE, ATTR_LIST_PARENT, ATTR_UI, ID_ACCOUNT, bumpPerfStat } from '../theme/contract.ts';
 
 export interface SurfaceSnapshot {
   main: Element | null;
@@ -196,9 +196,14 @@ export function createSurfaceTracker(rt: Runtime, deps: SurfaceTrackerDeps): Sur
       foundRow = findChatRow(log, main);
     }
 
+    const listParent = list?.parentElement ?? null;
     if (list && !list.hasAttribute(ATTR_LIST_PANE)) {
       doc.querySelector(`[${ATTR_LIST_PANE}]`)?.removeAttribute(ATTR_LIST_PANE);
       list.setAttribute(ATTR_LIST_PANE, '');
+    }
+    if (listParent && !listParent.hasAttribute(ATTR_LIST_PARENT)) {
+      doc.querySelector(`[${ATTR_LIST_PARENT}]`)?.removeAttribute(ATTR_LIST_PARENT);
+      listParent.setAttribute(ATTR_LIST_PARENT, '');
     }
     if (foundRow) {
       row?.removeAttribute(ATTR_CHAT_ROW);

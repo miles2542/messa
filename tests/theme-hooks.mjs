@@ -664,6 +664,66 @@ try {
       { attr: hToggle.root.hasAttribute('data-fmess-sidebar-collapsed') },
     );
   }
+  // 7. Message action toolbar marks on mouseover/focusin, open menu hold, active-msg z-index wrap, and cleanup.
+  {
+    FakeMutationObserver.instances.length = 0;
+    const h = createHarness();
+    const mkBtn = (d, extra = {}) =>
+      new FakeElement('div', { role: 'button', ...extra }, [
+        new FakeElement('svg', {}, [new FakeElement('path', { d })]),
+      ]);
+    const reactBtn = mkBtn('M13.5 10a1.5 1.5');
+    const reactItem = new FakeElement('div', {}, [new FakeElement('span', {}, [new FakeElement('div', {}, [reactBtn])])]);
+    const moreBtn = mkBtn('M8.25 4a1.75');
+    const moreItem = new FakeElement('div', {}, [new FakeElement('span', {}, [new FakeElement('div', {}, [moreBtn])])]);
+    const group = new FakeElement('div', { role: 'presentation' }, [reactItem, moreItem]);
+    const toolbar = new FakeElement('div', { role: 'toolbar' }, [new FakeElement('div', { role: 'presentation' }, [group])]);
+    const msgRow = new FakeElement('div', { 'data-scope': 'messages_table' }, [toolbar]);
+    const article = new FakeElement('div', { role: 'article' }, [msgRow]);
+    const none = new FakeElement('div', { role: 'none' }, [article]);
+    const inner = new FakeElement('div', {}, [none]);
+    const outer = new FakeElement('div', {}, [inner]);
+    const log = new FakeElement('div', { role: 'log' }, [outer]);
+    const main = new FakeElement('div', { role: 'main' }, [log]);
+    h.body.append(main);
+    h.hooks.setActive(true);
+
+    // Keyboard focusin marks action-group, buttons, and active-msg wrapper.
+    h.doc.dispatch('focusin', { target: reactBtn });
+    check(
+      'actions: focusin marks group, react/more, and active-msg wrap',
+      group.getAttribute('data-fmess-ui') === 'action-group' &&
+        reactBtn.getAttribute('data-fmess-ui') === 'action-react' &&
+        moreBtn.getAttribute('data-fmess-ui') === 'action-more' &&
+        outer.hasAttribute('data-fmess-active-msg'),
+      [group.attrs, reactBtn.attrs, moreBtn.attrs, outer.attrs],
+    );
+
+    // Setting aria-expanded="true" sets data-fmess-actions-open and keeps it across mouseout.
+    reactBtn.setAttribute('aria-expanded', 'true');
+    const rowObs = FakeMutationObserver.instances.find((o) =>
+      o.targets.some((t) => t.target === msgRow),
+    );
+    rowObs?.fire([]);
+    check('actions: aria-expanded="true" sets data-fmess-actions-open', msgRow.hasAttribute('data-fmess-actions-open'));
+    h.doc.dispatch('mouseout', { target: msgRow, relatedTarget: h.body });
+    check('actions: open menu holds data-fmess-actions-open across mouseout', msgRow.hasAttribute('data-fmess-actions-open'));
+
+    // Closing menu clears data-fmess-actions-open.
+    reactBtn.setAttribute('aria-expanded', 'false');
+    rowObs?.fire([]);
+    check('actions: closing menu clears data-fmess-actions-open', !msgRow.hasAttribute('data-fmess-actions-open'));
+
+    // Deactivate clears active-msg and actions-open.
+    reactBtn.setAttribute('aria-expanded', 'true');
+    rowObs?.fire([]);
+    h.hooks.setActive(false);
+    check(
+      'actions: deactivate clears active-msg and actions-open',
+      !outer.hasAttribute('data-fmess-active-msg') && !msgRow.hasAttribute('data-fmess-actions-open'),
+      [outer.attrs, msgRow.attrs],
+    );
+  }
 } finally {
   globalThis.Element = origElement;
   globalThis.Node = origNode;

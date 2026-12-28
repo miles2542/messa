@@ -1,6 +1,8 @@
 import type { AccountInfo } from '../facebook/account.ts';
 import type { Runtime } from '../runtime.ts';
 import {
+  ATTR_ACTIONS_OPEN,
+  ATTR_ACTIVE_MSG,
   ATTR_CHATS,
   ATTR_HIDE_SIDEBAR_TOGGLE,
   ATTR_HOVER,
@@ -20,6 +22,7 @@ import {
   ID_SEARCH_BOX,
   bumpPerfStat,
 } from './contract.ts';
+import { MESSAGE_ACTION_ICONS, markThemeMessageActions } from './marks.ts';
 
 export interface ThemeHooksDeps {
   onSearch: () => void;
@@ -35,8 +38,7 @@ export interface ThemeHooksHandle {
 }
 
 const MAX_EMOJI_PICTURES = 200;
-// React icon as Facebook drew it until December 2026, and since.
-const REACT_ICONS = ['M111 203a9.5', 'M13.5 10a1.5'];
+const REACT_ICONS = MESSAGE_ACTION_ICONS[0]!.prefixes;
 const REST_MS = 150;
 const REST_PX = 4;
 
@@ -150,6 +152,10 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
 
   let lastQuickReactionRow: Element | null = null;
   let quickReactionTimers: ReturnType<typeof rt.setTimeout>[] = [];
+  let activeActionRow: Element | null = null;
+  let activeMsgWrap: Element | null = null;
+  let activeActionsObserver: MutationObserver | null = null;
+  const heldOpenRows = new Set<Element>();
   let rest: { toolbar: Element | null; x: number; y: number; timer: ReturnType<typeof rt.setTimeout> | 0 } = {
     toolbar: null,
     x: 0,
@@ -400,9 +406,131 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
       return REACT_ICONS.some((start) => path.startsWith(start));
     });
 
-  const addQuickReactions = (row: Element): boolean => {
+  const hasFocusVisibleInside = (el: Element): boolean => {
+    const focused = doc.activeElement;
+    if (!focused || !el.contains(focused)) return false;
+    try {
+      return Boolean(focused.matches?.(':focus-visible'));
+    } catch {
+      return false;
+    }
+  };
+
+  const pruneHeldOpenRows = (): void => {
+    for (const row of heldOpenRows) {
+      const tb = row.isConnected ? row.querySelector('[role="toolbar"]') : null;
+      if (!tb || (!tb.querySelector('[aria-expanded="true"]') && !hasFocusVisibleInside(tb))) {
+        row.removeAttribute(ATTR_ACTIONS_OPEN);
+        heldOpenRows.delete(row);
+      }
+    }
+  };
+
+  const findActiveMsgWrap = (row: Element): Element | null => {
+    const article = row.closest?.('[role="article"]');
+    const none = article?.parentElement?.getAttribute?.('role') === 'none' ? article.parentElement : null;
+    const inner = none?.parentElement?.tagName === 'DIV' ? none.parentElement : null;
+    const outer = inner?.parentElement?.tagName === 'DIV' ? inner.parentElement : null;
+    return outer?.closest?.('[role="log"]') ? outer : null;
+  };
+
+  const setActiveMsgWrap = (next: Element | null): void => {
+    if (next === activeMsgWrap) return;
+    activeMsgWrap?.removeAttribute(ATTR_ACTIVE_MSG);
+    activeMsgWrap = next;
+    activeMsgWrap?.setAttribute(ATTR_ACTIVE_MSG, '');
+  };
+
+  const disconnectActiveActions = (keepIfOpen = false): void => {
+    if (keepIfOpen && activeActionRow) {
+      const tb = activeActionRow.querySelector('[role="toolbar"]');
+      if (tb && (tb.querySelector('[aria-expanded="true"]') || hasFocusVisibleInside(tb))) {
+        heldOpenRows.add(activeActionRow);
+        return;
+      }
+    }
+    activeActionsObserver?.disconnect();
+    activeActionsObserver = null;
+    if (activeActionRow) {
+      activeActionRow.removeAttribute(ATTR_ACTIONS_OPEN);
+      heldOpenRows.delete(activeActionRow);
+      activeActionRow = null;
+    }
+    setActiveMsgWrap(null);
+  };
+
+  const syncActiveActions = (row: Element, injectQuick = true): boolean => {
+    const toolbar = row.querySelector('[role="toolbar"]');
+    if (!toolbar) {
+      if (row === activeActionRow) {
+        row.removeAttribute(ATTR_ACTIONS_OPEN);
+        heldOpenRows.delete(row);
+        setActiveMsgWrap(null);
+      }
+      return false;
+    }
+    const { group, reactButton: foundReact, hasOpenMenu } = markThemeMessageActions(toolbar, win);
+    if (!group) {
+      if (row === activeActionRow) {
+        row.removeAttribute(ATTR_ACTIONS_OPEN);
+        heldOpenRows.delete(row);
+        setActiveMsgWrap(null);
+      }
+      return false;
+    }
+    if (row === activeActionRow) {
+      setActiveMsgWrap(findActiveMsgWrap(row));
+      if (hasOpenMenu || hasFocusVisibleInside(toolbar)) {
+        if (!row.hasAttribute(ATTR_ACTIONS_OPEN)) row.setAttribute(ATTR_ACTIONS_OPEN, '');
+        heldOpenRows.add(row);
+      } else if (row.hasAttribute(ATTR_ACTIONS_OPEN)) {
+        row.removeAttribute(ATTR_ACTIONS_OPEN);
+        heldOpenRows.delete(row);
+      }
+    }
+    if (injectQuick && quickReactionSpecs.length && foundReact) {
+      addQuickReactions(row, foundReact);
+    }
+    return true;
+  };
+
+  const watchActiveActionRow = (row: Element): void => {
+    pruneHeldOpenRows();
+    if (row === activeActionRow) {
+      syncActiveActions(row);
+      return;
+    }
+    if (activeActionRow) {
+      activeActionsObserver?.disconnect();
+      activeActionsObserver = null;
+      const prevToolbar = activeActionRow.querySelector('[role="toolbar"]');
+      if (prevToolbar && (prevToolbar.querySelector('[aria-expanded="true"]') || hasFocusVisibleInside(prevToolbar))) {
+        heldOpenRows.add(activeActionRow);
+      } else {
+        activeActionRow.removeAttribute(ATTR_ACTIONS_OPEN);
+        heldOpenRows.delete(activeActionRow);
+      }
+      setActiveMsgWrap(null);
+    }
+    activeActionRow = row;
+    syncActiveActions(row);
+    if (MutationObserverImpl) {
+      activeActionsObserver = new MutationObserverImpl(() => {
+        if (!active || activeActionRow !== row) return;
+        syncActiveActions(row);
+      });
+      activeActionsObserver.observe(row, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['aria-expanded', 'd'],
+      });
+    }
+  };
+
+  const addQuickReactions = (row: Element, prefoundReact?: HTMLElement): boolean => {
     if (!quickReactionSpecs.length) return false;
-    const react = reactButton(row);
+    const react = prefoundReact ?? reactButton(row);
     if (!react) return false;
     let item: Element = react;
     while (item.parentElement && item.parentElement.querySelectorAll('[role="button"]').length === 1) {
@@ -519,6 +647,11 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
             lastQuickReactionRow = null;
           }
         }
+        if (activeActionRow && target instanceof Element && activeActionRow.contains(target)) {
+          if (!(related instanceof Element) || !activeActionRow.contains(related)) {
+            disconnectActiveActions(true);
+          }
+        }
       },
       { capture: true, passive: true, signal },
     );
@@ -537,6 +670,7 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
         observeListResize(null);
         cancelQuickReactionTimers();
         lastQuickReactionRow = null;
+        disconnectActiveActions(true);
       },
       { passive: true, signal },
     );
@@ -588,7 +722,6 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
     doc.addEventListener(
       'mouseover',
       (event) => {
-        if (!quickReactionSpecs.length) return;
         const row =
           event.target instanceof Element ? event.target.closest('[role="main"] [data-scope="messages_table"]') : null;
         if (!row) {
@@ -596,20 +729,56 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
             cancelQuickReactionTimers();
             lastQuickReactionRow = null;
           }
+          if (activeActionRow) disconnectActiveActions(true);
           return;
         }
+        watchActiveActionRow(row);
+        if (!quickReactionSpecs.length) return;
         if (row === lastQuickReactionRow) return;
         cancelQuickReactionTimers();
         lastQuickReactionRow = row;
         if (addQuickReactions(row)) return;
         for (const ms of [120, 400]) {
           const timer = rt.setTimeout(() => {
-            if (active && lastQuickReactionRow === row && addQuickReactions(row)) {
-              cancelQuickReactionTimers();
+            if (active && lastQuickReactionRow === row) {
+              syncActiveActions(row, false);
+              if (addQuickReactions(row)) cancelQuickReactionTimers();
             }
           }, ms);
           quickReactionTimers.push(timer);
         }
+      },
+      { capture: true, passive: true, signal },
+    );
+
+    doc.addEventListener(
+      'focusin',
+      (event) => {
+        const row =
+          event.target instanceof Element ? event.target.closest('[role="main"] [data-scope="messages_table"]') : null;
+        if (!row) return;
+        watchActiveActionRow(row);
+      },
+      { capture: true, passive: true, signal },
+    );
+
+    doc.addEventListener(
+      'focusout',
+      (event) => {
+        const row =
+          event.target instanceof Element ? event.target.closest('[role="main"] [data-scope="messages_table"]') : null;
+        if (!row && !heldOpenRows.size) return;
+        rt.setTimeout(() => {
+          if (!active) return;
+          pruneHeldOpenRows();
+          if (row && row.isConnected) {
+            const tb = row.querySelector('[role="toolbar"]');
+            if (!tb || (!tb.querySelector('[aria-expanded="true"]') && !hasFocusVisibleInside(tb))) {
+              row.removeAttribute(ATTR_ACTIONS_OPEN);
+              heldOpenRows.delete(row);
+            }
+          }
+        }, 0);
       },
       { capture: true, passive: true, signal },
     );
@@ -688,6 +857,11 @@ export function installThemeHooks(rt: Runtime, deps: ThemeHooksDeps): ThemeHooks
     pendingMove = null;
     cancelQuickReactionTimers();
     lastQuickReactionRow = null;
+    disconnectActiveActions(false);
+    for (const row of heldOpenRows) row.removeAttribute(ATTR_ACTIONS_OPEN);
+    heldOpenRows.clear();
+    for (const el of doc.querySelectorAll(`[${ATTR_ACTIVE_MSG}]`)) el.removeAttribute(ATTR_ACTIVE_MSG);
+    for (const el of doc.querySelectorAll(`[${ATTR_ACTIONS_OPEN}]`)) el.removeAttribute(ATTR_ACTIONS_OPEN);
     clearRestTimer();
     for (const el of doc.querySelectorAll(`[${ATTR_RESTED}]`)) el.removeAttribute(ATTR_RESTED);
     rootObserver?.disconnect();

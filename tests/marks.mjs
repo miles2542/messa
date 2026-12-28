@@ -3,6 +3,7 @@
 // `node tests/marks.mjs`
 import { createMarker } from '../src-tauri/src/inject/dom/marks.ts';
 import { UI_MARKS } from '../src-tauri/src/inject/theme/contract.ts';
+import { clearThemeMessageActions, markThemeMessageActions } from '../src-tauri/src/inject/theme/marks.ts';
 
 const compound = (text) => {
   const tag = text.match(/^[a-z0-9]+/i)?.[0]?.toUpperCase() ?? null;
@@ -436,6 +437,71 @@ const marked = (root, name) => root.querySelectorAll(`[data-fmess-ui="${name}"]`
   );
   onMarker.setThemeActive(false);
   check('debug on: markRemoves increments when theme marks are cleared', (onWin.__fmessPerfStats?.markRemoves ?? 0) > 0, onWin.__fmessPerfStats);
+}
+
+// 5. List search wrapper/outer marks and message action toolbar marks.
+{
+  const searchInput = new El('input', { type: 'search' });
+  const searchLabel = new El('label', {}, [searchInput]);
+  const searchWrap = div({}, searchLabel);
+  const d4 = div({}, searchWrap);
+  const d3 = div({}, d4);
+  const d2 = div({}, d3);
+  const d1 = div({}, d2);
+  const grid = div({ role: 'grid' });
+  const list = div({ role: 'navigation' }, d1, grid);
+  const main = div({ role: 'main' });
+  const marker = makeMarker({ root: div({}, list, main), themeActive: true });
+  marker.markUi(main, list, null, null);
+  check('list search label stamped', searchLabel.getAttribute('data-fmess-list-search') === '');
+  check('list search wrap stamped', searchWrap.getAttribute('data-fmess-list-search-wrap') === '');
+  check(
+    'list search outer stamped on 3rd and 4th div levels only',
+    d3.getAttribute('data-fmess-list-search-outer') === '' &&
+      d4.getAttribute('data-fmess-list-search-outer') === '' &&
+      !d2.hasAttribute('data-fmess-list-search-outer'),
+    [d2.attrs, d3.attrs, d4.attrs],
+  );
+
+  // Message hover toolbar: skips quick reactions, marks known actions, leaves unknown actions unmarked.
+  const withClass = (el, cls) => {
+    el.classList = { contains: (c) => c === cls };
+    return el;
+  };
+  const qrBtn = withClass(button('M13.5 10a1.5'), 'fmess-quick-reaction');
+  const qrGroup = withClass(div({ role: 'group' }, qrBtn), 'fmess-quick-reactions');
+  const forwardBtn = button('M4.293 3.293');
+  const forwardItem = div({}, new El('span', {}, [div({}, forwardBtn)]));
+  const reactBtn = button('M13.5 10a1.5');
+  const reactItem = div({}, new El('span', {}, [div({}, reactBtn)]));
+  const replyBtn = button('M6.497 1.035C', { 'aria-expanded': 'true' });
+  const replyItem = div({}, new El('span', {}, [div({}, replyBtn)]));
+  const moreBtn = button('M8.25 4a1.75');
+  const moreItem = div({}, new El('span', {}, [div({}, moreBtn)]));
+  const group = div({ role: 'presentation' }, qrGroup, forwardItem, reactItem, replyItem, moreItem);
+  const toolbar = div({ role: 'toolbar' }, div({ role: 'presentation' }, group));
+  const res = markThemeMessageActions(toolbar);
+  check('action-group marked', res.group === group && ui(group) === 'action-group', ui(group));
+  check('hasOpenMenu detects aria-expanded="true"', res.hasOpenMenu === true, res.hasOpenMenu);
+  check('react/reply/more items and buttons marked',
+    ui(reactItem) === 'action-item-react' &&
+      ui(reactBtn) === 'action-react' &&
+      ui(replyItem) === 'action-item-reply' &&
+      ui(replyBtn) === 'action-reply' &&
+      ui(moreItem) === 'action-item-more' &&
+      ui(moreBtn) === 'action-more',
+    [ui(reactItem), ui(reactBtn), ui(replyItem), ui(replyBtn), ui(moreItem), ui(moreBtn)],
+  );
+  check('unknown forward action and quick reactions left unmarked',
+    !ui(forwardItem) && !ui(forwardBtn) && !ui(qrGroup) && !ui(qrBtn),
+    [ui(forwardItem), ui(forwardBtn), ui(qrGroup), ui(qrBtn)],
+  );
+  // Replacing a known icon with an unknown icon clears stale marks.
+  reactBtn.querySelector('svg path').setAttribute('d', 'M1 2 3 4');
+  markThemeMessageActions(toolbar);
+  check('replaced action icon clears stale marks', !ui(reactItem) && !ui(reactBtn), [ui(reactItem), ui(reactBtn)]);
+  clearThemeMessageActions(toolbar);
+  check('clearThemeMessageActions removes action marks', !ui(group) && !ui(replyItem) && !ui(moreBtn));
 }
 
 console.log(results.join('\n'));
