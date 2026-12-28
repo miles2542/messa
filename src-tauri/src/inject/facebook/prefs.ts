@@ -15,6 +15,7 @@ export interface SoundControllerEnv {
   fetchFn?: typeof fetch;
   navigatorObj?: { platform: string };
   setTimeoutFn?: (fn: () => void, ms?: number) => unknown;
+  clearTimeoutFn?: (id: unknown) => void;
   isMuted: () => boolean;
   getSoundsOn: () => boolean | undefined;
 }
@@ -35,14 +36,31 @@ export function createSoundController(env: SoundControllerEnv): SoundController 
   const fetchFn = env.fetchFn ?? fetch;
   const nav = env.navigatorObj ?? navigator;
   const setTimeoutFn = env.setTimeoutFn ?? setTimeout;
+  const clearTimeoutFn = env.clearTimeoutFn ?? (env.setTimeoutFn ? () => {} : (clearTimeout as (id: unknown) => void));
 
   const within = <T>(promise: Promise<T>, ms: number): Promise<T | null> =>
-    Promise.race([
-      promise,
-      new Promise<null>((resolve) => {
-        setTimeoutFn(() => resolve(null), ms);
-      }),
-    ]);
+    new Promise<T | null>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeoutFn(() => {
+        if (settled) return;
+        settled = true;
+        resolve(null);
+      }, ms);
+      promise.then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeoutFn(timer);
+          resolve(value);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          clearTimeoutFn(timer);
+          reject(err);
+        },
+      );
+    });
 
   let soundPlayerCalls = 0;
   let soundContext: AudioContext | null = null;
@@ -79,12 +97,7 @@ export function createSoundController(env: SoundControllerEnv): SoundController 
         if (soundBuffers.get(src) === pending) soundBuffers.delete(src);
       });
     }
-    const awake = Promise.race([
-      soundContext.resume(),
-      new Promise<void>((resolve) => {
-        setTimeoutFn(resolve, 1000);
-      }),
-    ]);
+    const awake = within(soundContext.resume(), 1000);
     const [data] = await Promise.all([buffer, awake]);
     if (pausesOf(element) !== pauses) return;
     if (soundContext.state !== 'running') throw new Error(`audio ${soundContext.state}`);

@@ -126,7 +126,6 @@ function boot(): void {
   let letMessengerTell: (message: unknown) => Promise<boolean> = async () => true;
   let noteSender: (db: unknown, message: unknown) => Promise<void> = async () => {};
   let onChatNewsRouteChange: () => void = () => {};
-  let clearOpenChatNotifications: () => void = () => {};
   let onListReady: () => void = () => {};
   let onRouteChange: () => void = () => {};
   let onMruRouteChange: (pathname: string) => void = () => {};
@@ -148,6 +147,7 @@ function boot(): void {
   const soundController = createSoundController({
     navigatorObj: rt.nav,
     setTimeoutFn: (fn, ms) => rt.setTimeout(fn, ms),
+    clearTimeoutFn: (id) => rt.clearTimeout(id as Parameters<typeof rt.clearTimeout>[0]),
     isMuted: () => isMuted(),
     getSoundsOn: () => getSoundsOn(),
   });
@@ -186,7 +186,6 @@ function boot(): void {
     isViewerOpen: () => viewerIsOpen(),
     onViewerTick: () => viewerTick(),
     onViewerToggle: (open) => viewerToggle(open),
-    onClearOpenChatNotifications: () => clearOpenChatNotifications(),
     onRouteChange: () => onRouteChange(),
   });
 
@@ -574,12 +573,11 @@ function boot(): void {
   onSearchInputChange = (placeholder) => themeHooks.syncSearchBox(placeholder);
 
   // 18. Notification clicks & inline reply
-  const reply = installNotificationReply(rt, {
+  installNotificationReply(rt, {
     shown: notifications.shown,
     createNotification: notifications.createNotification,
     openThread: notifications.openThread,
   });
-  clearOpenChatNotifications = reply.clearOpenChatNotifications;
 
   // 19. Downloads, passkeys, and auto-recovery
   installDownloads(rt);

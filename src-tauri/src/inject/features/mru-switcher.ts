@@ -5,6 +5,7 @@ import { ATTR_AVATAR_ORIG_HREF, ATTR_DARK, ATTR_HIDE_AVATARS, ATTR_REDACT } from
 export const HUD_DELAY_MS = 140;
 export const MAX_MRU_HISTORY = 30;
 export const MAX_HUD_ITEMS = 8;
+export const MAX_META_CACHE = 64;
 export const ID_MRU_SWITCHER = 'fmess-mru-switcher';
 export const ID_MRU_STYLE = 'fmess-mru-style';
 
@@ -40,6 +41,7 @@ export interface MruSwitcherHandle {
   cancel: () => void;
   getHistory: () => string[];
   getSnapshot: () => Array<{ key: string; selected: boolean }>;
+  getMetaCacheSize: () => number;
   syncPrivacy: () => void;
   dispose: () => void;
 }
@@ -383,6 +385,7 @@ export function createMruSwitcher(rt: Runtime, deps: MruSwitcherDeps): MruSwitch
   const hudDelayMs = deps.hudDelayMs ?? HUD_DELAY_MS;
   const maxHistory = deps.maxHistory ?? MAX_MRU_HISTORY;
   const maxHudItems = deps.maxHudItems ?? MAX_HUD_ITEMS;
+  const maxMetaCache = Math.max(MAX_META_CACHE, maxHistory + maxHudItems);
 
   const mruKeys: string[] = [];
   const metaByKey = new Map<string, MruChatEntry>();
@@ -442,6 +445,19 @@ export function createMruSwitcher(rt: Runtime, deps: MruSwitcherDeps): MruSwitch
     return list;
   };
 
+  const pruneMeta = (visible: MruChatEntry[], extraKey?: string | null): void => {
+    if (metaByKey.size <= maxMetaCache) return;
+    const keep = new Set<string>(mruKeys);
+    for (const item of visible) keep.add(item.key);
+    if (session) {
+      for (const item of session.snapshot) keep.add(item.key);
+    }
+    if (extraKey) keep.add(extraKey);
+    for (const key of metaByKey.keys()) {
+      if (!keep.has(key)) metaByKey.delete(key);
+    }
+  };
+
   const recordRoute = (pathname: string): void => {
     const key = extractThreadKey(pathname);
     if (!key) return;
@@ -451,6 +467,7 @@ export function createMruSwitcher(rt: Runtime, deps: MruSwitcherDeps): MruSwitch
     const matched = visible.find((item) => item.key === key);
     if (matched) {
       upsertMeta({ key, href: normalizeThreadHref(pathname, key), title: matched.title, avatarUrl: matched.avatarUrl });
+      pruneMeta(visible, key);
       return;
     }
     const header = readActiveHeaderMeta(doc);
@@ -460,6 +477,7 @@ export function createMruSwitcher(rt: Runtime, deps: MruSwitcherDeps): MruSwitch
       title: header.title,
       avatarUrl: header.avatarUrl,
     });
+    pruneMeta(visible, key);
   };
 
   const buildSnapshot = (): MruChatEntry[] => {
@@ -487,7 +505,7 @@ export function createMruSwitcher(rt: Runtime, deps: MruSwitcherDeps): MruSwitch
     for (const key of mruKeys) addKey(key);
     for (const item of visible) addKey(item.key);
 
-    return orderedKeys.map((key) => {
+    const snapshot = orderedKeys.map((key) => {
       const cached = metaByKey.get(key);
       return {
         key,
@@ -496,6 +514,8 @@ export function createMruSwitcher(rt: Runtime, deps: MruSwitcherDeps): MruSwitch
         avatarUrl: cached?.avatarUrl ?? null,
       };
     });
+    pruneMeta(visible, currentKey);
+    return snapshot;
   };
 
   const defaultNavigateTo = (entry: MruChatEntry): void => {
@@ -769,12 +789,14 @@ export function createMruSwitcher(rt: Runtime, deps: MruSwitcherDeps): MruSwitch
             selected: idx === session!.selectedIndex,
           }))
         : [],
+    getMetaCacheSize: () => metaByKey.size,
     syncPrivacy: () => {
       if (session?.hudVisible) renderHud();
     },
     dispose: () => {
       disposed = true;
       cancel(false);
+      metaByKey.clear();
       styleEl?.remove();
       styleEl = null;
       win.removeEventListener('keydown', onKeyDownCapture, true);

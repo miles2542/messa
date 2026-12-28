@@ -157,11 +157,7 @@ export interface NotificationReplyDeps {
   openThread: (thread: string, encrypted?: boolean) => void;
 }
 
-export interface NotificationReplyHandle {
-  clearOpenChatNotifications: () => void;
-}
-
-export function installNotificationReply(rt: Runtime, deps: NotificationReplyDeps): NotificationReplyHandle {
+export function installNotificationReply(rt: Runtime, deps: NotificationReplyDeps): void {
   const { win, doc, loc } = rt;
 
   win.__fmessNotificationClicked = (id: number, thread?: string) => {
@@ -193,12 +189,4 @@ export function installNotificationReply(rt: Runtime, deps: NotificationReplyDep
 
   win.__fmessReply = controller.reply;
   win.__fmessReturnDraft = controller.returnDraft;
-
-  const clearOpenChatNotifications = (): void => {
-    const thread = loc.pathname.match(/^\/messages\/(?:e2ee\/)?t\/(\d+)/)?.[1];
-    if (thread && doc.hasFocus()) rt.invoke('clear_notifications', { thread }).catch(() => {});
-  };
-  win.addEventListener('focus', clearOpenChatNotifications);
-
-  return { clearOpenChatNotifications };
 }

@@ -132,7 +132,6 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             notify::notify,
-            notify::clear_notifications,
             notify::test_notification,
             badge::set_unread_count,
             downloads::show_download,
