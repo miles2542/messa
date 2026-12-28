@@ -46,12 +46,6 @@ fn icon(theme: Option<&str>) -> (&'static [u8], bool) {
     }
 }
 
-/// The theme whose icon to show, if the icon follows the theme.
-fn theme<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
-    let settings = settings::current(app);
-    settings.theme.filter(|_| settings.theme_icon)
-}
-
 /// The chosen picture, as a copy kept beside the settings.
 fn custom_path<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     Some(app.path().app_config_dir().ok()?.join("app-icon"))
@@ -67,9 +61,9 @@ pub fn has_override(settings: &Settings) -> bool {
             ))
 }
 
-/// The chosen picture, while one is chosen and can still be read.
-pub fn custom<R: Runtime>(app: &AppHandle<R>) -> Option<Vec<u8>> {
-    settings::current(app)
+/// Reads the custom icon bytes from disk when enabled and readable.
+fn read_custom<R: Runtime>(app: &AppHandle<R>, settings: &Settings) -> Option<Vec<u8>> {
+    settings
         .custom_icon
         .then(|| fs::read(custom_path(app)?).ok())
         .flatten()
@@ -364,6 +358,45 @@ fn cap_small(image: Image<'static>) -> Image<'static> {
     image
 }
 
+#[cfg(test)]
+mod prep_stats {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub static DECODES: Cell<usize> = const { Cell::new(0) };
+        pub static TRIMS: Cell<usize> = const { Cell::new(0) };
+        pub static PNG_ENCODES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub fn reset() {
+        DECODES.with(|c| c.set(0));
+        TRIMS.with(|c| c.set(0));
+        PNG_ENCODES.with(|c| c.set(0));
+    }
+
+    pub fn snapshot() -> (usize, usize, usize) {
+        (
+            DECODES.with(Cell::get),
+            TRIMS.with(Cell::get),
+            PNG_ENCODES.with(Cell::get),
+        )
+    }
+
+    pub fn decode() {
+        DECODES.with(|c| c.set(c.get() + 1));
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn trim() {
+        TRIMS.with(|c| c.set(c.get() + 1));
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn png_encode() {
+        PNG_ENCODES.with(|c| c.set(c.get() + 1));
+    }
+}
+
 struct ActiveIcon {
     #[cfg_attr(not(windows), allow(dead_code))]
     key: Option<String>,
@@ -372,11 +405,49 @@ struct ActiveIcon {
     png: Option<Vec<u8>>,
 }
 
-/// Returns the active icon variant key (`None` for the default Messa icon,
-/// `Some("<theme>.<hash>")` for a built-in theme icon, or `Some("custom.<hash>")`
-/// for a chosen picture), window/tray image, and optional notification PNG.
-fn active_icon<R: Runtime>(app: &AppHandle<R>) -> Option<ActiveIcon> {
-    if let Some(bytes) = custom(app) {
+/// Boot-local prepared app icon so startup decodes, trims, and encodes at most
+/// once across notification registration, window icons, and the tray icon.
+#[cfg(any(windows, test))]
+pub enum BootIcon {
+    /// Default Messa icon: reuses embedded PNG bytes without decoding unless
+    /// a fallback image is needed.
+    Default { apply_all: bool },
+    /// Built-in theme or valid custom icon prepared once for boot.
+    Override {
+        key: Option<String>,
+        image: Image<'static>,
+        png: Option<Vec<u8>>,
+    },
+}
+
+#[cfg(any(windows, test))]
+impl BootIcon {
+    /// Moves the notification variant key and optional PNG bytes out of this
+    /// boot icon without cloning so `register_app_id` can take ownership.
+    pub fn take_notification_icon(&mut self) -> (String, Option<Vec<u8>>) {
+        match self {
+            BootIcon::Default { .. } => ("default".to_string(), None),
+            BootIcon::Override { key, png, .. } => match png.take() {
+                Some(bytes) => (
+                    key.clone().unwrap_or_else(|| "default".to_string()),
+                    Some(bytes),
+                ),
+                None => ("default".to_string(), None),
+            },
+        }
+    }
+}
+
+/// Prepares an icon variant from explicit inputs without touching global state.
+/// When `include_png` is false, skips encoding a PNG copy for Windows notifications.
+fn prepare_icon(
+    custom_bytes: Option<Vec<u8>>,
+    theme_name: Option<String>,
+    #[cfg_attr(not(windows), allow(unused_variables))] include_png: bool,
+) -> Option<ActiveIcon> {
+    if let Some(bytes) = custom_bytes {
+        #[cfg(test)]
+        prep_stats::decode();
         if let Ok(image) = Image::from_bytes(&bytes) {
             #[cfg(windows)]
             let key = Some(format!("custom.{:016x}", fnv1a_64(&bytes)));
@@ -385,29 +456,44 @@ fn active_icon<R: Runtime>(app: &AppHandle<R>) -> Option<ActiveIcon> {
             // Keep user-chosen custom icons untrimmed so intentional margins stay intact.
             let image = cap_small(image);
             #[cfg(windows)]
-            let png = if bytes.starts_with(PNG_MAGIC) {
-                Some(bytes)
+            let png = if include_png {
+                if bytes.starts_with(PNG_MAGIC) {
+                    Some(bytes)
+                } else {
+                    #[cfg(test)]
+                    prep_stats::png_encode();
+                    encode_png(image.rgba(), image.width(), image.height())
+                }
             } else {
-                encode_png(image.rgba(), image.width(), image.height())
+                None
             };
             #[cfg(not(windows))]
             let png = None;
             return Some(ActiveIcon { key, image, png });
         }
     }
-    let theme_name = theme(app);
     let (bytes, own) = icon(theme_name.as_deref());
+    #[cfg(test)]
+    prep_stats::decode();
     let image = Image::from_bytes(bytes).ok()?;
     // Trim transparent padding only for built-in theme icons; Messa's default
     // icon is already optically scaled for Windows 11.
     #[cfg(windows)]
-    let image = if own { trim_padding(&image) } else { image };
+    let image = if own {
+        #[cfg(test)]
+        prep_stats::trim();
+        trim_padding(&image)
+    } else {
+        image
+    };
     let image = cap_small(image);
     let key = theme_name.filter(|_| own);
     #[cfg(windows)]
     let key = key.map(|k| format!("{k}.{:08x}", fnv1a_64(image.rgba())));
     #[cfg(windows)]
-    let png = if key.is_some() {
+    let png = if include_png && key.is_some() {
+        #[cfg(test)]
+        prep_stats::png_encode();
         encode_png(image.rgba(), image.width(), image.height()).or_else(|| Some(bytes.to_vec()))
     } else {
         None
@@ -415,6 +501,52 @@ fn active_icon<R: Runtime>(app: &AppHandle<R>) -> Option<ActiveIcon> {
     #[cfg(not(windows))]
     let png = None;
     Some(ActiveIcon { key, image, png })
+}
+
+#[cfg(any(windows, test))]
+fn prepare_boot_from(
+    settings: &Settings,
+    custom_bytes: Option<Vec<u8>>,
+    include_png: bool,
+) -> BootIcon {
+    if !has_override(settings) {
+        return BootIcon::Default { apply_all: false };
+    }
+    let theme_name = settings.theme.clone().filter(|_| settings.theme_icon);
+    let valid_custom = custom_bytes.filter(|bytes| !bytes.is_empty());
+    if valid_custom.is_none() && !icon(theme_name.as_deref()).1 {
+        return BootIcon::Default { apply_all: true };
+    }
+    match prepare_icon(valid_custom, theme_name, include_png) {
+        Some(ActiveIcon {
+            key: None,
+            png: None,
+            ..
+        }) => BootIcon::Default { apply_all: true },
+        Some(ActiveIcon { key, image, png }) => BootIcon::Override { key, image, png },
+        None => BootIcon::Default { apply_all: true },
+    }
+}
+
+/// Resolves and prepares the active icon once for startup.
+#[cfg(windows)]
+pub fn prepare_boot<R: Runtime>(
+    app: &AppHandle<R>,
+    settings: &Settings,
+    include_png: bool,
+) -> BootIcon {
+    let custom_bytes = read_custom(app, settings);
+    prepare_boot_from(settings, custom_bytes, include_png)
+}
+
+/// Returns the active icon variant key (`None` for the default Messa icon,
+/// `Some("<theme>.<hash>")` for a built-in theme icon, or `Some("custom.<hash>")`
+/// for a chosen picture), window/tray image, and optional notification PNG.
+fn active_icon<R: Runtime>(app: &AppHandle<R>) -> Option<ActiveIcon> {
+    let settings = settings::current(app);
+    let custom_bytes = read_custom(app, &settings);
+    let theme_name = settings.theme.filter(|_| settings.theme_icon);
+    prepare_icon(custom_bytes, theme_name, cfg!(windows))
 }
 
 /// The active icon's variant key (`default` for Messa's own) and PNG bytes for
@@ -723,43 +855,84 @@ pub fn refresh_taskbar_app_name<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+#[cfg(windows)]
+fn apply_prepared_override<R: Runtime>(
+    app: &AppHandle<R>,
+    key: Option<&str>,
+    image: Image<'static>,
+) {
+    let ico = key.and_then(|k| ensure_taskbar_ico(app, k, &image));
+    let fallback_ico = if key.is_some() && ico.is_none() {
+        Some(encode_ico(&image, ICO_SIZES))
+    } else {
+        None
+    };
+    let hwnd_bytes: &[u8] = ico
+        .as_ref()
+        .map(|(_, bytes)| bytes.as_slice())
+        .or(fallback_ico.as_deref())
+        .unwrap_or_else(|| icon(None).0);
+    let variant = match (key, ico.as_ref()) {
+        (Some(k), Some((p, _))) => Some((k, p.as_path())),
+        _ => None,
+    };
+
+    for window in tauri::Manager::webview_windows(app).values() {
+        apply_icon_to_window(window, &image, hwnd_bytes);
+        apply_windows_taskbar(window, variant);
+    }
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_icon(Some(image));
+    }
+}
+
+/// Applies the boot-prepared icon to windows and tray without re-decoding or
+/// triggering a duplicate notification registration sync.
+#[cfg(windows)]
+pub fn apply_boot<R: Runtime>(app: &AppHandle<R>, boot_icon: BootIcon) {
+    match boot_icon {
+        BootIcon::Default { apply_all } => {
+            let default_bytes = icon(None).0;
+            let mut fallback_image: Option<Image<'static>> = None;
+            let mut fallback = || {
+                fallback_image
+                    .get_or_insert_with(|| {
+                        Image::from_bytes(default_bytes).expect("bundled default icon is valid")
+                    })
+                    .clone()
+            };
+            if apply_all {
+                for window in tauri::Manager::webview_windows(app).values() {
+                    apply_default_icon_to_window(window, default_bytes, &mut fallback);
+                    apply_windows_taskbar(window, None);
+                }
+                if let Some(tray) = app.tray_by_id("main") {
+                    let _ = tray.set_icon(Some(fallback()));
+                }
+            } else if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) {
+                apply_default_icon_to_window(&window, default_bytes, &mut fallback);
+                apply_windows_taskbar(&window, None);
+            }
+        }
+        BootIcon::Override { key, image, .. } => {
+            apply_prepared_override(app, key.as_deref(), image);
+        }
+    }
+}
+
 /// Shows the chosen theme's icon everywhere Messa has one.
 pub fn apply<R: Runtime>(app: &AppHandle<R>) {
     if let Some(active) = active_icon(app) {
         #[cfg(windows)]
-        let ico = active
-            .key
-            .as_deref()
-            .and_then(|key| ensure_taskbar_ico(app, key, &active.image));
-        #[cfg(windows)]
-        let fallback_ico = if active.key.is_some() && ico.is_none() {
-            Some(encode_ico(&active.image, ICO_SIZES))
-        } else {
-            None
-        };
-        #[cfg(windows)]
-        let hwnd_bytes: &[u8] = ico
-            .as_ref()
-            .map(|(_, bytes)| bytes.as_slice())
-            .or(fallback_ico.as_deref())
-            .unwrap_or_else(|| icon(None).0);
-        #[cfg(windows)]
-        let variant = match (active.key.as_deref(), ico.as_ref()) {
-            (Some(k), Some((p, _))) => Some((k, p.as_path())),
-            _ => None,
-        };
-
-        for window in tauri::Manager::webview_windows(app).values() {
-            #[cfg(windows)]
-            {
-                apply_icon_to_window(window, &active.image, hwnd_bytes);
-                apply_windows_taskbar(window, variant);
+        apply_prepared_override(app, active.key.as_deref(), active.image);
+        #[cfg(not(windows))]
+        {
+            for window in tauri::Manager::webview_windows(app).values() {
+                let _ = window.set_icon(active.image.clone());
             }
-            #[cfg(not(windows))]
-            let _ = window.set_icon(active.image.clone());
-        }
-        if let Some(tray) = app.tray_by_id("main") {
-            let _ = tray.set_icon(Some(active.image));
+            if let Some(tray) = app.tray_by_id("main") {
+                let _ = tray.set_icon(Some(active.image));
+            }
         }
     }
     #[cfg(windows)]
@@ -850,6 +1023,20 @@ fn apply_icon_to_window<R: Runtime>(
         }
     }
     let _ = window.set_icon(image.clone());
+}
+
+#[cfg(windows)]
+fn apply_default_icon_to_window<R: Runtime>(
+    window: &WebviewWindow<R>,
+    hwnd_bytes: &[u8],
+    fallback_image: &mut impl FnMut() -> Image<'static>,
+) {
+    if let Ok(hwnd) = window.hwnd() {
+        if apply_win32_hwnd_icons(hwnd.0, hwnd_bytes) {
+            return;
+        }
+    }
+    let _ = window.set_icon(fallback_image());
 }
 
 #[cfg(windows)]
@@ -1206,5 +1393,193 @@ mod tests {
                 DestroyIcon(hicon);
             }
         }
+    }
+
+    #[test]
+    fn boot_icon_default_skips_decode_trim_and_png_encode() {
+        let settings = Settings::default();
+        prep_stats::reset();
+        let mut boot = prepare_boot_from(&settings, None, true);
+        assert_eq!(prep_stats::snapshot(), (0, 0, 0));
+        assert!(matches!(boot, BootIcon::Default { apply_all: false }));
+        assert_eq!(boot.take_notification_icon(), ("default".to_string(), None));
+    }
+
+    #[test]
+    fn boot_icon_theme_disabled_uses_default_without_decode() {
+        let settings = Settings {
+            theme: Some("teams".to_string()),
+            theme_icon: false,
+            ..Settings::default()
+        };
+        prep_stats::reset();
+        let mut boot = prepare_boot_from(&settings, None, true);
+        assert_eq!(prep_stats::snapshot(), (0, 0, 0));
+        assert!(matches!(boot, BootIcon::Default { apply_all: false }));
+        assert_eq!(boot.take_notification_icon(), ("default".to_string(), None));
+    }
+
+    #[test]
+    fn boot_icon_built_in_themes_prepare_once_and_transfer_png() {
+        for (id, _) in BUILT_IN {
+            let settings = Settings {
+                theme: Some((*id).to_string()),
+                theme_icon: true,
+                ..Settings::default()
+            };
+            prep_stats::reset();
+            let mut boot = prepare_boot_from(&settings, None, true);
+            let (decodes, trims, png_encodes) = prep_stats::snapshot();
+            assert_eq!(decodes, 1, "{id} should decode once");
+            #[cfg(windows)]
+            {
+                assert_eq!(trims, 1, "{id} should trim once");
+                assert_eq!(png_encodes, 1, "{id} should encode PNG once");
+            }
+            #[cfg(not(windows))]
+            assert_eq!((trims, png_encodes), (0, 0));
+
+            let expected =
+                prepare_icon(None, Some((*id).to_string()), cfg!(windows)).expect("expected icon");
+            let (notif_key, notif_png) = boot.take_notification_icon();
+            #[cfg(windows)]
+            {
+                assert!(notif_key.starts_with(&format!("{id}.")));
+                let notif_png = notif_png.expect("theme notification PNG");
+                assert!(notif_png.starts_with(PNG_MAGIC));
+                assert_eq!(Some(notif_png), expected.png);
+                assert_eq!(Some(notif_key), expected.key);
+            }
+            #[cfg(not(windows))]
+            assert_eq!((notif_key, notif_png), ("default".to_string(), None));
+
+            // Taking again yields default/None while image and key remain for apply_boot.
+            assert_eq!(boot.take_notification_icon(), ("default".to_string(), None));
+            match boot {
+                BootIcon::Override { key, image, png } => {
+                    assert!(png.is_none());
+                    assert_eq!(key, expected.key);
+                    assert_eq!(image.rgba(), expected.image.rgba());
+                }
+                BootIcon::Default { .. } => panic!("{id} should produce Override"),
+            }
+        }
+    }
+
+    #[test]
+    fn boot_icon_theme_without_png_skips_png_encode() {
+        let settings = Settings {
+            theme: Some("whatsapp".to_string()),
+            theme_icon: true,
+            ..Settings::default()
+        };
+        prep_stats::reset();
+        let mut boot = prepare_boot_from(&settings, None, false);
+        let (decodes, trims, png_encodes) = prep_stats::snapshot();
+        assert_eq!(decodes, 1);
+        assert_eq!(png_encodes, 0);
+        #[cfg(windows)]
+        assert_eq!(trims, 1);
+        #[cfg(not(windows))]
+        assert_eq!(trims, 0);
+        assert_eq!(boot.take_notification_icon(), ("default".to_string(), None));
+        assert!(matches!(boot, BootIcon::Override { .. }));
+    }
+
+    #[test]
+    fn boot_icon_custom_png_preserves_bytes_and_skips_trim_and_encode() {
+        let custom_png = include_bytes!("../icons/128x128@2x.png").to_vec();
+        let settings = Settings {
+            custom_icon: true,
+            ..Settings::default()
+        };
+        prep_stats::reset();
+        let mut boot = prepare_boot_from(&settings, Some(custom_png.clone()), true);
+        assert_eq!(prep_stats::snapshot(), (1, 0, 0));
+
+        let (notif_key, notif_png) = boot.take_notification_icon();
+        #[cfg(windows)]
+        {
+            assert!(notif_key.starts_with("custom."));
+            assert_eq!(notif_png, Some(custom_png));
+        }
+        #[cfg(not(windows))]
+        assert_eq!((notif_key, notif_png), ("default".to_string(), None));
+        assert!(matches!(boot, BootIcon::Override { .. }));
+    }
+
+    #[test]
+    fn boot_icon_custom_ico_encodes_png_once_without_trim() {
+        let custom_ico = include_bytes!("../icons/icon.ico").to_vec();
+        let settings = Settings {
+            custom_icon: true,
+            ..Settings::default()
+        };
+        prep_stats::reset();
+        let mut boot = prepare_boot_from(&settings, Some(custom_ico), true);
+        let (decodes, trims, png_encodes) = prep_stats::snapshot();
+        assert_eq!(decodes, 1);
+        assert_eq!(trims, 0);
+        let (notif_key, notif_png) = boot.take_notification_icon();
+        #[cfg(windows)]
+        {
+            assert_eq!(png_encodes, 1);
+            assert!(notif_key.starts_with("custom."));
+            let png = notif_png.expect("custom ICO notification PNG");
+            assert!(png.starts_with(PNG_MAGIC));
+            let decoded = Image::from_bytes(&png).expect("valid encoded PNG");
+            match boot {
+                BootIcon::Override { image, .. } => {
+                    assert_eq!(
+                        (decoded.width(), decoded.height()),
+                        (image.width(), image.height())
+                    );
+                    assert_eq!(decoded.rgba(), image.rgba());
+                }
+                BootIcon::Default { .. } => panic!("expected Override"),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(png_encodes, 0);
+            assert_eq!((notif_key, notif_png), ("default".to_string(), None));
+            assert!(matches!(boot, BootIcon::Override { .. }));
+        }
+    }
+
+    #[test]
+    fn boot_icon_invalid_custom_falls_back_to_theme_or_default() {
+        let theme_settings = Settings {
+            custom_icon: true,
+            theme: Some("teams".to_string()),
+            theme_icon: true,
+            ..Settings::default()
+        };
+        prep_stats::reset();
+        let mut boot = prepare_boot_from(&theme_settings, Some(b"not-an-image".to_vec()), true);
+        let (notif_key, notif_png) = boot.take_notification_icon();
+        #[cfg(windows)]
+        {
+            assert!(notif_key.starts_with("teams."));
+            assert!(notif_png.is_some());
+        }
+        #[cfg(not(windows))]
+        assert_eq!((notif_key, notif_png), ("default".to_string(), None));
+        assert!(matches!(boot, BootIcon::Override { .. }));
+
+        let default_settings = Settings {
+            custom_icon: true,
+            theme: None,
+            theme_icon: true,
+            ..Settings::default()
+        };
+        prep_stats::reset();
+        let mut missing = prepare_boot_from(&default_settings, None, true);
+        assert_eq!(prep_stats::snapshot(), (0, 0, 0));
+        assert!(matches!(missing, BootIcon::Default { apply_all: true }));
+        assert_eq!(
+            missing.take_notification_icon(),
+            ("default".to_string(), None)
+        );
     }
 }
