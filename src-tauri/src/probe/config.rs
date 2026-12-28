@@ -573,6 +573,45 @@ pub(super) fn validate_snapshot_path(
     Ok(candidate)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CpuProfileRequest {
+    Start { interval_us: u32 },
+    Stop,
+}
+
+pub(super) const DEFAULT_CPU_PROFILE_INTERVAL_US: u32 = 1000;
+const MIN_CPU_PROFILE_INTERVAL_US: u32 = 100;
+const MAX_CPU_PROFILE_INTERVAL_US: u32 = 100_000;
+
+pub(super) fn parse_cpu_profile_request(
+    val: &serde_json::Value,
+) -> Result<Option<CpuProfileRequest>, String> {
+    if val.is_null() {
+        return Ok(None);
+    }
+    let Some(obj) = val.as_object() else {
+        return Err("cpuProfile request must be an object".into());
+    };
+    match obj.get("action").and_then(|v| v.as_str()) {
+        Some("start") => {
+            let raw = match obj.get("intervalUs") {
+                None | Some(serde_json::Value::Null) => f64::from(DEFAULT_CPU_PROFILE_INTERVAL_US),
+                Some(v) => v
+                    .as_f64()
+                    .filter(|n| n.is_finite() && *n > 0.0)
+                    .ok_or_else(|| "cpuProfile intervalUs must be a positive number".to_owned())?,
+            };
+            let interval_us = (raw.round() as u64).clamp(
+                u64::from(MIN_CPU_PROFILE_INTERVAL_US),
+                u64::from(MAX_CPU_PROFILE_INTERVAL_US),
+            ) as u32;
+            Ok(Some(CpuProfileRequest::Start { interval_us }))
+        }
+        Some("stop") => Ok(Some(CpuProfileRequest::Stop)),
+        _ => Err("cpuProfile action must be 'start' or 'stop'".into()),
+    }
+}
+
 pub const PROBE_TEST_PRELUDE_JS: &str = r#"if (!window.__messaTest) {
   const __sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const __waitFor = async (fn, { timeout = 5000, interval = 50 } = {}) => {
@@ -613,6 +652,22 @@ pub const PROBE_TEST_PRELUDE_JS: &str = r#"if (!window.__messaTest) {
     if (window.__messaPerfMetricsError) throw new Error(String(window.__messaPerfMetricsError));
     return window.__messaPerfMetricsResult || {};
   };
+  const __cpuProfileRequest = async (payload, label, timeout) => {
+    const prev = window.__messaCpuProfileDone || 0;
+    window.__messaCpuProfileError = null;
+    window.__messaCpuProfileRequest = payload;
+    const deadline = Date.now() + timeout;
+    while ((window.__messaCpuProfileDone || 0) === prev) {
+      if (Date.now() > deadline) throw new Error(label + ' timed out after ' + timeout + 'ms');
+      await __sleep(30);
+    }
+    if (window.__messaCpuProfileError) throw new Error(String(window.__messaCpuProfileError));
+    return window.__messaCpuProfileResult;
+  };
+  const __cpuProfileStart = (intervalUs = 1000, { timeout = 10000 } = {}) =>
+    __cpuProfileRequest({ action: 'start', intervalUs }, 'Profiler.start', timeout);
+  const __cpuProfileStop = ({ timeout = 15000 } = {}) =>
+    __cpuProfileRequest({ action: 'stop' }, 'Profiler.stop', timeout);
   const __snapshot = async (path, { timeout = 15000 } = {}) => {
     window.__fmessSnapshotDone = null;
     window.__fmessSnapshotRequest = path;
@@ -715,6 +770,8 @@ pub const PROBE_TEST_PRELUDE_JS: &str = r#"if (!window.__messaTest) {
     type: (text, opts) => __withOpts({ type: text }, opts),
     key: (name, opts) => __withOpts({ key: name }, opts),
     perfMetrics: __perfMetrics,
+    cpuProfileStart: __cpuProfileStart,
+    cpuProfileStop: __cpuProfileStop,
     snapshot: __snapshot,
     fnv1a: __fnv1a,
     isReadRow: __isReadRow,

@@ -1,5 +1,5 @@
 // Windows WebView2 CDP helpers: single-instance mutex preflight, input
-// dispatch, Page.captureScreenshot, and Performance.getMetrics.
+// dispatch, Page.captureScreenshot, Performance.getMetrics, and Profiler.
 // Pure JSON/command-building helpers are also compiled under `cfg(test)` so
 // unit tests run on non-Windows targets.
 
@@ -208,6 +208,237 @@ pub(super) fn fetch_perf_metrics<R: Runtime>(
     }
     rx.recv_timeout(timeout)
         .map_err(|_| "Performance.getMetrics timed out".to_owned())?
+}
+
+/// Scrubs a V8 `CallFrame.url` so thread IDs, paths, query strings, and
+/// fragments cannot leak through CPU profile JSON. Keeps `messa-inject.js` and
+/// script basenames intact for attribution.
+#[cfg(any(windows, test))]
+pub(super) fn scrub_profile_url(raw: &str) -> String {
+    if raw.is_empty() || !raw.contains("://") {
+        return raw.to_owned();
+    }
+    let Ok(url) = tauri::Url::parse(raw) else {
+        return raw
+            .split_once("://")
+            .map_or_else(|| "…".to_owned(), |(scheme, _)| format!("{scheme}:…"));
+    };
+    let scheme = url.scheme();
+    if !matches!(scheme, "http" | "https") {
+        return format!("{scheme}:…");
+    }
+    let Some(host) = url.host_str() else {
+        return format!("{scheme}:…");
+    };
+    let port = url.port().map_or_else(String::new, |p| format!(":{p}"));
+    let origin = format!("{scheme}://{host}{port}");
+    if let Some(last) = url.path_segments().and_then(|mut s| s.next_back()) {
+        let lower = last.to_ascii_lowercase();
+        let is_asset = [".js", ".mjs", ".cjs", ".wasm", ".ts"]
+            .iter()
+            .any(|ext| lower.ends_with(ext));
+        if is_asset && !last.is_empty() {
+            return format!("{origin}/{last}");
+        }
+    }
+    format!("{origin}/")
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn parse_cdp_cpu_profile(raw: &str) -> Result<serde_json::Value, String> {
+    let mut parsed: serde_json::Value =
+        serde_json::from_str(raw).map_err(|err| format!("invalid CPU profile JSON: {err}"))?;
+    let Some(profile) = parsed.as_object_mut().and_then(|obj| obj.remove("profile")) else {
+        return Err("CDP Profiler.stop response missing 'profile' object".into());
+    };
+    let mut profile = profile;
+    let Some(nodes) = profile.get_mut("nodes").and_then(|v| v.as_array_mut()) else {
+        return Err("CDP Profiler.stop profile missing 'nodes' array".into());
+    };
+    let mut stripped_ticks = 0usize;
+    for node in nodes.iter_mut() {
+        if let Some(obj) = node.as_object_mut() {
+            if let Some(ticks) = obj.remove("positionTicks") {
+                stripped_ticks += ticks.as_array().map_or(0, Vec::len);
+            }
+            if let Some(cf) = obj.get_mut("callFrame").and_then(|v| v.as_object_mut()) {
+                if let Some(url_str) = cf.get("url").and_then(|u| u.as_str()) {
+                    let scrubbed = scrub_profile_url(url_str);
+                    cf.insert("url".into(), serde_json::Value::String(scrubbed));
+                }
+            }
+        }
+    }
+    let node_count = nodes.len();
+    let sample_count = profile
+        .get("samples")
+        .and_then(|v| v.as_array())
+        .map_or(0, Vec::len);
+    if raw.len() > 2_000_000 {
+        eprintln!(
+            "[probe] cpuProfile parsed: raw={}B nodes={node_count} samples={sample_count} strippedPositionTicks={stripped_ticks}",
+            raw.len()
+        );
+    }
+    Ok(profile)
+}
+
+#[cfg(windows)]
+pub(super) fn cpu_profile_start<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    interval_us: u32,
+    timeout: Duration,
+) -> Result<serde_json::Value, String> {
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows_core::HSTRING;
+
+    let (tx, rx) = mpsc::channel();
+    let res = window.with_webview(move |webview| {
+        // SAFETY: Tauri gives the live WebView2 controller on the UI thread.
+        let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) else {
+            let _ = tx.send(Err("no CoreWebView2".into()));
+            return;
+        };
+        let core_interval = core.clone();
+        let tx_interval = tx.clone();
+        let enable_handler =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, _| {
+                if let Err(err) = err {
+                    let _ = tx_interval.send(Err(format!("Profiler.enable failed: {err}")));
+                    return Ok(());
+                }
+                let core_start = core_interval.clone();
+                let tx_start = tx_interval.clone();
+                let interval_handler =
+                    CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, _| {
+                        if let Err(err) = err {
+                            let _ = tx_start
+                                .send(Err(format!("Profiler.setSamplingInterval failed: {err}")));
+                            return Ok(());
+                        }
+                        let tx_done = tx_start.clone();
+                        let start_handler = CallDevToolsProtocolMethodCompletedHandler::create(
+                            Box::new(move |err, _| {
+                                if let Err(err) = err {
+                                    let _ =
+                                        tx_done.send(Err(format!("Profiler.start failed: {err}")));
+                                    return Ok(());
+                                }
+                                let _ = tx_done.send(Ok(serde_json::json!({
+                                    "started": true,
+                                    "intervalUs": interval_us,
+                                })));
+                                Ok(())
+                            }),
+                        );
+                        let method = HSTRING::from("Profiler.start");
+                        let params = HSTRING::from("{}");
+                        // SAFETY: COM call on the UI thread with valid HSTRINGs and handler.
+                        if let Err(err) = unsafe {
+                            core_start.CallDevToolsProtocolMethod(&method, &params, &start_handler)
+                        } {
+                            let _ = tx_start
+                                .send(Err(format!("Profiler.start dispatch failed: {err}")));
+                        }
+                        Ok(())
+                    }));
+                let method = HSTRING::from("Profiler.setSamplingInterval");
+                let params = HSTRING::from(format!(r#"{{"interval":{interval_us}}}"#));
+                // SAFETY: COM call on the UI thread with valid HSTRINGs and handler.
+                if let Err(err) = unsafe {
+                    core_interval.CallDevToolsProtocolMethod(&method, &params, &interval_handler)
+                } {
+                    let _ = tx_interval.send(Err(format!(
+                        "Profiler.setSamplingInterval dispatch failed: {err}"
+                    )));
+                }
+                Ok(())
+            }));
+        let method = HSTRING::from("Profiler.enable");
+        let params = HSTRING::from("{}");
+        // SAFETY: COM call on the UI thread with valid HSTRINGs and handler.
+        if let Err(err) =
+            unsafe { core.CallDevToolsProtocolMethod(&method, &params, &enable_handler) }
+        {
+            let _ = tx.send(Err(format!("Profiler.enable dispatch failed: {err}")));
+        }
+    });
+    if let Err(err) = res {
+        return Err(format!("with_webview failed: {err}"));
+    }
+    rx.recv_timeout(timeout)
+        .map_err(|_| "Profiler.start timed out".to_owned())?
+}
+
+#[cfg(windows)]
+pub(super) fn cpu_profile_stop<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    timeout: Duration,
+) -> Result<serde_json::Value, String> {
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows_core::HSTRING;
+
+    let (tx, rx) = mpsc::channel();
+    let res = window.with_webview(move |webview| {
+        // SAFETY: Tauri gives the live WebView2 controller on the UI thread.
+        let Ok(core) = (unsafe { webview.controller().CoreWebView2() }) else {
+            let _ = tx.send(Err("no CoreWebView2".into()));
+            return;
+        };
+        let core_disable = core.clone();
+        let tx_done = tx.clone();
+        let stop_handler =
+            CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, result| {
+                let parsed = match err {
+                    Err(err) => Err(format!("Profiler.stop failed: {err}")),
+                    Ok(()) => parse_cdp_cpu_profile(&result),
+                };
+                let pending = std::sync::Arc::new(std::sync::Mutex::new(Some(parsed)));
+                let pending_cb = std::sync::Arc::clone(&pending);
+                let tx_finish = tx_done.clone();
+                let disable_handler =
+                    CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |err, _| {
+                        if let Err(err) = err {
+                            eprintln!("[probe] Profiler.disable failed: {err}");
+                        }
+                        if let Some(res) =
+                            pending_cb.lock().unwrap_or_else(|e| e.into_inner()).take()
+                        {
+                            let _ = tx_finish.send(res);
+                        }
+                        Ok(())
+                    }));
+                let disable_method = HSTRING::from("Profiler.disable");
+                let disable_params = HSTRING::from("{}");
+                // SAFETY: COM call on the UI thread with valid HSTRINGs and handler.
+                if let Err(err) = unsafe {
+                    core_disable.CallDevToolsProtocolMethod(
+                        &disable_method,
+                        &disable_params,
+                        &disable_handler,
+                    )
+                } {
+                    eprintln!("[probe] Profiler.disable dispatch failed: {err}");
+                    if let Some(res) = pending.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                        let _ = tx_done.send(res);
+                    }
+                }
+                Ok(())
+            }));
+        let method = HSTRING::from("Profiler.stop");
+        let params = HSTRING::from("{}");
+        // SAFETY: COM call on the UI thread with valid HSTRINGs and handler.
+        if let Err(err) =
+            unsafe { core.CallDevToolsProtocolMethod(&method, &params, &stop_handler) }
+        {
+            let _ = tx.send(Err(format!("Profiler.stop dispatch failed: {err}")));
+        }
+    });
+    if let Err(err) = res {
+        return Err(format!("with_webview failed: {err}"));
+    }
+    rx.recv_timeout(timeout)
+        .map_err(|_| "Profiler.stop timed out".to_owned())?
 }
 
 /// A probe can click, drag, scroll and type as a person does (Windows).
