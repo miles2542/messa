@@ -4,6 +4,8 @@ import {
   ATTR_LIST_HEADER_PARENT,
   ATTR_LIST_PANE,
   ATTR_LIST_SEARCH,
+  ATTR_LIST_SEARCH_OUTER,
+  ATTR_LIST_SEARCH_WRAP,
   ATTR_UI,
   CSS_SEARCH_TOP,
   ID_ACCOUNT,
@@ -95,6 +97,8 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
   let markedListMenu: Element | null = null;
   let markedListMenuList: Element | null = null;
   let markedListSearch: Element | null = null;
+  let markedListSearchWrap: Element | null = null;
+  let markedListSearchOuters = new Set<Element>();
   let markedListHeaderParent: Element | null = null;
   let markedListHeaderOuters = new Set<Element>();
   let markedHasAccount: Element | null = null;
@@ -463,6 +467,34 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
       const searchInput = list.querySelector('input[type="search"]');
       const searchLabel = searchInput?.closest?.('label') ?? null;
       const nextListSearch = searchLabel && list.contains(searchLabel) ? searchLabel : null;
+      const nextListSearchWrap =
+        nextListSearch?.parentElement &&
+        nextListSearch.parentElement !== list &&
+        nextListSearch.parentElement.tagName === 'DIV' &&
+        list.contains(nextListSearch.parentElement)
+          ? nextListSearch.parentElement
+          : null;
+      const nextListSearchOuters = new Set<Element>();
+      if (nextListSearch) {
+        let depth = 0;
+        let cur: Element | null = nextListSearch;
+        const ancestors: Element[] = [];
+        while (cur && cur !== list && depth < 32) {
+          ancestors.push(cur);
+          cur = cur.parentElement;
+          depth += 1;
+        }
+        // Only match when we reached `list`, so indices map to list > div > div > div (> div).
+        if (cur === list) {
+          for (const idx of [ancestors.length - 3, ancestors.length - 4]) {
+            if (idx < 0) continue;
+            const anc = ancestors[idx];
+            if (anc?.tagName === 'DIV' && !anc.querySelector('[role="grid"], [role="tablist"]')) {
+              nextListSearchOuters.add(anc);
+            }
+          }
+        }
+      }
       if (nextListSearch !== markedListSearch) {
         setFlagAttr(markedListSearch, ATTR_LIST_SEARCH, false);
         setFlagAttr(nextListSearch, ATTR_LIST_SEARCH, true);
@@ -470,6 +502,20 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
       } else if (nextListSearch) {
         setFlagAttr(nextListSearch, ATTR_LIST_SEARCH, true);
       }
+      if (nextListSearchWrap !== markedListSearchWrap) {
+        setFlagAttr(markedListSearchWrap, ATTR_LIST_SEARCH_WRAP, false);
+        setFlagAttr(nextListSearchWrap, ATTR_LIST_SEARCH_WRAP, true);
+        markedListSearchWrap = nextListSearchWrap;
+      } else if (nextListSearchWrap) {
+        setFlagAttr(nextListSearchWrap, ATTR_LIST_SEARCH_WRAP, true);
+      }
+      for (const prevOuter of markedListSearchOuters) {
+        if (!nextListSearchOuters.has(prevOuter)) setFlagAttr(prevOuter, ATTR_LIST_SEARCH_OUTER, false);
+      }
+      for (const nextOuter of nextListSearchOuters) {
+        setFlagAttr(nextOuter, ATTR_LIST_SEARCH_OUTER, true);
+      }
+      markedListSearchOuters = nextListSearchOuters;
 
       let listHeader: Element | null = list.querySelector(`#${ID_ACCOUNT}`)?.parentElement ?? null;
       if (!listHeader) {
