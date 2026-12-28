@@ -18,6 +18,7 @@ export interface UnreadBadgeDeps {
 
 export function installUnreadBadge(rt: Runtime, deps: UnreadBadgeDeps): void {
   const { win, doc, perf } = rt;
+  if (win.opener || win.__fmessIsPopup) return;
   let lastUnread = -1;
   let watchedList: Element | null = null;
   let listChanged = true;
@@ -105,7 +106,7 @@ export function installUnreadBadge(rt: Runtime, deps: UnreadBadgeDeps): void {
         return;
       }
       const threads = db.tables.threads;
-      reqlCount = async (): Promise<number> => {
+      const nextReqlCount = async (): Promise<number> => {
         const rows = (await ReQL.toArrayAsync(
           ReQL.fromTableDescending(threads.index('lastActivityTimestampMs')).take(BADGE_TAKE_LIMIT),
         )) as Array<Record<string, unknown>>;
@@ -119,12 +120,25 @@ export function installUnreadBadge(rt: Runtime, deps: UnreadBadgeDeps): void {
         }
         return count;
       };
+      const unsub = ReQL.fromTableAscending(threads).subscribe(() => scheduleReqlCount());
+      const validUnsub =
+        typeof unsub === 'function' ||
+        Boolean(unsub && typeof (unsub as { unsubscribe?: unknown }).unsubscribe === 'function');
+      if (!validUnsub) {
+        if (unsub && typeof (unsub as { then?: unknown }).then === 'function') {
+          (unsub as PromiseLike<unknown>).then(
+            () => {},
+            () => {},
+          );
+        }
+        return;
+      }
+      reqlCount = nextReqlCount;
       reqlActive = true;
       rt.clearInterval(fallbackPoll);
       fallbackPoll = 0;
       listWatcher.disconnect();
       watchedList = null;
-      ReQL.fromTableAscending(threads).subscribe(() => scheduleReqlCount());
       scheduleReqlCount(0);
     } catch {
       // Bootloader/modules not ready yet; retry on user-ready or fallback tick.

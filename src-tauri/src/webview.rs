@@ -911,6 +911,7 @@ fn initialization_script<R: Runtime>(app: &AppHandle<R>, is_popup: bool) -> Stri
     if is_popup {
         return format!(
             "window.__fmessDebug = {debug};\n\
+             window.__fmessIsPopup = true;\n\
              window.__fmessSettings = {};\n\
              window.__fmessDark = {dark};\n\
              {INJECTED_SCRIPT}",

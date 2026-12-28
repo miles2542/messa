@@ -117,6 +117,7 @@ declare global {
   interface Window {
     __fmessInstalled?: boolean;
     __fmessDebug?: boolean;
+    __fmessIsPopup?: boolean;
     __fmessSettings?: FMessSettings;
     __fmessDark?: boolean;
     __fmessCustomIcon?: boolean;
