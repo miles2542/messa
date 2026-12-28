@@ -26,8 +26,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
 const HTML_TIMEOUT: Duration = Duration::from_millis(3000);
 const IMAGE_TIMEOUT: Duration = Duration::from_millis(2000);
 const CACHE_CAPACITY: usize = 64;
+// Cap retained cache memory at 24 MiB (~7 max-size 3.33 MiB base64 images or 64 typical cards),
+// down from ~213 MiB worst-case under the entry-count cap alone.
+const CACHE_MAX_BYTES: usize = 24 * 1024 * 1024;
 const CACHE_POSITIVE_TTL: Duration = Duration::from_secs(300);
 const CACHE_NEGATIVE_TTL: Duration = Duration::from_secs(30);
+const CACHE_SWEEP_INTERVAL: Duration = CACHE_NEGATIVE_TTL;
 const MAX_CONCURRENT_FETCHES: usize = 4;
 const MAX_TITLE_CHARS: usize = 200;
 const MAX_SUBTITLE_CHARS: usize = 280;
@@ -58,50 +62,143 @@ struct CacheEntry {
     value: Option<OgPreviewResult>,
     expires_at: Instant,
     last_access: Instant,
+    bytes: usize,
+}
+
+fn preview_payload_bytes(value: &Option<OgPreviewResult>) -> usize {
+    match value {
+        Some(preview) => preview
+            .url
+            .len()
+            .saturating_add(preview.title.len())
+            .saturating_add(preview.subtitle.as_deref().map_or(0, str::len))
+            .saturating_add(preview.image_url.as_deref().map_or(0, str::len))
+            .saturating_add(preview.image_base64.as_deref().map_or(0, str::len))
+            .saturating_add(preview.image_mime.as_deref().map_or(0, str::len)),
+        None => 0,
+    }
+}
+
+fn entry_bytes(key: &str, value: &Option<OgPreviewResult>) -> usize {
+    std::mem::size_of::<(String, CacheEntry)>()
+        .saturating_add(key.len())
+        .saturating_add(preview_payload_bytes(value))
 }
 
 #[derive(Default)]
 struct PreviewCache {
     entries: HashMap<String, CacheEntry>,
+    total_bytes: usize,
+    last_sweep: Option<Instant>,
 }
 
 impl PreviewCache {
+    #[inline]
+    fn assert_invariants(&self) {
+        debug_assert!(self.entries.len() <= CACHE_CAPACITY);
+        debug_assert!(self.total_bytes <= CACHE_MAX_BYTES);
+        debug_assert_eq!(
+            self.total_bytes,
+            self.entries
+                .values()
+                .map(|entry| entry.bytes)
+                .sum::<usize>()
+        );
+        debug_assert_eq!(
+            self.total_bytes,
+            self.entries
+                .iter()
+                .map(|(k, entry)| entry_bytes(k, &entry.value))
+                .sum::<usize>()
+        );
+    }
+
+    fn sweep_expired(&mut self, now: Instant) {
+        let mut removed_bytes = 0usize;
+        self.entries.retain(|_, entry| {
+            if entry.expires_at > now {
+                true
+            } else {
+                removed_bytes = removed_bytes.saturating_add(entry.bytes);
+                false
+            }
+        });
+        self.total_bytes = self.total_bytes.saturating_sub(removed_bytes);
+        self.last_sweep = Some(now);
+        self.assert_invariants();
+    }
+
     fn get(&mut self, key: &str, now: Instant) -> Option<Option<OgPreviewResult>> {
+        let should_sweep = !self.entries.is_empty()
+            && match self.last_sweep {
+                Some(prev) => now.saturating_duration_since(prev) >= CACHE_SWEEP_INTERVAL,
+                None => true,
+            };
+        if should_sweep {
+            self.sweep_expired(now);
+        }
         if let Some(entry) = self.entries.get_mut(key) {
             if entry.expires_at > now {
                 entry.last_access = now;
                 return Some(entry.value.clone());
             }
-            self.entries.remove(key);
+            if let Some(removed) = self.entries.remove(key) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
+            }
+            self.assert_invariants();
         }
         None
     }
 
     fn insert(&mut self, key: String, value: Option<OgPreviewResult>, now: Instant) {
-        self.entries.retain(|_, entry| entry.expires_at > now);
-        if self.entries.len() >= CACHE_CAPACITY && !self.entries.contains_key(&key) {
-            if let Some(lru_key) = self
+        self.sweep_expired(now);
+
+        let new_bytes = entry_bytes(&key, &value);
+        if new_bytes > CACHE_MAX_BYTES {
+            // Drop any stale entry for the same key without evicting unrelated cached previews.
+            if let Some(old) = self.entries.remove(&key) {
+                self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+            }
+            self.assert_invariants();
+            return;
+        }
+
+        if let Some(old) = self.entries.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+        }
+
+        while self.entries.len() >= CACHE_CAPACITY
+            || self.total_bytes.saturating_add(new_bytes) > CACHE_MAX_BYTES
+        {
+            let Some(lru_key) = self
                 .entries
                 .iter()
                 .min_by_key(|(_, entry)| entry.last_access)
                 .map(|(k, _)| k.clone())
-            {
-                self.entries.remove(&lru_key);
+            else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&lru_key) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
             }
         }
+
         let ttl = if value.is_some() {
             CACHE_POSITIVE_TTL
         } else {
             CACHE_NEGATIVE_TTL
         };
+        self.total_bytes = self.total_bytes.saturating_add(new_bytes);
         self.entries.insert(
             key,
             CacheEntry {
                 value,
                 expires_at: now + ttl,
                 last_access: now,
+                bytes: new_bytes,
             },
         );
+        self.assert_invariants();
     }
 }
 
@@ -1306,5 +1403,247 @@ mod tests {
 
             handle.abort();
         });
+    }
+
+    fn make_preview_with_image(url: &str, image_b64_len: usize) -> Option<OgPreviewResult> {
+        Some(OgPreviewResult {
+            url: url.to_owned(),
+            title: "Preview Title".to_owned(),
+            subtitle: Some("Subtitle".to_owned()),
+            image_url: Some(format!("{url}/image.jpg")),
+            image_base64: Some("A".repeat(image_b64_len)),
+            image_mime: Some("image/jpeg".to_owned()),
+        })
+    }
+
+    #[test]
+    fn preview_cache_enforces_byte_budget_with_lru_eviction() {
+        let mut cache = PreviewCache::default();
+        let start = Instant::now();
+        let image_len = 5 * 1024 * 1024; // 5 MiB base64 payload
+
+        // Insert 4 entries (~20 MiB total, fits inside 24 MiB budget).
+        for i in 0..4 {
+            let key = format!("https://example.com/{i}");
+            let value = make_preview_with_image(&key, image_len);
+            cache.insert(key, value, start + Duration::from_secs(i));
+            assert!(cache.total_bytes <= CACHE_MAX_BYTES);
+        }
+        assert_eq!(cache.entries.len(), 4);
+
+        // Touch entry 0 so entry 1 becomes least recently used.
+        assert!(cache
+            .get("https://example.com/0", start + Duration::from_secs(10))
+            .is_some());
+
+        // Inserting entry 4 (~5 MiB) exceeds 24 MiB and evicts entry 1 (LRU), keeping entry 0.
+        let key4 = "https://example.com/4".to_owned();
+        cache.insert(
+            key4.clone(),
+            make_preview_with_image(&key4, image_len),
+            start + Duration::from_secs(11),
+        );
+        assert!(cache.total_bytes <= CACHE_MAX_BYTES);
+        assert_eq!(cache.entries.len(), 4);
+        assert!(!cache.entries.contains_key("https://example.com/1"));
+        assert!(cache.entries.contains_key("https://example.com/0"));
+        assert!(cache.entries.contains_key("https://example.com/2"));
+        assert!(cache.entries.contains_key("https://example.com/3"));
+        assert!(cache.entries.contains_key(&key4));
+
+        // Fill with 12 max-size base64 images (~3.33 MiB each) and verify strict budget cap.
+        let max_b64_len = MAX_IMAGE_BYTES.div_ceil(3) * 4;
+        for i in 0..12 {
+            let key = format!("https://big.example/{i}");
+            cache.insert(
+                key.clone(),
+                make_preview_with_image(&key, max_b64_len),
+                start + Duration::from_secs(20 + i),
+            );
+            assert!(cache.total_bytes <= CACHE_MAX_BYTES);
+            assert!(cache.entries.len() <= CACHE_CAPACITY);
+        }
+        assert!(cache.entries.len() <= CACHE_MAX_BYTES / max_b64_len);
+    }
+
+    #[test]
+    fn preview_cache_enforces_entry_count_cap_for_small_previews() {
+        let mut cache = PreviewCache::default();
+        let start = Instant::now();
+
+        for i in 0..(CACHE_CAPACITY + 10) {
+            let key = format!("https://small.example/{i}");
+            cache.insert(
+                key.clone(),
+                Some(OgPreviewResult {
+                    url: key,
+                    title: "Small".to_owned(),
+                    subtitle: None,
+                    image_url: None,
+                    image_base64: None,
+                    image_mime: None,
+                }),
+                start + Duration::from_secs(i as u64),
+            );
+            assert!(cache.entries.len() <= CACHE_CAPACITY);
+            assert!(cache.total_bytes <= CACHE_MAX_BYTES);
+        }
+
+        assert_eq!(cache.entries.len(), CACHE_CAPACITY);
+        assert!(!cache.entries.contains_key("https://small.example/0"));
+        assert!(cache
+            .entries
+            .contains_key(&format!("https://small.example/{}", CACHE_CAPACITY + 9)));
+    }
+
+    #[test]
+    fn preview_cache_overwrite_reconciles_total_bytes_without_double_counting() {
+        let mut cache = PreviewCache::default();
+        let start = Instant::now();
+        let key = "https://example.com/overwrite".to_owned();
+        let other_key = "https://example.com/other".to_owned();
+
+        let other = make_preview_with_image(&other_key, 1024);
+        let other_bytes = entry_bytes(&other_key, &other);
+        cache.insert(other_key.clone(), other, start);
+
+        let large = make_preview_with_image(&key, 8 * 1024 * 1024);
+        let large_bytes = entry_bytes(&key, &large);
+        cache.insert(key.clone(), large, start + Duration::from_secs(1));
+        assert_eq!(cache.total_bytes, other_bytes + large_bytes);
+
+        // Overwrite with smaller payload.
+        let small = make_preview_with_image(&key, 512);
+        let small_bytes = entry_bytes(&key, &small);
+        cache.insert(key.clone(), small, start + Duration::from_secs(2));
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(cache.total_bytes, other_bytes + small_bytes);
+
+        // Overwrite with a payload that fits only after removing the previous value for the same key.
+        let target_len = CACHE_MAX_BYTES - other_bytes - entry_bytes(&key, &None) - 1024;
+        let replacement = make_preview_with_image(&key, target_len);
+        let replacement_bytes = entry_bytes(&key, &replacement);
+        cache.insert(key.clone(), replacement, start + Duration::from_secs(3));
+        assert!(cache.entries.contains_key(&other_key));
+        assert!(cache.entries.contains_key(&key));
+        assert_eq!(cache.total_bytes, other_bytes + replacement_bytes);
+
+        // Overwrite with an even slightly different payload (same size) should not evict `other`.
+        let replacement2 = make_preview_with_image(&key, target_len);
+        let replacement2_bytes = entry_bytes(&key, &replacement2);
+        cache.insert(key.clone(), replacement2, start + Duration::from_secs(4));
+        assert!(cache.entries.contains_key(&other_key));
+        assert_eq!(cache.total_bytes, other_bytes + replacement2_bytes);
+    }
+
+    #[test]
+    fn preview_cache_actively_sweeps_expired_entries_and_reclaims_bytes() {
+        let mut cache = PreviewCache::default();
+        let start = Instant::now();
+        let stale_key = "https://example.com/stale-big".to_owned();
+        let fresh_key = "https://example.com/fresh".to_owned();
+
+        let stale = make_preview_with_image(&stale_key, 4 * 1024 * 1024);
+        let stale_bytes = entry_bytes(&stale_key, &stale);
+        cache.insert(stale_key.clone(), stale, start);
+        assert_eq!(cache.total_bytes, stale_bytes);
+
+        // Lookup for an unrelated key before TTL expiration leaves the entry intact.
+        assert!(cache
+            .get("https://example.com/miss", start + Duration::from_secs(60))
+            .is_none());
+        assert!(cache.entries.contains_key(&stale_key));
+        assert_eq!(cache.total_bytes, stale_bytes);
+
+        // Lookup for an unrelated key after TTL + sweep interval actively purges the stale entry.
+        assert!(cache
+            .get(
+                "https://example.com/miss",
+                start + CACHE_POSITIVE_TTL + CACHE_SWEEP_INTERVAL
+            )
+            .is_none());
+        assert!(!cache.entries.contains_key(&stale_key));
+        assert_eq!(cache.total_bytes, 0);
+
+        // Insert also actively sweeps expired entries before accounting for the new entry.
+        let expiring_key = "https://example.com/expiring".to_owned();
+        cache.insert(
+            expiring_key.clone(),
+            make_preview_with_image(&expiring_key, 4 * 1024 * 1024),
+            start + Duration::from_secs(400),
+        );
+        let fresh = make_preview_with_image(&fresh_key, 1024);
+        let fresh_bytes = entry_bytes(&fresh_key, &fresh);
+        cache.insert(
+            fresh_key.clone(),
+            fresh,
+            start + Duration::from_secs(400) + CACHE_POSITIVE_TTL,
+        );
+        assert!(!cache.entries.contains_key(&expiring_key));
+        assert!(cache.entries.contains_key(&fresh_key));
+        assert_eq!(cache.total_bytes, fresh_bytes);
+    }
+
+    #[test]
+    fn preview_cache_negative_entries_cache_and_expire() {
+        let mut cache = PreviewCache::default();
+        let start = Instant::now();
+        let key = "https://example.com/missing".to_owned();
+
+        cache.insert(key.clone(), None, start);
+        assert_eq!(cache.total_bytes, entry_bytes(&key, &None));
+
+        // Cache hit returns Some(None) before negative TTL.
+        assert_eq!(cache.get(&key, start + Duration::from_secs(10)), Some(None));
+
+        // After negative TTL, lookup misses and reclaims bytes.
+        assert_eq!(
+            cache.get(&key, start + CACHE_NEGATIVE_TTL + Duration::from_secs(1)),
+            None
+        );
+        assert!(!cache.entries.contains_key(&key));
+        assert_eq!(cache.total_bytes, 0);
+
+        // Negative entries are also purged by unrelated sweeps.
+        cache.insert(key.clone(), None, start + Duration::from_secs(60));
+        assert!(cache.entries.contains_key(&key));
+        assert!(cache
+            .get(
+                "https://example.com/other-miss",
+                start + Duration::from_secs(60) + CACHE_NEGATIVE_TTL
+            )
+            .is_none());
+        assert!(!cache.entries.contains_key(&key));
+        assert_eq!(cache.total_bytes, 0);
+    }
+
+    #[test]
+    fn preview_cache_oversized_entry_does_not_wipe_existing_entries() {
+        let mut cache = PreviewCache::default();
+        let start = Instant::now();
+        let existing_key = "https://example.com/keep".to_owned();
+        let existing = make_preview_with_image(&existing_key, 2048);
+        let existing_bytes = entry_bytes(&existing_key, &existing);
+        cache.insert(existing_key.clone(), existing, start);
+
+        // Oversized new key is skipped without evicting existing entries.
+        let huge_key = "https://example.com/huge".to_owned();
+        let huge = make_preview_with_image(&huge_key, CACHE_MAX_BYTES + 1);
+        assert!(entry_bytes(&huge_key, &huge) > CACHE_MAX_BYTES);
+        cache.insert(huge_key.clone(), huge, start + Duration::from_secs(1));
+
+        assert!(!cache.entries.contains_key(&huge_key));
+        assert!(cache.entries.contains_key(&existing_key));
+        assert_eq!(cache.total_bytes, existing_bytes);
+
+        // Overwriting an existing key with an oversized payload drops only the stale key.
+        let huge_overwrite = make_preview_with_image(&existing_key, CACHE_MAX_BYTES + 1);
+        cache.insert(
+            existing_key.clone(),
+            huge_overwrite,
+            start + Duration::from_secs(2),
+        );
+        assert!(!cache.entries.contains_key(&existing_key));
+        assert_eq!(cache.total_bytes, 0);
     }
 }
