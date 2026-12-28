@@ -43,9 +43,9 @@ function install(rt, onCurrentUserReady) {
     wrapSoundPlayer: () => false,
     onRecover: () => {},
     onCurrentUserReady,
-    isOldNews: async () => false,
-    pageMessages: new Map(),
-    int64: (v) => BigInt(v ?? 0),
+    onDesktopNotificationsModule: () => {},
+    letMessengerTell: async () => true,
+    noteSender: async () => {},
     wrapPinnedThreadListFactory: (f) => f,
   });
 }

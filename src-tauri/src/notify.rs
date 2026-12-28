@@ -1,3 +1,5 @@
+use std::{collections::VecDeque, sync::Mutex};
+
 use serde::Deserialize;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_notification::NotificationExt;
@@ -22,6 +24,27 @@ pub struct Message {
 #[derive(Deserialize)]
 pub struct Group {}
 
+/// Bounded set of notification tags already shown since Messa started.
+/// Prevents duplicate toasts across mid-flight reloads or secondary windows.
+struct Shown(VecDeque<String>);
+
+static SHOWN: Mutex<Shown> = Mutex::new(Shown(VecDeque::new()));
+
+impl Shown {
+    const KEPT: usize = 500;
+
+    fn add(&mut self, tag: &str) -> bool {
+        if self.0.iter().any(|shown| shown == tag) {
+            return false;
+        }
+        if self.0.len() == Self::KEPT {
+            self.0.pop_front();
+        }
+        self.0.push_back(tag.to_owned());
+        true
+    }
+}
+
 #[cfg(debug_assertions)]
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +54,7 @@ pub struct CapturedNotification {
     pub body: String,
     pub sound: bool,
     pub is_test: bool,
+    pub tag: Option<String>,
 }
 
 #[cfg(debug_assertions)]
@@ -38,7 +62,14 @@ static CAPTURED_NOTIFICATIONS: std::sync::Mutex<Vec<CapturedNotification>> =
     std::sync::Mutex::new(Vec::new());
 
 #[cfg(debug_assertions)]
-fn capture_notification(id: i32, title: &str, body: &str, sound: bool, is_test: bool) {
+fn capture_notification(
+    id: i32,
+    title: &str,
+    body: &str,
+    sound: bool,
+    is_test: bool,
+    tag: Option<&str>,
+) {
     if let Ok(mut list) = CAPTURED_NOTIFICATIONS.lock() {
         list.push(CapturedNotification {
             id,
@@ -46,9 +77,10 @@ fn capture_notification(id: i32, title: &str, body: &str, sound: bool, is_test: 
             body: body.to_owned(),
             sound,
             is_test,
+            tag: tag.map(str::to_owned),
         });
     }
-    eprintln!("[notify-captured] #{id} (test={is_test}, sound={sound}): {title}");
+    eprintln!("[notify-captured] #{id} (test={is_test}, sound={sound}, tag={tag:?}): {title}");
 }
 
 #[cfg(debug_assertions)]
@@ -71,20 +103,28 @@ pub async fn notify<R: Runtime>(
     image: Option<String>,
     message: Option<Message>,
     sound: Option<bool>,
+    tag: Option<String>,
 ) -> Result<(), String> {
-    #[cfg(debug_assertions)]
-    eprintln!(
-        "[messa] notify #{id}: {title} (thread {:?}, group {}, sound {})",
-        message.as_ref().map(|message| &message.thread),
-        message
-            .as_ref()
-            .is_some_and(|message| message.group.is_some()),
-        sound.unwrap_or(false)
-    );
     let settings = settings::current(&app);
     if !settings.notifications {
         return Ok(());
     }
+    if tag
+        .as_deref()
+        .is_some_and(|t| !t.is_empty() && !SHOWN.lock().unwrap_or_else(|e| e.into_inner()).add(t))
+    {
+        return Ok(());
+    }
+    #[cfg(debug_assertions)]
+    eprintln!(
+        "[messa] notify #{id}: {title} (thread {:?}, group {}, sound {}, tag {:?})",
+        message.as_ref().map(|message| &message.thread),
+        message
+            .as_ref()
+            .is_some_and(|message| message.group.is_some()),
+        sound.unwrap_or(false),
+        tag.as_deref()
+    );
     // What a notification says when it may not show the sender and message.
     let new_message = pick(
         Lang::from_setting(settings.language.as_deref()),
@@ -99,7 +139,14 @@ pub async fn notify<R: Runtime>(
     };
     #[cfg(debug_assertions)]
     if should_capture_synthetic() {
-        capture_notification(id, &title, &body, sound.unwrap_or(false), false);
+        capture_notification(
+            id,
+            &title,
+            &body,
+            sound.unwrap_or(false),
+            false,
+            tag.as_deref(),
+        );
         return Ok(());
     }
     let builder = app.notification().builder().id(id).title(title).body(body);
@@ -138,7 +185,14 @@ pub fn test_notification<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     );
     #[cfg(debug_assertions)]
     if should_capture_synthetic() {
-        capture_notification(0, title, body, settings::messenger_sounds_on(&app), true);
+        capture_notification(
+            0,
+            title,
+            body,
+            settings::messenger_sounds_on(&app),
+            true,
+            None,
+        );
         return Ok(());
     }
     // It rings as a message's would.
@@ -393,4 +447,23 @@ fn open_clicked<R: Runtime>(app: &AppHandle<R>, id: i32, thread: Option<String>)
             ));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tag_is_shown_once() {
+        let mut shown = Shown(VecDeque::new());
+        assert!(shown.add("mid.1"));
+        assert!(shown.add("mid.2"));
+        assert!(!shown.add("mid.1"));
+        for n in 3..Shown::KEPT + 3 {
+            assert!(shown.add(&format!("mid.{n}")));
+        }
+        assert_eq!(shown.0.len(), Shown::KEPT);
+        assert!(!shown.add("mid.3"));
+        assert!(shown.add("mid.1"));
+    }
 }

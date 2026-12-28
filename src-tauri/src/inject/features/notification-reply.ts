@@ -1,4 +1,4 @@
-import { chatLinks, findComposerTextbox } from '../dom/queries.ts';
+import { findComposerTextbox } from '../dom/queries.ts';
 import type { Runtime } from '../runtime.ts';
 import type { FMessNotificationLike } from './notifications.ts';
 
@@ -154,6 +154,7 @@ export function createReplyController(env: ReplyControllerEnv): ReplyController 
 export interface NotificationReplyDeps {
   shown: Map<number, FMessNotificationLike>;
   createNotification: (title: string, options?: NotificationOptions) => FMessNotificationLike;
+  openThread: (thread: string, encrypted?: boolean) => void;
 }
 
 export interface NotificationReplyHandle {
@@ -167,11 +168,7 @@ export function installNotificationReply(rt: Runtime, deps: NotificationReplyDep
     const notification = deps.shown.get(id);
     win.focus();
     if (notification) notification.fmessFire('click');
-    else if (thread) {
-      chatLinks(doc)
-        .find((row) => new RegExp(`/t/${thread}/?$`).test(row.getAttribute('href') ?? ''))
-        ?.click();
-    }
+    else if (thread) deps.openThread(thread);
   };
 
   const openChat = (id: number, thread: string): void => {
@@ -180,13 +177,7 @@ export function installNotificationReply(rt: Runtime, deps: NotificationReplyDep
       notification.fmessFire('click');
       return;
     }
-    const row = chatLinks(doc).find((link) => new RegExp(`/t/${thread}/?$`).test(link.getAttribute('href') ?? ''));
-    if (row) {
-      row.click();
-      return;
-    }
-    history.pushState(null, '', `/messages/t/${thread}/`);
-    win.dispatchEvent(new PopStateEvent('popstate'));
+    deps.openThread(thread);
   };
 
   const controller = createReplyController({

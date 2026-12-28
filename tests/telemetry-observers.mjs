@@ -48,9 +48,9 @@ function makeRuntimeEnv(debug = false) {
     showPinnedChats: false,
     wrapSoundPlayer: () => false,
     onRecover: () => {},
-    isOldNews: async () => false,
-    pageMessages: new Map(),
-    int64: (v) => BigInt(v ?? 0),
+    onDesktopNotificationsModule: () => {},
+    letMessengerTell: async () => true,
+    noteSender: async () => {},
     wrapPinnedThreadListFactory: (f) => f,
   });
   const factories = new Map();

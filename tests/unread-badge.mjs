@@ -104,7 +104,6 @@ try {
   ];
 
   let focused = true;
-  let notifyCalls = 0;
   const doc = {
     hidden: false,
     documentElement: {
@@ -185,9 +184,6 @@ try {
       unreadChats: async () => {
         throw new Error('DOM fallback must not run on ReQL path');
       },
-      notifyNewestChat: async () => {
-        notifyCalls += 1;
-      },
     },
   );
 
@@ -216,7 +212,7 @@ try {
     invoked,
   });
 
-  // Hidden in tray: badge and fallback notification still fire on new unread messages
+  // Hidden in tray: badge still updates on new unread messages
   doc.hidden = true;
   focused = false;
   threadsRows.push({
@@ -230,9 +226,9 @@ try {
   subscriber();
   await clock.advance(3_000);
   check(
-    'ReQL updates badge and fires fallback notification while hidden in tray',
-    queryCount === 3 && invoked.at(-1)?.args?.count === 4 && notifyCalls === 1,
-    { queryCount, count: invoked.at(-1)?.args?.count, notifyCalls },
+    'ReQL updates badge while hidden in tray',
+    queryCount === 3 && invoked.at(-1)?.args?.count === 4,
+    { queryCount, count: invoked.at(-1)?.args?.count },
   );
 
   // 2. Fallback path drops attributes: true when ReQL helpers are missing
@@ -289,9 +285,6 @@ try {
       unreadChats: async () => {
         fbUnreadCalls += 1;
         return [];
-      },
-      notifyNewestChat: async () => {
-        notifyCalls += 1;
       },
     },
   );

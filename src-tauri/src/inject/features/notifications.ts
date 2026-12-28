@@ -1,10 +1,11 @@
 import { chatLinks } from '../dom/queries.ts';
-import type { MessageNotificationMeta } from '../facebook/modules.ts';
-import { int64, int64Key, LATE_MS, type Runtime } from '../runtime.ts';
+import type { FMessSettings } from '../globals.ts';
+import { int64, int64Key, moduleFunction, type Runtime } from '../runtime.ts';
 import { ATTR_SIDEBAR_COLLAPSED } from '../theme/contract.ts';
 
 export interface FMessNotificationLike {
   readonly fmessId: number;
+  readonly fmessSent: Promise<unknown>;
   title: string;
   body: string;
   tag: string;
@@ -24,123 +25,107 @@ export interface UnreadChatList extends Array<HTMLAnchorElement> {
   fromMessenger?: boolean;
 }
 
-export interface FallbackNotifierEnv {
-  chatLinks: () => HTMLAnchorElement[];
-  unreadChats: (rows: HTMLAnchorElement[]) => Promise<UnreadChatList>;
-  chatSummary: (row: HTMLAnchorElement) => { name: string; preview: string };
-  currentUserId: () => string | null;
-  loadModules: (names: string[]) => Promise<void>;
-  require: (name: string) => unknown;
-  int64: (value: unknown) => bigint;
-  int64Key: (id: string | number | bigint) => unknown;
-  serverNow: () => number;
-  lateMs: number;
-  pageNotifiedUpTo: Map<string, number>;
-  isMuted: () => boolean;
-  getLastPageNotification: () => number;
-  withFallbackFlag: (fn: () => void) => void;
-  createNotification: (title: string, options: { body: string; icon?: string }) => { onclick: ((ev: Event) => void) | null };
-  say: (en: string, vi: string) => string;
+export interface NotificationSenderDetails {
+  thread: string;
+  sender: string;
+  senderPicture?: string | null;
+  group: { name: string | null; picture: string | null } | null;
 }
 
-/** Creates the fallback notifier used when Messenger fails to raise a web notification. */
-export function createFallbackNotifier(env: FallbackNotifierEnv): () => Promise<void> {
-  const fallbackShown = new Map<string, { said: string; activity: number | null }>();
+export interface NotificationAbout {
+  details?: NotificationSenderDetails | null;
+  noticedAt?: number;
+}
 
-  const chatRecord = async (row: HTMLAnchorElement): Promise<{ thread: string; chat: Record<string, unknown> } | null> => {
-    const thread = row.getAttribute('href')?.match(/\/t\/(\d+)/)?.[1];
-    if (!thread) return null;
-    await env.loadModules(['ReQL', 'LSDatabaseSingleton']);
-    const ReQL = env.require('ReQL') as {
-      firstAsync: (q: unknown) => Promise<Record<string, unknown> | null>;
-      fromTableAscending: (t: unknown) => { getKeyRange: (k: unknown) => unknown };
-    };
-    const db = await (env.require('LSDatabaseSingleton') as { LSDatabaseSingleton: Promise<{ tables: { threads: unknown } }> })
-      .LSDatabaseSingleton;
-    const chat = await ReQL.firstAsync(ReQL.fromTableAscending(db.tables.threads).getKeyRange(env.int64Key(thread)));
-    return chat ? { thread, chat } : null;
-  };
-
-  const nothingNew = ({ thread, chat }: { thread: string; chat: Record<string, unknown> }): boolean => {
-    const me = env.currentUserId();
-    if (!me) return false;
-    const lastActivity = Number(env.int64(chat.lastActivityTimestampMs));
-    return (
-      env.int64(chat.snippetSenderContactId) === BigInt(me) ||
-      env.serverNow() - lastActivity > env.lateMs ||
-      lastActivity <= (env.pageNotifiedUpTo.get(thread) ?? -1)
-    );
-  };
-
-  const saidAlready = (
-    href: string,
-    said: string,
-    record: { thread: string; chat: Record<string, unknown> } | null,
-  ): boolean => {
-    const before = fallbackShown.get(href);
-    if (!before) return false;
-    const activity = record ? Number(env.int64(record.chat.lastActivityTimestampMs)) : null;
-    if (activity !== null && activity === before.activity) return true;
-    if (said !== before.said) return false;
-    const readUpTo = record ? Number(env.int64(record.chat.lastReadWatermarkTimestampMs)) : null;
-    return readUpTo === null || before.activity === null || readUpTo < before.activity;
-  };
-
-  return async () => {
-    const links = env.chatLinks();
-    const unread = await env.unreadChats(links);
-    let link: HTMLAnchorElement | undefined;
-    let record: { thread: string; chat: Record<string, unknown> } | null = null;
-    for (const row of unread.length || unread.fromMessenger ? unread : links.slice(0, 1)) {
-      const found = await chatRecord(row).catch(() => null);
-      if (!found || !nothingNew(found)) {
-        link = row;
-        record = found;
-        break;
-      }
-    }
-    if (!link || env.isMuted() || Date.now() - env.getLastPageNotification() < 4000) return;
-    const chat = env.chatSummary(link);
-    const href = link.getAttribute('href') ?? '';
-    const said = `${chat.name}\n${chat.preview}`;
-    if (saidAlready(href, said, record)) return;
-    fallbackShown.set(href, { said, activity: record ? Number(env.int64(record.chat.lastActivityTimestampMs)) : null });
-    if (fallbackShown.size > 100) {
-      const oldest = fallbackShown.keys().next().value;
-      if (oldest !== undefined) fallbackShown.delete(oldest);
-    }
-    env.withFallbackFlag(() => {
-      const notification = env.createNotification(chat.name || 'Messenger', {
-        body: chat.preview || env.say('New message', 'Tin nhắn mới'),
-        icon: link!.querySelector('img')?.currentSrc,
-      });
-      notification.onclick = () => env.chatLinks().find((row) => row.getAttribute('href') === href)?.click();
-    });
-  };
+export interface NotificationTagCoordinator {
+  beforeCreate: (tag: string) => boolean;
+  onCreated: (tag: string, notification: FMessNotificationLike) => void;
 }
 
 export interface NotificationsDeps {
+  settings?: Pick<FMessSettings, 'notifications'>;
   isMuted: () => boolean;
   shouldRing: (notification: { silent?: boolean }) => Promise<boolean>;
-  pageMessages: Map<string, MessageNotificationMeta>;
+  getLastSound: () => { at: number; played: Promise<boolean> };
 }
 
 export interface NotificationsHandle {
   shown: Map<number, FMessNotificationLike>;
-  createNotification: (title: string, options?: NotificationOptions) => FMessNotificationLike;
-  isOldNews: (db: unknown, message: unknown) => Promise<boolean>;
+  createNotification: (title: string, options?: NotificationOptions & { image?: string }) => FMessNotificationLike;
   unreadChats: (rows: HTMLAnchorElement[]) => Promise<UnreadChatList>;
-  notifyNewestChat: () => Promise<void>;
+  noteAbout: (tag: string, facts: NotificationAbout) => void;
+  setTagCoordinator: (coordinator: NotificationTagCoordinator | null) => void;
+  setNotificationsEnabled: (enabled: boolean) => void;
+  openThread: (thread: string, encrypted?: boolean) => void;
 }
 
 const MAX_SHOWN_NOTIFICATIONS = 50;
 const SHOWN_TTL_MS = 60 * 60 * 1000;
-const MAX_PAGE_NOTIFIED_UP_TO = 200;
+const MAX_ABOUT_ENTRIES = 100;
+const MAX_FALLBACK_TAGS = 500;
 
 export const isMutedChat = (chat: { muteExpireTimeMs?: unknown }, serverNowMs: number): boolean => {
   const until = int64(chat.muteExpireTimeMs);
   return until === -1n || until > BigInt(Math.floor(serverNowMs));
 };
+
+export function describeSender(
+  win: Pick<Window, 'require'>,
+  chat: Record<string, unknown>,
+  contact?: Record<string, unknown> | null,
+  participant?: Record<string, unknown> | null,
+): NotificationSenderDetails {
+  const picture = (name: string, row: Record<string, unknown> | null | undefined): string | null => {
+    if (!row) return null;
+    try {
+      const fn = moduleFunction<(r: unknown) => string | null | undefined>(win.require?.(name));
+      return typeof fn === 'function' ? (fn(row) ?? null) : null;
+    } catch {
+      return null;
+    }
+  };
+  let isGroup = false;
+  try {
+    isGroup = Boolean(win.require?.('LSMessagingThreadTypeUtil')?.isGroup?.(chat.threadType));
+  } catch {}
+  const sender =
+    (typeof participant?.nickname === 'string' && participant.nickname) ||
+    (typeof contact?.name === 'string' && contact.name) ||
+    (typeof chat.threadName === 'string' && chat.threadName) ||
+    'Messenger';
+  return {
+    thread: String(int64(chat.threadKey)),
+    sender,
+    senderPicture: contact
+      ? (picture('getLSMediaContactProfilePictureLargeUrl', contact) ??
+        picture('getLSMediaContactProfilePictureUrl', contact))
+      : null,
+    group: isGroup
+      ? {
+          name: typeof chat.threadName === 'string' && chat.threadName ? chat.threadName : null,
+          picture: picture('getLSMediaThreadPictureUrl', chat),
+        }
+      : null,
+  };
+}
+
+export function listedChat(doc: Document, thread: string): HTMLAnchorElement | undefined {
+  const pattern = new RegExp(`/t/${thread}/?$`);
+  return chatLinks(doc).find((link) => pattern.test(link.getAttribute('href') ?? ''));
+}
+
+export function openThread(rt: Pick<Runtime, 'win' | 'doc'>, thread: string, encrypted = false): void {
+  const row = listedChat(rt.doc, thread);
+  if (row) {
+    row.click();
+    return;
+  }
+  rt.win.history.pushState(null, '', `/messages/${encrypted ? 'e2ee/' : ''}t/${thread}/`);
+  const PopEvent =
+    (rt.win as unknown as { PopStateEvent?: typeof PopStateEvent }).PopStateEvent ??
+    (typeof PopStateEvent === 'function' ? PopStateEvent : Event);
+  rt.win.dispatchEvent(new PopEvent('popstate'));
+}
 
 const isSrOnlyElement = (el: Element | null, win: Window | null | undefined): boolean => {
   if (!el) return false;
@@ -206,29 +191,51 @@ export function installNotifications(rt: Runtime, deps: NotificationsDeps): Noti
   const { win, doc, nav } = rt;
   const shown = new Map<number, FMessNotificationLike>();
   const shownAt = new Map<number, number>();
+  const about = new Map<string, NotificationAbout>();
+  const fallbackTags = new Set<string>();
+  let tagCoordinator: NotificationTagCoordinator | null = null;
+  let notificationsOn = deps.settings?.notifications !== false;
   let nextId = Math.floor(Math.random() * 1e9);
-  let lastPageNotification = 0;
-  let raisingFallback = false;
-  const shownTags = new Set<string>();
-  const pageNotifiedUpTo = new Map<string, number>();
 
-  const isOldNews = async (db: unknown, message: unknown): Promise<boolean> => {
-    const msg = message as { timestampMs?: unknown; threadKey?: unknown } | null | undefined;
-    const sent = int64(msg?.timestampMs);
-    if (sent && rt.serverNow() - Number(sent) > LATE_MS) return true;
-    const ReQL = win.require?.('ReQL');
-    const database = db as { tables: { threads: unknown } };
-    const chat = await ReQL.firstAsync(ReQL.fromTableAscending(database.tables.threads).getKeyRange(msg?.threadKey));
-    return Boolean(chat && sent) && int64(chat.lastReadWatermarkTimestampMs) >= sent;
+  const noteAbout = (tag: string, facts: NotificationAbout): void => {
+    about.delete(tag);
+    about.set(tag, facts);
+    if (about.size > MAX_ABOUT_ENTRIES) {
+      const oldest = about.keys().next().value;
+      if (oldest !== undefined) about.delete(oldest);
+    }
   };
 
-  const sendNotification = async (notification: FMessNotificationLike): Promise<unknown> =>
-    rt.invoke('notify', {
+  const resolveSound = async (notification: FMessNotificationLike): Promise<boolean> => {
+    if (!notificationsOn) return false;
+    const noticedAt = about.get(notification.tag)?.noticedAt;
+    if (noticedAt !== undefined) {
+      const sound = deps.getLastSound();
+      if (noticedAt - sound.at <= 3000 && (await rt.within(sound.played, 1500))) {
+        return false;
+      }
+    }
+    return deps.shouldRing(notification);
+  };
+
+  const sendNotification = async (notification: FMessNotificationLike): Promise<unknown> => {
+    const details = about.get(notification.tag)?.details ?? null;
+    const message = details
+      ? {
+          thread: details.thread,
+          sender: details.sender,
+          group: details.group ? { name: details.group.name } : null,
+        }
+      : null;
+    return rt.invoke('notify', {
       id: notification.fmessId,
       title: notification.title,
-      body: notification.body,
-      sound: await deps.shouldRing(notification),
+      body: notification.body || (notification.tag ? rt.say('New message', 'Tin nhắn mới') : ''),
+      message,
+      sound: await resolveSound(notification),
+      tag: notification.tag || null,
     });
+  };
 
   class FMessNotification extends EventTarget implements FMessNotificationLike {
     static get permission(): NotificationPermission {
@@ -241,6 +248,7 @@ export function installNotifications(rt: Runtime, deps: NotificationsDeps): Noti
     }
 
     readonly fmessId: number;
+    readonly fmessSent: Promise<unknown>;
     title: string;
     body: string;
     tag: string;
@@ -257,26 +265,28 @@ export function installNotifications(rt: Runtime, deps: NotificationsDeps): Noti
       super();
       this.title = String(title ?? '');
       this.body = String(options.body ?? '');
-      this.tag = options.tag ?? '';
+      this.tag = String(options.tag ?? '');
       this.icon = options.icon ?? '';
       this.image = options.image ?? '';
       this.data = options.data ?? null;
       this.silent = Boolean(options.silent);
       this.fmessId = 0;
-      if (!raisingFallback) lastPageNotification = Date.now();
       if (this.tag) {
-        if (shownTags.has(this.tag)) return;
-        shownTags.add(this.tag);
-        if (shownTags.size > 500) {
-          const oldest = shownTags.values().next().value;
-          if (oldest !== undefined) shownTags.delete(oldest);
-        }
-        const message = deps.pageMessages.get(String(this.tag));
-        if (message && !raisingFallback && message.sent > (pageNotifiedUpTo.get(message.thread) ?? 0)) {
-          pageNotifiedUpTo.set(message.thread, message.sent);
-          if (pageNotifiedUpTo.size > MAX_PAGE_NOTIFIED_UP_TO) {
-            const oldest = pageNotifiedUpTo.keys().next().value;
-            if (oldest !== undefined) pageNotifiedUpTo.delete(oldest);
+        if (tagCoordinator) {
+          if (tagCoordinator.beforeCreate(this.tag)) {
+            this.fmessSent = Promise.resolve();
+            return;
+          }
+          tagCoordinator.onCreated(this.tag, this);
+        } else {
+          if (fallbackTags.has(this.tag)) {
+            this.fmessSent = Promise.resolve();
+            return;
+          }
+          fallbackTags.add(this.tag);
+          if (fallbackTags.size > MAX_FALLBACK_TAGS) {
+            const oldest = fallbackTags.values().next().value;
+            if (oldest !== undefined) fallbackTags.delete(oldest);
           }
         }
       }
@@ -299,7 +309,8 @@ export function installNotifications(rt: Runtime, deps: NotificationsDeps): Noti
         shown.delete(oldest);
         shownAt.delete(oldest);
       }
-      sendNotification(this).then(
+      this.fmessSent = sendNotification(this);
+      this.fmessSent.then(
         () => this.fmessFire('show'),
         () => this.fmessFire('error'),
       );
@@ -384,39 +395,17 @@ export function installNotifications(rt: Runtime, deps: NotificationsDeps): Noti
     return unread;
   };
 
-  const chatSummary = (row: HTMLAnchorElement): { name: string; preview: string } => extractChatSummary(doc, row);
-
-  const notifyNewestChat = createFallbackNotifier({
-    chatLinks: () => chatLinks(doc),
-    unreadChats,
-    chatSummary,
-    currentUserId: () => rt.currentUserId(),
-    loadModules: (names) => rt.loadModules(names),
-    require: (name) => win.require?.(name),
-    int64,
-    int64Key,
-    serverNow: () => rt.serverNow(),
-    lateMs: LATE_MS,
-    pageNotifiedUpTo,
-    isMuted: deps.isMuted,
-    getLastPageNotification: () => lastPageNotification,
-    withFallbackFlag: (fn) => {
-      raisingFallback = true;
-      try {
-        fn();
-      } finally {
-        raisingFallback = false;
-      }
-    },
-    createNotification: (title, options) => new FMessNotification(title, options),
-    say: (en, vi) => rt.say(en, vi),
-  });
-
   return {
     shown,
     createNotification: (title, options) => new FMessNotification(title, options),
-    isOldNews,
     unreadChats,
-    notifyNewestChat,
+    noteAbout,
+    setTagCoordinator: (coordinator) => {
+      tagCoordinator = coordinator;
+    },
+    setNotificationsEnabled: (enabled) => {
+      notificationsOn = enabled;
+    },
+    openThread: (thread, encrypted = false) => openThread(rt, thread, encrypted),
   };
 }

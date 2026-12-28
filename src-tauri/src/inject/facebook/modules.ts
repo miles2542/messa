@@ -21,19 +21,17 @@ import {
   TELEMETRY_MODULE_NAMES,
 } from './telemetry.ts';
 
-export interface MessageNotificationMeta {
-  thread: string;
-  sent: number;
-}
-
 export interface FacebookModulesDeps {
   showPinnedChats: boolean;
   wrapSoundPlayer: (exports: Record<string, unknown>) => boolean;
   onRecover: (reason: string) => void;
   onCurrentUserReady?: (userId: string, name: string) => void;
-  isOldNews: (db: unknown, message: unknown) => Promise<boolean>;
-  pageMessages: Map<string, MessageNotificationMeta>;
-  int64: (value: unknown) => bigint;
+  onDesktopNotificationsModule?: (
+    compose: (db: unknown, message: unknown, options: Record<string, unknown>) => Promise<unknown>,
+    describe: ((message: unknown, attachments: unknown[], chat: unknown) => string | undefined) | null,
+  ) => void;
+  letMessengerTell?: (message: unknown) => Promise<boolean>;
+  noteSender?: (db: unknown, message: unknown) => Promise<void>;
   wrapPinnedThreadListFactory: (factory: (...args: unknown[]) => unknown) => (...args: unknown[]) => unknown;
   wrapExternalLinkUtil?: (exports: Record<string, unknown>) => boolean;
   wrapOembedIframeContainer?: (exports: Record<string, unknown>) => boolean;
@@ -174,23 +172,23 @@ export function installFacebookModules(rt: Runtime, deps: FacebookModulesDeps): 
     MWDesktopNotifications(exports) {
       const trigger = exports.triggerLocalNotification;
       if (typeof trigger !== 'function') return false;
-      exports.triggerLocalNotification = function (this: unknown, db: unknown, message: unknown, ...rest: unknown[]) {
-        const notify = () => {
-          const msg = message as { messageId?: unknown; threadKey?: unknown; timestampMs?: unknown } | null | undefined;
-          const id = String(msg?.messageId);
-          try {
-            deps.pageMessages.set(id, {
-              thread: String(deps.int64(msg?.threadKey)),
-              sent: Number(deps.int64(msg?.timestampMs)),
-            });
-            if (deps.pageMessages.size > 50) {
-              const oldest = deps.pageMessages.keys().next().value;
-              if (oldest !== undefined) deps.pageMessages.delete(oldest);
-            }
-          } catch {}
-          return trigger.call(this, db, message, ...rest);
-        };
-        return deps.isOldNews(db, message).then((old) => (old ? undefined : notify()), notify);
+      const describe =
+        typeof exports.getNotificationBody === 'function'
+          ? (exports.getNotificationBody as (message: unknown, attachments: unknown[], chat: unknown) => string | undefined)
+          : null;
+      deps.onDesktopNotificationsModule?.(
+        trigger as (db: unknown, message: unknown, options: Record<string, unknown>) => Promise<unknown>,
+        describe,
+      );
+      exports.triggerLocalNotification = async function (
+        this: unknown,
+        db: unknown,
+        message: unknown,
+        ...rest: unknown[]
+      ) {
+        if (deps.letMessengerTell && !(await deps.letMessengerTell(message))) return;
+        await deps.noteSender?.(db, message).catch(() => {});
+        return trigger.call(this, db, message, ...rest);
       };
       return true;
     },

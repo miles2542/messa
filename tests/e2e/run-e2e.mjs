@@ -899,6 +899,94 @@ function buildSpecs(tempRoot) {
         return `hex=${s0.selectedHex}, hosts=${s1.defaultKind}/${s1.customKind}, preserved=${s2.preservedAfterReturn}`;
       },
     },
+    {
+      name: 'chat-news',
+      setup() {
+        const stepsPath = path.join(tempRoot, 'chat-news.steps.json');
+        const steps = [
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'chat-news.js'),
+            ready: 'chats',
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'chat-news-reload.js'),
+            ready: 'chats',
+            waitReload: true,
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'chat-news-after-reload.js'),
+            ready: 'chats',
+          },
+          {
+            window: 'settings',
+            script: path.join(SPECS_DIR, 'chat-news-disable-notifs.js'),
+            ready: 'settings',
+          },
+          {
+            window: 'main',
+            script: path.join(SPECS_DIR, 'chat-news-disabled.js'),
+            ready: 'chats',
+          },
+        ];
+        fs.writeFileSync(stepsPath, JSON.stringify(steps, null, 2), 'utf8');
+        return stepsPath;
+      },
+      argsFor(stepsPath) {
+        return [
+          '--steps', stepsPath,
+          '--ready', 'chats',
+          '--delay', '0.5',
+          '--wait', '60',
+          '--window-size', '1200x800',
+        ];
+      },
+      verify(report, logText) {
+        const steps = report.result?.steps;
+        if (!Array.isArray(steps) || steps.length !== 5) {
+          throw new Error(`chat-news expected 5 steps, got ${steps?.length}`);
+        }
+        const [s0, , s2, s3, s4] = steps.map((s) => s.result);
+        if (s0.timeOrigin === s2.timeOrigin) {
+          throw new Error('page did not reload between step 0 and step 2');
+        }
+        if (s3.after !== false) {
+          throw new Error(`notifications checkbox did not disable: ${JSON.stringify(s3)}`);
+        }
+        const capturedLines = logText
+          .split(/\r?\n/)
+          .filter((l) => l.includes('[notify-captured]'));
+        const countTag = (tag) => capturedLines.filter((l) => l.includes(`tag=Some("${tag}")`)).length;
+
+        if (countTag(s0.dupId) !== 1) {
+          throw new Error(`expected dupId (${s0.dupId}) captured exactly once across reload, got ${countTag(s0.dupId)}`);
+        }
+        if (countTag(s0.e2ee1) !== 1 || countTag(s0.e2ee2) !== 1) {
+          throw new Error(`expected both same-second E2EE messages captured once, got ${countTag(s0.e2ee1)}/${countTag(s0.e2ee2)}`);
+        }
+        if (countTag(s0.mutedId) !== 0) {
+          throw new Error(`muted thread message (${s0.mutedId}) must not be captured`);
+        }
+        if (countTag(s0.reactionKey) !== 1) {
+          throw new Error(`expected vaulted reaction (${s0.reactionKey}) captured once, got ${countTag(s0.reactionKey)}`);
+        }
+        if (countTag(s0.missedCallKey) !== 1) {
+          throw new Error(`expected missed call (${s0.missedCallKey}) captured once, got ${countTag(s0.missedCallKey)}`);
+        }
+        if (countTag(s0.endedCallKey) !== 0) {
+          throw new Error(`ended call (${s0.endedCallKey}) must not be captured`);
+        }
+        if (countTag(s2.postReloadId) !== 1) {
+          throw new Error(`expected post-reload message (${s2.postReloadId}) captured once, got ${countTag(s2.postReloadId)}`);
+        }
+        if (countTag(s4.disabledId) !== 0) {
+          throw new Error(`message while notifications=false (${s4.disabledId}) must not be captured`);
+        }
+        return `captured=${capturedLines.length}, dup=1, e2ee=2, reaction=1, missed=1, ended=0, muted=0, disabled=0`;
+      },
+    },
   ];
 }
 
