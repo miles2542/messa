@@ -54,7 +54,10 @@ export const UI_MARKS = {
 export const THEME_CONTRACT = {
   attributes: [
     'data-fmess-chats',
+    'data-fmess-compact',
+    'data-fmess-compact-details',
     'data-fmess-dark',
+    'data-fmess-details',
     'data-fmess-hover',
     'data-fmess-list',
     'data-fmess-media',
@@ -109,6 +112,8 @@ export const THEME_CONTRACT = {
   ],
   hookClasses: [
     'fmess-pane-edge',
+    'fmess-compact-back',
+    'fmess-compact-details-back',
     'fmess-quick-reaction',
     'fmess-quick-reactions',
   ],
@@ -133,6 +138,9 @@ export const ATTR_OVERLAY_SCROLLBARS = 'data-fmess-overlay-scrollbars';
 export const ATTR_LIST_PANE = 'data-fmess-list';
 export const ATTR_CHAT_ROW = 'data-fmess-chat-row';
 export const ATTR_RESIZING = 'data-fmess-resizing';
+export const ATTR_COMPACT = 'data-fmess-compact';
+export const ATTR_COMPACT_DETAILS = 'data-fmess-compact-details';
+export const ATTR_DETAILS_OPEN = 'data-fmess-details';
 export const ATTR_UNREAD = 'data-fmess-unread';
 export const ATTR_NAME = 'data-fmess-name';
 export const ATTR_HIDE_AVATARS = 'data-fmess-hide-avatars';

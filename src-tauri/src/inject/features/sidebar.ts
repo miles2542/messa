@@ -3,6 +3,7 @@ import type { FMessSettings } from '../globals.ts';
 import type { Runtime } from '../runtime.ts';
 import {
   ATTR_CHATS,
+  ATTR_COMPACT,
   ATTR_HIDE_SIDEBAR_TOGGLE,
   ATTR_LIST_PANE,
   ATTR_RESIZING,
@@ -165,6 +166,10 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
   const syncListInert = (): void => {
     const list = doc.querySelector<HTMLElement>(`[${ATTR_LIST_PANE}]`);
     if (!list) return;
+    if (doc.documentElement?.hasAttribute(ATTR_COMPACT)) {
+      list.inert = false;
+      return;
+    }
     const shouldBeInert = isCollapsed() && (mode === 'hidden' || (mode === 'peek' && !peeking));
     list.inert = shouldBeInert;
     if (shouldBeInert && doc.activeElement && list.contains?.(doc.activeElement)) {
@@ -239,29 +244,29 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
                   opacity 160ms cubic-bezier(0.23, 1, 0.32, 1);
     }
 
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}] .fmess-pane-edge[data-pane="list"] {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]) .fmess-pane-edge[data-pane="list"] {
       display: none !important;
       pointer-events: none !important;
     }
 
     /* Suppress theme left-rail chrome and floating unread badges when collapsed. */
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}] [${ATTR_LIST_PANE}],
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}] [${ATTR_LIST_PANE}][role="navigation"] {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]) [${ATTR_LIST_PANE}],
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]) [${ATTR_LIST_PANE}][role="navigation"] {
       padding-left: 0 !important;
       --fmess-buttons: none;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}] [${ATTR_LIST_PANE}]::before,
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}] [${ATTR_LIST_PANE}]::after,
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}] [role="navigation"]::before,
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}] [role="navigation"]::after {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]) [${ATTR_LIST_PANE}]::before,
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]) [${ATTR_LIST_PANE}]::after,
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]) [role="navigation"]::before,
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]) [role="navigation"]::after {
       display: none !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_UNREAD}]::after {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}])[${ATTR_UNREAD}]::after {
       display: none !important;
     }
 
     /* Mode 1: Hidden (0px, stays mounted so virtualized rows/shortcuts keep working) */
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_SIDEBAR_MODE}="hidden"] [${ATTR_LIST_PANE}] {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}])[${ATTR_SIDEBAR_MODE}="hidden"] [${ATTR_LIST_PANE}] {
       flex: 0 0 0px !important;
       width: 0px !important;
       min-width: 0px !important;
@@ -276,7 +281,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     }
 
     /* Mode 2: Slim avatar rail (80px) */
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_SIDEBAR_MODE}="rail"] [${ATTR_LIST_PANE}] {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}])[${ATTR_SIDEBAR_MODE}="rail"] [${ATTR_LIST_PANE}] {
       flex: 0 0 80px !important;
       width: 80px !important;
       min-width: 80px !important;
@@ -285,7 +290,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     }
 
     /* Mode 3: Peek (0px in flow; fixed avatar rail slides in from left edge on hover) */
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_SIDEBAR_MODE}="peek"] [${ATTR_LIST_PANE}] {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}])[${ATTR_SIDEBAR_MODE}="peek"] [${ATTR_LIST_PANE}] {
       position: fixed !important;
       top: var(--tm-band, 0px) !important;
       bottom: 0 !important;
@@ -303,38 +308,38 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1),
                   opacity 160ms cubic-bezier(0.23, 1, 0.32, 1) !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_SIDEBAR_MODE}="peek"][${ATTR_SIDEBAR_PEEK}] [${ATTR_LIST_PANE}] {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}])[${ATTR_SIDEBAR_MODE}="peek"][${ATTR_SIDEBAR_PEEK}] [${ATTR_LIST_PANE}] {
       transform: translateX(0) !important;
       opacity: 1 !important;
       pointer-events: auto !important;
     }
 
     /* Compact avatar-only formatting shared by rail and peek modes */
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] h1,
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] label:has(input[type="search"]),
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] input[type="search"],
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="search"],
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="tablist"],
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-tabs-wrap"],
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-menu"],
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header"] [role="button"]:not(#${ID_ACCOUNT}),
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"] [role="button"]:not(#${ID_ACCOUNT}),
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] a[href="/messages/new/"] {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] h1,
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] label:has(input[type="search"]),
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] input[type="search"],
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="search"],
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="tablist"],
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-tabs-wrap"],
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-menu"],
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header"] [role="button"]:not(#${ID_ACCOUNT}),
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"] [role="button"]:not(#${ID_ACCOUNT}),
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] a[href="/messages/new/"] {
       display: none !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] #${ID_ACCOUNT} {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] #${ID_ACCOUNT} {
       display: flex !important;
       margin: 0 auto !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div:has([${ATTR_UI}="list-header-wrap"]):not(:has(input[type="search"])):not(:has([role="grid"])),
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div:has(> [${ATTR_UI}="list-header"]) {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div:has([${ATTR_UI}="list-header-wrap"]):not(:has(input[type="search"])):not(:has([role="grid"])),
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] div:has(> [${ATTR_UI}="list-header"]) {
       position: static !important;
       top: auto !important;
       right: auto !important;
       height: auto !important;
       min-height: 0 !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"]:has(#${ID_ACCOUNT}) {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"]:has(#${ID_ACCOUNT}) {
       position: static !important;
       top: auto !important;
       right: auto !important;
@@ -348,12 +353,12 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       height: auto !important;
       min-height: 48px !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"]:has(#${ID_ACCOUNT}) > div {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header-wrap"]:has(#${ID_ACCOUNT}) > div {
       width: 100% !important;
       height: auto !important;
       min-height: 0 !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header"] {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [${ATTR_UI}="list-header"] {
       position: static !important;
       top: auto !important;
       right: auto !important;
@@ -368,8 +373,8 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       padding-inline: 0 !important;
       border-bottom: 0 !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="row"],
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="gridcell"] {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="row"],
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="gridcell"] {
       padding-left: 0 !important;
       padding-right: 0 !important;
       padding-inline: 0 !important;
@@ -377,7 +382,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       margin-right: 0 !important;
       margin-inline: 0 !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="row"] a[href*="/messages/"] {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="row"] a[href*="/messages/"] {
       padding-left: 8px !important;
       padding-right: 8px !important;
       padding-inline: 8px !important;
@@ -386,7 +391,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       margin-inline: 0 !important;
       overflow: hidden !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="row"] a[href*="/messages/"] > div {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="row"] a[href*="/messages/"] > div {
       overflow: hidden !important;
       padding-left: 0 !important;
       padding-right: 0 !important;
@@ -395,15 +400,15 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       margin-right: 0 !important;
       margin-inline: 0 !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="row"] a[href*="/messages/"] > div > div {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="row"] a[href*="/messages/"] > div > div {
       justify-content: center !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="row"] a[href*="/messages/"] > div > div > div:first-child {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="row"] a[href*="/messages/"] > div > div > div:first-child {
       margin-left: 0 !important;
       margin-right: 0 !important;
       margin-inline: 0 !important;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="row"] a[href*="/messages/"] > div > div > div:not(:first-child) {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}]):is([${ATTR_SIDEBAR_MODE}="rail"], [${ATTR_SIDEBAR_MODE}="peek"]) [${ATTR_LIST_PANE}] [role="row"] a[href*="/messages/"] > div > div > div:not(:first-child) {
       display: none !important;
     }
 
@@ -418,7 +423,7 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       display: none;
       background: transparent;
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_SIDEBAR_MODE}="peek"]:not([${ATTR_SIDEBAR_PEEK}]) #${ID_SIDEBAR_HOTZONE} {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}])[${ATTR_SIDEBAR_MODE}="peek"]:not([${ATTR_SIDEBAR_PEEK}]) #${ID_SIDEBAR_HOTZONE} {
       display: block;
     }
 
@@ -467,8 +472,8 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
       background: var(--surface-background, var(--web-wash, rgba(255, 255, 255, 0.9)));
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
     }
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_SIDEBAR_MODE}="rail"] #${ID_SIDEBAR_TOGGLE_FLOAT},
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_SIDEBAR_MODE}="peek"][${ATTR_SIDEBAR_PEEK}] #${ID_SIDEBAR_TOGGLE_FLOAT} {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}])[${ATTR_SIDEBAR_MODE}="rail"] #${ID_SIDEBAR_TOGGLE_FLOAT},
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}])[${ATTR_SIDEBAR_MODE}="peek"][${ATTR_SIDEBAR_PEEK}] #${ID_SIDEBAR_TOGGLE_FLOAT} {
       left: 92px;
     }
     #${ID_SIDEBAR_TOGGLE}[hidden],
@@ -477,8 +482,8 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     }
 
     /* Unread indicator dot on toggle button while collapsed */
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_UNREAD}] #${ID_SIDEBAR_TOGGLE}::after,
-    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}][${ATTR_UNREAD}] #${ID_SIDEBAR_TOGGLE_FLOAT}::after {
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}])[${ATTR_UNREAD}] #${ID_SIDEBAR_TOGGLE}::after,
+    html[${ATTR_CHATS}][${ATTR_SIDEBAR_COLLAPSED}]:not([${ATTR_COMPACT}])[${ATTR_UNREAD}] #${ID_SIDEBAR_TOGGLE_FLOAT}::after {
       content: '';
       position: absolute;
       top: 5px;
@@ -588,6 +593,12 @@ export function installSidebar(rt: Runtime, settings: FMessSettings, deps: Sideb
     if (win.opener || !deps.onChatsPage()) {
       watchHeader(null);
       if (floatToggle) floatToggle.hidden = true;
+      return;
+    }
+    if (doc.documentElement?.hasAttribute(ATTR_COMPACT)) {
+      if (headerToggle) headerToggle.hidden = true;
+      ensureFloatToggle(false);
+      syncListInert();
       return;
     }
     ensureHotzone();

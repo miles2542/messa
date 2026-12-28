@@ -796,6 +796,25 @@ function buildSpecs(tempRoot) {
       },
     },
     {
+      name: 'narrow-compact-mode',
+      argsFor() {
+        return [
+          '--probe', path.join(SPECS_DIR, 'narrow-compact.js'),
+          '--ready', 'chats',
+          '--delay', '0.5',
+          '--wait', '30',
+          '--window-size', '640x800',
+        ];
+      },
+      verify(report) {
+        const r = report.result;
+        if (!r?.ok) {
+          throw new Error(`narrow-compact-mode failed: ${JSON.stringify(r)}`);
+        }
+        return `main=${r.mainWidth}px, list=${r.listWidth}px, back=${r.backVisible}, ctrlK=${r.ctrlKRouted}, esc=${r.escapeRouted}`;
+      },
+    },
+    {
       name: 'badge-mode-settings',
       setup() {
         const stepsPath = path.join(tempRoot, 'badge-mode-settings.steps.json');
