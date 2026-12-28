@@ -37,15 +37,26 @@ export const UI_MARKS = {
     'like',
     'send',
     'more-actions',
+    'composer-tools',
+    'composer-field',
+    'composer-attach-wrap',
+    'composer-more-wrap',
+    'composer-sticker-wrap',
+    'composer-gif-wrap',
+    'composer-voice-wrap',
+    'composer-like-wrap',
     'reply-text',
     'reply-title',
     'reply-quote',
     'edit-composer',
     'edit-bar',
     'edit-cancel',
+    'edit-cancel-wrap',
     'edit-box',
     'edit-field',
+    'edit-field-wrap',
     'edit-emoji',
+    'edit-emoji-wrap',
     'edit-done',
     'more-emojis',
     'action-group',
@@ -74,6 +85,8 @@ export const THEME_CONTRACT = {
     'data-fmess-list-header-parent',
     'data-fmess-list-header-outer',
     'data-fmess-has-account',
+    'data-fmess-composer-parent',
+    'data-fmess-has-composer-bar',
     'data-fmess-active-msg',
     'data-fmess-actions-open',
     'data-fmess-media',
@@ -174,6 +187,8 @@ export const ATTR_LIST_SEARCH_OUTER = 'data-fmess-list-search-outer';
 export const ATTR_LIST_HEADER_PARENT = 'data-fmess-list-header-parent';
 export const ATTR_LIST_HEADER_OUTER = 'data-fmess-list-header-outer';
 export const ATTR_HAS_ACCOUNT = 'data-fmess-has-account';
+export const ATTR_COMPOSER_PARENT = 'data-fmess-composer-parent';
+export const ATTR_HAS_COMPOSER_BAR = 'data-fmess-has-composer-bar';
 export const ATTR_ACTIVE_MSG = 'data-fmess-active-msg';
 export const ATTR_ACTIONS_OPEN = 'data-fmess-actions-open';
 export const ATTR_UNCHECKED = 'data-fmess-unchecked';

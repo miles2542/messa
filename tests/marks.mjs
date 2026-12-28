@@ -504,5 +504,96 @@ const marked = (root, name) => root.querySelectorAll(`[data-fmess-ui="${name}"]`
   check('clearThemeMessageActions removes action marks', !ui(group) && !ui(replyItem) && !ui(moreBtn));
 }
 
+// 6. Composer & edit layout wrapper marks (WhatsApp/Zalo :has() replacements).
+{
+  const c = chat();
+  const root = div({}, c.main);
+  const attach = button('M7 4.25a1.25 1.25 0 1 1-2.5 0');
+  const sticker = button('M8.305 1h-.61c-1.368');
+  const gif = button('M7.695 1h.61c1.367');
+  const voice = button('M8 .5A3.5 3.5 0 0 0 4.5 4');
+  const attachWrap = div({}, new El('span', {}, [attach]));
+  const stickerWrap = div({}, new El('span', {}, [sticker]));
+  const gifWrap = div({}, new El('span', {}, [gif]));
+  const voiceWrap = div({}, new El('span', {}, [voice]));
+  const tools = div({}, voiceWrap, attachWrap, stickerWrap, gifWrap);
+  const field = div({}, div({}, textbox()));
+  const like = button('M16,9.1c');
+  const likeSpan = new El('span', {}, [like]);
+  const region = div({ role: 'region', 'aria-label': 'Thread composer' }, tools, field, likeSpan);
+  const holder = div({}, region);
+  c.bottom.append(holder);
+
+  const marker = makeMarker({ root, themeActive: true });
+  marker.markUi(c.main, null, c.log, null);
+  check(
+    'composer wrapper marks stamped on exact elements',
+    ui(tools) === 'composer-tools' &&
+      ui(field) === 'composer-field' &&
+      ui(attachWrap) === 'composer-attach-wrap' &&
+      ui(stickerWrap) === 'composer-sticker-wrap' &&
+      ui(gifWrap) === 'composer-gif-wrap' &&
+      ui(voiceWrap) === 'composer-voice-wrap' &&
+      ui(likeSpan) === 'composer-like-wrap' &&
+      holder.hasAttribute('data-fmess-composer-parent') &&
+      !holder.hasAttribute('data-fmess-has-composer-bar'),
+    [ui(tools), ui(field), ui(attachWrap), ui(stickerWrap), ui(gifWrap), ui(voiceWrap), ui(likeSpan), holder.attrs],
+  );
+
+  // Adding a composer-bar toggles data-fmess-has-composer-bar.
+  const bar = div({}, div({}, new El('h3', {}, [new El('span')])), button('M9'));
+  holder.children.unshift(bar);
+  bar.parentElement = holder;
+  marker.markUi(c.main, null, c.log, null);
+  check('composer-bar sets data-fmess-has-composer-bar on parent', holder.hasAttribute('data-fmess-has-composer-bar'), holder.attrs);
+
+  // Swapping like -> send clears composer-like-wrap while keeping composer-tools/field.
+  like.querySelector('svg path').setAttribute('d', 'M16.6915026,12.4744748');
+  marker.markUi(c.main, null, c.log, null);
+  check('swapping like -> send clears composer-like-wrap', ui(like) === 'send' && ui(likeSpan) === null && ui(tools) === 'composer-tools', [ui(like), ui(likeSpan), ui(tools)]);
+
+  // Deactivating theme clears all theme-only wrapper marks.
+  marker.setThemeActive(false);
+  check(
+    'setThemeActive(false) removes composer wrapper marks',
+    [tools, field, attachWrap, stickerWrap, gifWrap, voiceWrap, likeSpan].every((el) => ui(el) === null),
+    [tools, field, attachWrap, stickerWrap, gifWrap, voiceWrap, likeSpan].map(ui),
+  );
+
+  // Edit mode stamps edit-cancel-wrap, edit-field-wrap, edit-emoji-wrap and clears composer-parent attrs.
+  marker.setThemeActive(true);
+  holder.remove();
+  const edit = editBox();
+  c.bottom.append(div({}, edit.panel));
+  marker.markUi(c.main, null, c.log, null);
+  const editCancelWrap = edit.bar.children[1];
+  const editFieldWrap = edit.field.parentElement;
+  const editEmojiWrap = edit.field.children[1];
+  check(
+    'edit mode stamps wrapper marks and clears composer-parent attrs',
+    ui(editCancelWrap) === 'edit-cancel-wrap' &&
+      ui(editFieldWrap) === 'edit-field-wrap' &&
+      ui(editEmojiWrap) === 'edit-emoji-wrap' &&
+      !holder.hasAttribute('data-fmess-composer-parent') &&
+      !holder.hasAttribute('data-fmess-has-composer-bar'),
+    [ui(editCancelWrap), ui(editFieldWrap), ui(editEmojiWrap), holder.attrs],
+  );
+  // Leaving edit mode clears edit wrapper marks.
+  edit.field.children[0].remove();
+  marker.markUi(c.main, null, c.log, null);
+  check(
+    'leaving edit mode clears edit wrapper marks',
+    ui(editCancelWrap) === null && ui(editFieldWrap) === null && ui(editEmojiWrap) === null,
+  );
+
+  // More-actions button stamps composer-more-wrap.
+  const plus = button('M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM8.001 4a.75.75 0 0 1 .75.75v2.5h2.499');
+  const plusWrap = div({}, new El('span', {}, [plus]));
+  const plusRegion = div({ role: 'region', 'aria-label': 'Thread composer' }, div({}, plusWrap), div({}, textbox()));
+  c.bottom.append(div({}, plusRegion));
+  marker.markUi(c.main, null, c.log, null);
+  check('more-actions stamps composer-more-wrap', ui(plus) === 'more-actions' && ui(plusWrap) === 'composer-more-wrap', [ui(plus), ui(plusWrap)]);
+}
+
 console.log(results.join('\n'));
 if (results.some((line) => line.startsWith('FAIL'))) process.exit(1);
