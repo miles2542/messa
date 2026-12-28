@@ -150,6 +150,9 @@ fn run<R: Runtime>(app: &AppHandle<R>, id: &str) {
         }
         RELOAD => {
             if let Some(window) = window {
+                #[cfg(target_os = "linux")]
+                crate::linux::reload_window(&window);
+                #[cfg(not(target_os = "linux"))]
                 let _ = window.reload();
             }
         }

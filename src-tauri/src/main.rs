@@ -7,6 +7,8 @@ mod fonts;
 mod i18n;
 mod icon;
 mod links;
+#[cfg(any(target_os = "linux", test))]
+mod linux;
 mod menu;
 mod notify;
 mod og_preview;
@@ -173,6 +175,11 @@ fn main() {
             let settings = settings::init(handle);
             #[cfg(windows)]
             notify::register_app_id(handle, settings.app_name());
+            #[cfg(target_os = "linux")]
+            {
+                linux::check_gstreamer_runtime();
+                linux::configure_network_process();
+            }
             #[cfg(debug_assertions)]
             if let Some(env) = test_env::active() {
                 handle.add_capability(env.capability_json())?;
