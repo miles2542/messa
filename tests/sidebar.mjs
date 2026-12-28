@@ -829,6 +829,113 @@ check(
   );
 }
 
+// 15. Collapsed peek mode skips menu queries on pointermove outside list/hotzone while idle,
+//     and preserves hotzone enter, open-menu stay-open, leave-timer cancel, and hide checks.
+{
+  const env = makeEnv();
+  const list = env.doc.createElement('div');
+  list.setAttribute(ATTR_LIST_PANE, '');
+  const main = env.doc.createElement('div');
+  main.setAttribute('role', 'main');
+  env.body.append(list, main);
+
+  const origElement = globalThis.Element;
+  globalThis.Element = FakeElement;
+  try {
+    const sidebar = installSidebar(
+      env.rt,
+      { sidebarCollapseMode: 'peek', sidebarCollapsed: true },
+      { onChatsPage: () => true },
+    );
+    sidebar.syncUi();
+    const hotzone = env.doc.getElementById(ID_SIDEBAR_HOTZONE);
+
+    let menuQueries = 0;
+    let menuIdLookups = 0;
+    const origQS = env.doc.querySelector;
+    const origQSA = env.doc.querySelectorAll;
+    const origGetById = env.doc.getElementById;
+    env.doc.querySelector = (sel) => {
+      if (typeof sel === 'string' && sel.includes('[role="menu"]')) menuQueries += 1;
+      return origQS.call(env.doc, sel);
+    };
+    env.doc.querySelectorAll = (sel) => {
+      if (typeof sel === 'string' && sel.includes('[role="menu"]')) menuQueries += 1;
+      return origQSA.call(env.doc, sel);
+    };
+    env.doc.getElementById = (id) => {
+      if (id === 'fmess-account-menu' || id === 'fmess-pinned-fallback-menu') menuIdLookups += 1;
+      return origGetById.call(env.doc, id);
+    };
+
+    // Sweep pointer across main chat pane while collapsed in peek mode and not peeking
+    for (let x = 120; x <= 720; x += 60) {
+      env.doc.dispatch('pointermove', { target: main, clientX: x });
+    }
+    check(
+      'idle peek pointermove on main triggers 0 menu DOM queries',
+      menuQueries === 0 && menuIdLookups === 0 && !env.root.hasAttribute(ATTR_SIDEBAR_PEEK),
+      { menuQueries, menuIdLookups },
+    );
+
+    // Hotzone left-edge pointermove opens peek cleanly
+    env.doc.dispatch('pointermove', { target: hotzone, clientX: 4 });
+    check('hotzone pointermove at x<=10 opens peek', env.root.hasAttribute(ATTR_SIDEBAR_PEEK));
+
+    // Moving onto main while peeking checks menus and keeps peek open when a menu is open
+    const menu = env.doc.createElement('div');
+    menu.setAttribute('role', 'menu');
+    menu.rect = { left: 90, top: 100, width: 180, height: 200, right: 270, bottom: 300 };
+    env.body.append(menu);
+    const beforeOpenCheck = menuQueries;
+    env.doc.dispatch('pointermove', { target: main, clientX: 300 });
+    env.flushTimers();
+    check(
+      'pointermove while peeking checks open menu and keeps peek open',
+      menuQueries > beforeOpenCheck && env.root.hasAttribute(ATTR_SIDEBAR_PEEK),
+      { menuQueries, beforeOpenCheck },
+    );
+
+    // Removing menu -> pointermove schedules leave timer; moving onto a menu before expiry cancels it
+    menu.remove();
+    env.doc.dispatch('pointermove', { target: main, clientX: 300 });
+    const readdedMenu = env.doc.createElement('div');
+    readdedMenu.setAttribute('role', 'menu');
+    readdedMenu.rect = { left: 90, top: 100, width: 180, height: 200, right: 270, bottom: 300 };
+    env.body.append(readdedMenu);
+    env.doc.dispatch('pointermove', { target: readdedMenu, clientX: 120 });
+    env.flushTimers();
+    check('moving onto menu cancels pending peek leave timer', env.root.hasAttribute(ATTR_SIDEBAR_PEEK));
+
+    // Leaving with no menu closes peek on leave-timer expiry after final menu check
+    readdedMenu.remove();
+    const beforeHide = menuQueries;
+    env.doc.dispatch('pointermove', { target: main, clientX: 300 });
+    env.flushTimers();
+    check(
+      'leave timer checks menus before hiding peek',
+      menuQueries > beforeHide && !env.root.hasAttribute(ATTR_SIDEBAR_PEEK),
+      { menuQueries, beforeHide },
+    );
+
+    // Restoring idle state returns to 0 menu queries on main pointermove
+    const afterHideQueries = menuQueries;
+    const afterHideIds = menuIdLookups;
+    env.doc.dispatch('pointermove', { target: main, clientX: 400 });
+    check(
+      'idle peek after hide returns to 0 menu DOM queries',
+      menuQueries === afterHideQueries && menuIdLookups === afterHideIds,
+      { menuQueries, afterHideQueries, menuIdLookups, afterHideIds },
+    );
+
+    env.doc.querySelector = origQS;
+    env.doc.querySelectorAll = origQSA;
+    env.doc.getElementById = origGetById;
+  } finally {
+    globalThis.Element = origElement;
+  }
+}
+
 if (failures > 0) {
   console.error(`\n[sidebar] ${failures} check(s) failed`);
   process.exit(1);

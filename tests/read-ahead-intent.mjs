@@ -265,6 +265,29 @@ function makeIntentWorld(chats, { cachedMessageCount = 0, rangeOverride, onPrelo
     withRoot: (fn) => fn(doc.documentElement),
     loadModules: async () => {},
     pause: (ms) => new Promise((resolve) => clock.setTimeoutFn(resolve, ms)),
+    within: (promise, ms) =>
+      new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = clock.setTimeoutFn(() => {
+          if (settled) return;
+          settled = true;
+          resolve(null);
+        }, ms);
+        promise.then(
+          (value) => {
+            if (settled) return;
+            settled = true;
+            clock.clearTimeoutFn(timer);
+            resolve(value);
+          },
+          (err) => {
+            if (settled) return;
+            settled = true;
+            clock.clearTimeoutFn(timer);
+            reject(err);
+          },
+        );
+      }),
   };
 
   const activity = {
