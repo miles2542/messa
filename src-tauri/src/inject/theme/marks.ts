@@ -1,6 +1,6 @@
 // Theme-only semantic DOM markers (`data-fmess-ui`) kept separate from core
 // feature markers in `dom/marks.ts`.
-import { bumpPerfStat, markAttr, unmarkAttr, type ThemeUiMark } from './contract.ts';
+import { ATTR_UI, bumpPerfStat, markAttr, unmarkAttr, type ThemeUiMark } from './contract.ts';
 
 // Messenger icon path prefixes for message hover actions (legacy + Dec 2026 redraw).
 export const MESSAGE_ACTION_ICONS: ReadonlyArray<{
@@ -36,12 +36,28 @@ const THEME_COMPOSER_ICONS: ReadonlyArray<readonly [string, ThemeUiMark]> = [
 
 const THUMBS_UP = 'M16,9.1c';
 
+const COMPOSER_WRAP_MARKS: Partial<Record<string, ThemeUiMark>> = {
+  attach: 'composer-attach-wrap',
+  'more-actions': 'composer-more-wrap',
+  sticker: 'composer-sticker-wrap',
+  gif: 'composer-gif-wrap',
+  'voice-clip': 'composer-voice-wrap',
+};
+
 export const THEME_COMPOSER_MARKS: ReadonlySet<string> = new Set<ThemeUiMark>([
   ...THEME_COMPOSER_ICONS.map(([, name]) => name),
   'record-stop',
   'like',
   'send',
   'more-actions',
+  'composer-tools',
+  'composer-field',
+  'composer-attach-wrap',
+  'composer-more-wrap',
+  'composer-sticker-wrap',
+  'composer-gif-wrap',
+  'composer-voice-wrap',
+  'composer-like-wrap',
 ]);
 
 export const THEME_REPLY_MARKS: ReadonlySet<string> = new Set<ThemeUiMark>([
@@ -54,11 +70,29 @@ export const THEME_EDIT_MARKS: ReadonlySet<string> = new Set<ThemeUiMark>([
   'edit-composer',
   'edit-bar',
   'edit-cancel',
+  'edit-cancel-wrap',
   'edit-box',
   'edit-field',
+  'edit-field-wrap',
   'edit-emoji',
+  'edit-emoji-wrap',
   'edit-done',
 ]);
+
+const findComposerButtonWrap = (button: Element, composer: Element, tools: Element | null): Element | null => {
+  for (let el = button.parentElement; el && el !== composer && el !== tools; el = el.parentElement) {
+    if (
+      el.tagName === 'SPAN' &&
+      el.parentElement?.tagName === 'DIV' &&
+      el.parentElement !== composer &&
+      el.parentElement !== tools &&
+      composer.contains(el.parentElement)
+    ) {
+      return el.parentElement;
+    }
+  }
+  return null;
+};
 
 const aroundWithButton = (el: Element, log: Element): Element | null => {
   for (let box = el.parentElement; box && !box.contains(log); box = box.parentElement) {
@@ -98,6 +132,12 @@ export function markThemeComposer(composer: Element, ctx: ThemeComposerContext =
     emit(title.nextElementSibling, 'reply-quote');
   }
   const field = [...composer.children].find((child) => child.querySelector('[role="textbox"]'));
+  const tools = field?.previousElementSibling?.tagName === 'DIV' ? field.previousElementSibling : null;
+  if (field) {
+    emit(field, 'composer-field');
+    if (tools) emit(tools, 'composer-tools');
+  }
+  const endSpan = composer.lastElementChild?.tagName === 'SPAN' ? composer.lastElementChild : null;
   const buttons: ComposerButtonDescriptor[] =
     ctx.buttons ??
     [...composer.querySelectorAll('[role="button"]')].map((el) => ({
@@ -105,15 +145,23 @@ export function markThemeComposer(composer: Element, ctx: ThemeComposerContext =
       path: el.querySelector('svg path')?.getAttribute('d') ?? '',
     }));
   for (const { el: button, path } of buttons) {
+    const existingMark = button.getAttribute(ATTR_UI);
+    const coreWrap = existingMark ? COMPOSER_WRAP_MARKS[existingMark] : undefined;
+    if (coreWrap) emit(findComposerButtonWrap(button, composer, tools), coreWrap);
     if (isRecordCancel?.(button) || isCoreIcon?.(button)) continue;
     const icon = THEME_COMPOSER_ICONS.find(([start]) => path.startsWith(start))?.[1];
-    const end = composer.lastElementChild?.tagName === 'SPAN' && composer.lastElementChild.contains(button);
-    const like = button.querySelector('img') || path.startsWith(THUMBS_UP);
+    const end = Boolean(endSpan?.contains(button));
+    const like = Boolean(button.querySelector('img') || path.startsWith(THUMBS_UP));
     if (icon) emit(button, icon);
     else if (!path && button.querySelector('svg')) emit(button, 'record-stop');
-    else if (end) emit(button, like ? 'like' : 'send');
-    else if (isRecording && !field?.contains(button)) emit(button, 'record-play');
-    else if (!field?.contains(button)) emit(button, 'more-actions');
+    else if (end) {
+      emit(button, like ? 'like' : 'send');
+      if (like && endSpan) emit(endSpan, 'composer-like-wrap');
+    } else if (isRecording && !field?.contains(button)) emit(button, 'record-play');
+    else if (!field?.contains(button)) {
+      emit(button, 'more-actions');
+      emit(findComposerButtonWrap(button, composer, tools), 'composer-more-wrap');
+    }
   }
 }
 
@@ -139,11 +187,25 @@ export function markThemeEdit(
   emit(bar, 'edit-bar');
   emit(box, 'edit-box');
   emit(field, 'edit-field');
+  if (field.parentElement?.tagName === 'DIV') emit(field.parentElement, 'edit-field-wrap');
+  let cancelBtn: Element | null = null;
+  let emojiBtn: Element | null = null;
   for (const button of panel.querySelectorAll('[role="button"]')) {
-    emit(
-      button,
-      field.contains(button) ? 'edit-emoji' : box?.contains(button) ? 'edit-done' : 'edit-cancel',
-    );
+    if (field.contains(button)) {
+      emojiBtn = button;
+      emit(button, 'edit-emoji');
+    } else if (box?.contains(button)) {
+      emit(button, 'edit-done');
+    } else {
+      cancelBtn = button;
+      emit(button, 'edit-cancel');
+    }
+  }
+  if (bar && cancelBtn) {
+    emit([...bar.children].find((c) => c.tagName === 'DIV' && c.contains(cancelBtn)), 'edit-cancel-wrap');
+  }
+  if (emojiBtn) {
+    emit([...field.children].find((c) => c.tagName === 'DIV' && c.contains(emojiBtn)), 'edit-emoji-wrap');
   }
   return panel;
 }

@@ -275,7 +275,7 @@ html[data-fmess-chats] [data-fmess-list] :is([data-fmess-ui="list-menu"], [aria-
 }
 
 /* Search box: 40px pill, subtle surface fill, green focus ring. */
-html[data-fmess-chats] [data-fmess-list] label:has(input[type="search"]) {
+html[data-fmess-chats] [data-fmess-list] label[data-fmess-list-search] {
   position: relative !important;
   height: 40px !important;
   border-radius: 9999px !important;
@@ -283,14 +283,14 @@ html[data-fmess-chats] [data-fmess-list] label:has(input[type="search"]) {
   overflow: hidden !important;
   transition: box-shadow 0.12s ease;
 }
-html[data-fmess-chats] [data-fmess-list] label:has(input[type="search"]):focus-within {
+html[data-fmess-chats] [data-fmess-list] label[data-fmess-list-search]:focus-within {
   box-shadow: 0 0 0 2px var(--wa-green) inset !important;
 }
-html[data-fmess-chats] [data-fmess-list] label:has(input[type="search"]) svg {
+html[data-fmess-chats] [data-fmess-list] label[data-fmess-list-search] svg {
   background: var(--wa-text-2);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.5 16a6.27 6.27 0 0 1-4.61-1.89A6.27 6.27 0 0 1 3 9.5c0-1.82.63-3.35 1.89-4.61A6.27 6.27 0 0 1 9.5 3c1.82 0 3.35.63 4.61 1.89A6.27 6.27 0 0 1 16 9.5a6.1 6.1 0 0 1-1.3 3.8l5.6 5.6c.18.18.27.42.27.7 0 .28-.09.52-.27.7a.95.95 0 0 1-.7.27.95.95 0 0 1-.7-.27l-5.6-5.6A5.96 5.96 0 0 1 9.5 16Zm0-2c1.25 0 2.31-.44 3.19-1.31A4.34 4.34 0 0 0 14 9.5c0-1.25-.44-2.31-1.31-3.19A4.34 4.34 0 0 0 9.5 5c-1.25 0-2.31.44-3.19 1.31A4.34 4.34 0 0 0 5 9.5c0 1.25.44 2.31 1.31 3.19A4.34 4.34 0 0 0 9.5 14Z'/%3E%3C/svg%3E") center / 20px 20px no-repeat;
 }
-html[data-fmess-chats] [data-fmess-list] label:has(input[type="search"]) svg * {
+html[data-fmess-chats] [data-fmess-list] label[data-fmess-list-search] svg * {
   visibility: hidden;
 }
 html[data-fmess-chats] [data-fmess-list] input[type="search"] {
@@ -301,7 +301,7 @@ html[data-fmess-chats] [data-fmess-list] input[type="search"] {
 html[data-fmess-chats][lang^="en"] [data-fmess-list] input[type="search"]::placeholder {
   color: transparent !important;
 }
-html[data-fmess-chats][lang^="en"] [data-fmess-list] label:has(input[type="search"]:placeholder-shown)::after {
+html[data-fmess-chats][lang^="en"] [data-fmess-list] label[data-fmess-list-search]:has(> input:placeholder-shown)::after {
   content: "Search or start a new chat";
   position: absolute;
   left: 46px;
@@ -650,7 +650,7 @@ html[data-fmess-chats] [role="main"] [role="region"]:is([data-fmess-ui="composer
   border: 0 !important;
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.12) !important;
 }
-html[data-fmess-chats] [role="main"] div:has(> [role="region"]:is([data-fmess-ui="composer"], [aria-label="Thread composer"])) {
+html[data-fmess-chats] [role="main"] [data-fmess-composer-parent] {
   background: transparent !important;
 }
 
@@ -752,17 +752,17 @@ html[data-fmess-chats] [role="main"] [data-fmess-ui="composer-bar"] + [role="reg
   border-radius: 0 0 16px 16px !important;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14) !important;
 }
-:is([data-fmess-ui="composer"], [aria-label="Thread composer"]) > div:has(+ div [role="textbox"]) {
+[data-fmess-ui="composer"] > [data-fmess-ui="composer-tools"] {
   display: contents !important;
 }
-:is([data-fmess-ui="composer"], [aria-label="Thread composer"]) div:has(> span :is([data-fmess-ui="attach"], [aria-label="Attach a file up to 100 MB"])),
-:is([data-fmess-ui="composer"], [aria-label="Thread composer"]) div:has(> span :is([data-fmess-ui="more-actions"], [aria-label="Open more actions"])) { order: 1; }
-:is([data-fmess-ui="composer"], [aria-label="Thread composer"]) div:has(> span :is([data-fmess-ui="sticker"], [aria-label="Choose a sticker"])) { order: 2; }
-:is([data-fmess-ui="composer"], [aria-label="Thread composer"]) div:has(> span :is([data-fmess-ui="gif"], [aria-label="Choose a GIF"])) { display: none !important; }
-:is([data-fmess-ui="composer"], [aria-label="Thread composer"]) > div:has([role="textbox"]) { order: 3; flex: 1 1 0 !important; min-width: 0 !important; }
-:is([data-fmess-ui="composer"], [aria-label="Thread composer"]) div:has(> span :is([data-fmess-ui="voice-clip"], [aria-label="Send a voice clip"])) { order: 4; }
-:is([data-fmess-ui="composer"], [aria-label="Thread composer"]) > span { order: 5; }
-:is([data-fmess-ui="composer"], [aria-label="Thread composer"]) > span:has([role="button"]:is([data-fmess-ui="like"], [aria-label^="Send a"])) { display: none !important; }
+[data-fmess-ui="composer"] [data-fmess-ui="composer-attach-wrap"],
+[data-fmess-ui="composer"] [data-fmess-ui="composer-more-wrap"] { order: 1; }
+[data-fmess-ui="composer"] [data-fmess-ui="composer-sticker-wrap"] { order: 2; }
+[data-fmess-ui="composer"] [data-fmess-ui="composer-gif-wrap"] { display: none !important; }
+[data-fmess-ui="composer"] > [data-fmess-ui="composer-field"] { order: 3; flex: 1 1 0 !important; min-width: 0 !important; }
+[data-fmess-ui="composer"] [data-fmess-ui="composer-voice-wrap"] { order: 4; }
+[data-fmess-ui="composer"] > span { order: 5; }
+[data-fmess-ui="composer"] > [data-fmess-ui="composer-like-wrap"] { display: none !important; }
 :is([data-fmess-ui="composer"], [aria-label="Thread composer"]) :is(:is([data-fmess-ui="attach"], [aria-label="Attach a file up to 100 MB"]), :is([data-fmess-ui="more-actions"], [aria-label="Open more actions"]), :is([data-fmess-ui="sticker"], [aria-label="Choose a sticker"]), :is([data-fmess-ui="emoji"], [aria-label="Choose an emoji"]), :is([data-fmess-ui="voice-clip"], [aria-label="Send a voice clip"])) svg {
   width: 24px !important;
   height: 24px !important;
@@ -810,7 +810,7 @@ html[data-fmess-chats] [role="main"] [data-fmess-ui="composer-bar"] + [role="reg
 html[data-fmess-chats] [role="main"] [data-fmess-ui="edit-bar"] {
   padding: 12px 20px 4px !important;
 }
-html[data-fmess-chats] [role="main"] [data-fmess-ui="edit-bar"] > div:has([data-fmess-ui="edit-cancel"]) {
+html[data-fmess-chats] [role="main"] [data-fmess-ui="edit-bar"] > [data-fmess-ui="edit-cancel-wrap"] {
   order: -1;
   margin: 0 10px 0 -6px !important;
 }
@@ -828,7 +828,7 @@ html[data-fmess-chats] [role="main"] [data-fmess-ui="edit-box"] > div {
   align-items: center !important;
   gap: 8px;
 }
-html[data-fmess-chats] [role="main"] div:has(> [data-fmess-ui="edit-field"]) {
+html[data-fmess-chats] [role="main"] [data-fmess-ui="edit-field-wrap"] {
   margin: 0 !important;
   border-radius: 26px !important;
   background: transparent !important;
@@ -843,7 +843,7 @@ html[data-fmess-chats] [role="main"] [data-fmess-ui="edit-field"] {
   border: 0 !important;
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.12) !important;
 }
-html[data-fmess-chats] [role="main"] [data-fmess-ui="edit-field"] > div:has([data-fmess-ui="edit-emoji"]) {
+html[data-fmess-chats] [role="main"] [data-fmess-ui="edit-field"] > [data-fmess-ui="edit-emoji-wrap"] {
   order: -1;
 }
 html[data-fmess-chats] [role="main"] [data-fmess-ui="edit-field"] [role="textbox"] {

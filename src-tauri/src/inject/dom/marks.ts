@@ -1,5 +1,7 @@
 import {
+  ATTR_COMPOSER_PARENT,
   ATTR_HAS_ACCOUNT,
+  ATTR_HAS_COMPOSER_BAR,
   ATTR_LIST_HEADER_OUTER,
   ATTR_LIST_HEADER_PARENT,
   ATTR_LIST_PANE,
@@ -102,6 +104,7 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
   let markedListHeaderParent: Element | null = null;
   let markedListHeaderOuters = new Set<Element>();
   let markedHasAccount: Element | null = null;
+  let markedComposerParent: Element | null = null;
   let ownedComposerMarks = new Set<Element>();
   let ownedEditMarks = new Set<Element>();
   let ownedDetailsMarks = new Set<Element>();
@@ -150,7 +153,23 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
       markAttr(el, name, win);
     };
     markOwned(composer, 'composer');
-    markOwned(composer.previousElementSibling, 'composer-bar');
+    const composerBar = composer.previousElementSibling;
+    markOwned(composerBar, 'composer-bar');
+    const nextComposerParent =
+      composer.parentElement?.tagName === 'DIV' && !composer.parentElement.contains(observedLog ?? null)
+        ? composer.parentElement
+        : null;
+    if (nextComposerParent !== markedComposerParent) {
+      if (markedComposerParent) {
+        setFlagAttr(markedComposerParent, ATTR_COMPOSER_PARENT, false);
+        setFlagAttr(markedComposerParent, ATTR_HAS_COMPOSER_BAR, false);
+      }
+      markedComposerParent = nextComposerParent;
+    }
+    if (markedComposerParent) {
+      setFlagAttr(markedComposerParent, ATTR_COMPOSER_PARENT, true);
+      setFlagAttr(markedComposerParent, ATTR_HAS_COMPOSER_BAR, Boolean(composerBar));
+    }
     const buttons: ComposerButtonDescriptor[] = [];
     const recordCancelButtons = new Set<Element>();
     const coreIconButtons = new Set<Element>();
@@ -248,6 +267,11 @@ export function createMarker(env: MarkerEnv = {}): MarkerHandle {
   };
 
   const releaseComposerMarks = (): void => {
+    if (markedComposerParent) {
+      setFlagAttr(markedComposerParent, ATTR_COMPOSER_PARENT, false);
+      setFlagAttr(markedComposerParent, ATTR_HAS_COMPOSER_BAR, false);
+      markedComposerParent = null;
+    }
     if (!ownedComposerMarks.size) return;
     releaseUnowned(ownedComposerMarks, new Set());
     ownedComposerMarks = new Set();

@@ -194,23 +194,22 @@ html[data-fmess-unread]::after {
 /* Chat list: Zalo's search row, the field with Messenger's new message on its right, then
    text tabs with Messenger's ⋯ at their right end, and square full-width rows. Messenger's
    header row ("Chats") is folded to nothing and its buttons laid over those two rows. */
-[role="navigation"] div:has(h1):has(a[href="/messages/new/"]):not(:has(input[type="search"])) {
+[data-fmess-list] :is([data-fmess-list-header-outer], [data-fmess-ui="list-header-wrap"][data-fmess-has-account], [data-fmess-list-header-parent], [data-fmess-ui="list-header"]) {
   display: block !important;
   height: 0 !important;
   min-height: 0 !important;
   margin: 0 !important;
   padding: 0 !important;
 }
-[data-fmess-list] div:has(> div > div > #fmess-account) {
+[data-fmess-list] [data-fmess-ui="list-header-wrap"][data-fmess-has-account] {
   position: absolute !important;
   z-index: 1 !important;
   top: 12px !important;
   right: 16px !important;
   height: 36px !important;
 }
-/* The boxes around new message, found from it by children only: a :has() searching
-   every div of the list would be checked again whenever the list changes. */
-[data-fmess-list] div:has(> span > a[href="/messages/new/"], > div > span > a[href="/messages/new/"], > div > div > span > a[href="/messages/new/"]) {
+/* The boxes around new message, scoped to list-header so list updates never re-check them. */
+[data-fmess-list] [data-fmess-ui="list-header"] div:has(> span > a[href="/messages/new/"], > div > span > a[href="/messages/new/"], > div > div > span > a[href="/messages/new/"]) {
   height: 36px !important;
   max-height: none !important;
   margin: 0 !important;
@@ -218,7 +217,7 @@ html[data-fmess-unread]::after {
   gap: 2px !important;
   align-items: center !important;
 }
-[data-fmess-list] span:has(> :is([data-fmess-ui="list-menu"], a[href="/messages/new/"])) {
+[data-fmess-list] [data-fmess-ui="list-header"] span:has(> :is([data-fmess-ui="list-menu"], a[href="/messages/new/"])) {
   display: flex !important;
   align-items: center !important;
   height: 36px !important;
@@ -227,12 +226,12 @@ html[data-fmess-unread]::after {
 [data-fmess-list] #fmess-account + div {
   display: none !important;
 }
-[data-fmess-list] div:has(> div > div > label > input[type="search"]) {
+[data-fmess-list] [data-fmess-list-search-outer] div:has(> div > [data-fmess-list-search-wrap]) {
   padding-right: 52px !important;
 }
 /* ⋯ at the filters' right end, where Zalo has its ⋯, under new message: the tabs start
    52px below the search field's top, and the 32px button sits on their 36px middle. */
-[data-fmess-list] div:has(> span > [data-fmess-ui="list-menu"]) {
+[data-fmess-list] [data-fmess-ui="list-header"] div:has(> span > [data-fmess-ui="list-menu"]) {
   position: absolute !important;
   top: 52px !important;
   right: 0 !important;
@@ -263,7 +262,7 @@ html[data-fmess-unread]::after {
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round'%3E%3Ccircle cx='7.5' cy='6.5' r='3'/%3E%3Cpath d='M2 17c0-3 2.5-5 5.5-5s5.5 2 5.5 5'/%3E%3Cpath d='M12.5 3.8a3 3 0 0 1 0 5.4M14.5 12.3c1.3.6 2.3 1.8 2.6 3.2M16.5 2.5v4M14.5 4.5h4'/%3E%3C/svg%3E") center / 20px 20px no-repeat;
 }
 /* The filters' row: a line under the whole row, as in Zalo. */
-[data-fmess-list] div:has(> div > div > [role="tablist"]) {
+[data-fmess-list] [data-fmess-ui="list-tabs-wrap"] {
   margin: 0 !important;
   padding: 4px 52px 0 16px !important;
   border-bottom: 1px solid var(--z-line) !important;
@@ -283,7 +282,7 @@ html[data-fmess-unread]::after {
 [role="navigation"] input[type="search"] {
   border-radius: 6px !important;
 }
-[role="navigation"] label:has(input[type="search"]) {
+[data-fmess-list] label[data-fmess-list-search] {
   border-radius: 6px !important;
   background: var(--z-input) !important;
 }
@@ -349,22 +348,20 @@ html[data-fmess-unread]::after {
 }
 
 /* Composer: a row of tools above a full-width message box, as in Zalo. */
-[role="main"] [role="region"]:has([role="textbox"]):not(:has([role="region"] [role="textbox"], [role="log"])) {
+[role="main"] [data-fmess-ui="composer"] {
   flex-wrap: wrap !important;
   padding: 0 !important;
   border-top: 1px solid var(--z-line) !important;
   background: var(--z-layer) !important;
 }
-[data-fmess-ui="composer"] > div:has(+ div [role="textbox"]) {
+[data-fmess-ui="composer"] > [data-fmess-ui="composer-tools"] {
   flex: 0 0 100% !important;
   box-sizing: border-box !important;
   padding: 4px 8px !important;
   border-bottom: 1px solid var(--z-line) !important;
 }
-/* The message box's own row: the region's child with the text box, not the one with the
-   whole chat. Written as "region:has(textbox):not(:has(log)) > div", a :has() left of the
-   ">" made WebKit restyle the whole chat each time Messenger added messages. */
-[role="main"] [role="region"] > div:has([role="textbox"]):not(:has([role="log"])) {
+/* The message box's own row, marked directly to avoid checking :has() across the chat. */
+[role="main"] [data-fmess-ui="composer"] > [data-fmess-ui="composer-field"] {
   /* What is inside this box keys on this (see --z-details below). */
   --z-composer-box: 1;
   flex: 1 1 0 !important;
@@ -391,16 +388,16 @@ html[data-fmess-unread]::after {
 [data-fmess-ui="composer"] > span {
   flex: 0 1 auto !important;
 }
-[data-fmess-ui="composer"] div:has(> span [data-fmess-ui="sticker"]) { order: 1; }
+[data-fmess-ui="composer"] [data-fmess-ui="composer-sticker-wrap"] { order: 1; }
 [data-fmess-ui="composer"] [data-fmess-ui="sticker"] svg { visibility: hidden; }
 [data-fmess-ui="composer"] [data-fmess-ui="sticker"] { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath fill='%23081b3a' d='M18.0 3.0Q18.816 3.0 19.5 3.4079999999999995Q20.184 3.815999999999999 20.592 4.5Q21.0 5.184000000000001 21.0 6.0V18.0Q21.0 18.816 20.592 19.5Q20.184 20.184 19.5 20.592Q18.816 21.0 18.0 21.0H6.0Q5.184 21.0 4.5 20.592Q3.8160000000000003 20.184 3.4080000000000004 19.5Q3.0 18.816 3.0 18.0V6.0Q3.0 5.184000000000001 3.4080000000000004 4.5Q3.8160000000000003 3.815999999999999 4.5 3.4079999999999995Q5.184 3.0 6.0 3.0ZM18.0 4.4879999999999995H6.0Q5.376 4.4879999999999995 4.944000000000001 4.932Q4.5120000000000005 5.376000000000001 4.5120000000000005 6.0V18.0Q4.5120000000000005 18.624 4.944000000000001 19.067999999999998Q5.376 19.512 6.0 19.512L18.0 19.488Q18.624 19.488 19.067999999999998 19.055999999999997Q19.512 18.624 19.488 18.0L19.512 6.0Q19.512 5.376000000000001 19.067999999999998 4.932Q18.624 4.4879999999999995 18.0 4.4879999999999995ZM16.176000000000002 13.392Q16.392 13.56 16.416 13.836Q16.44 14.112 16.272000000000002 14.328L16.104 14.52Q16.416 16.032 16.032 16.968Q15.648 17.904 14.568 18.168Q13.416 18.408 12.66 17.868000000000002Q11.904 17.328 11.616 16.128Q9.48 15.936 8.16 14.328Q7.968 14.112 8.004000000000001 13.836Q8.040000000000001 13.56 8.244 13.392Q8.448 13.224 8.724 13.248000000000001Q9.0 13.272 9.192 13.488Q10.272 14.808 12.204 14.808Q14.136000000000001 14.808 15.24 13.488Q15.408 13.272 15.684000000000001 13.248000000000001Q15.96 13.224 16.176000000000002 13.392ZM14.904 15.48Q14.040000000000001 15.959999999999999 12.984 16.104Q13.152000000000001 16.631999999999998 13.452000000000002 16.811999999999998Q13.752 16.992 14.280000000000001 16.872Q15.0 16.704 14.904 15.48ZM14.856 7.992000000000001Q15.24 7.992000000000001 15.492 8.424Q15.744 8.856 15.744 9.468Q15.744 10.08 15.492 10.512Q15.24 10.943999999999999 14.868 10.943999999999999Q14.496 10.943999999999999 14.232 10.512Q13.968 10.08 13.968 9.468Q13.968 8.856 14.232 8.424Q14.496 7.992000000000001 14.856 7.992000000000001ZM9.552 7.992000000000001Q9.912 7.992000000000001 10.176 8.424Q10.44 8.856 10.44 9.468Q10.44 10.08 10.176 10.512Q9.912 10.943999999999999 9.552 10.943999999999999Q9.192 10.943999999999999 8.928 10.512Q8.664 10.08 8.664 9.468Q8.664 8.856 8.928 8.424Q9.192 7.992000000000001 9.552 7.992000000000001Z'/%3E%3C/svg%3E") center / 24px 24px no-repeat !important; }
-[data-fmess-ui="composer"] div:has(> span [data-fmess-ui="attach"]) { order: 2; }
+[data-fmess-ui="composer"] [data-fmess-ui="composer-attach-wrap"] { order: 2; }
 [data-fmess-ui="composer"] [data-fmess-ui="attach"] svg { visibility: hidden; }
 [data-fmess-ui="composer"] [data-fmess-ui="attach"] { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath fill='%23081b3a' d='M18.0 3.0Q18.816 3.0 19.5 3.4079999999999995Q20.184 3.815999999999999 20.592 4.5Q21.0 5.184000000000001 21.0 6.0V18.0Q21.0 18.816 20.592 19.5Q20.184 20.184 19.5 20.592Q18.816 21.0 18.0 21.0H6.0Q5.184 21.0 4.5 20.592Q3.8160000000000003 20.184 3.4080000000000004 19.5Q3.0 18.816 3.0 18.0V6.0Q3.0 5.184000000000001 3.4080000000000004 4.5Q3.8160000000000003 3.815999999999999 4.5 3.4079999999999995Q5.184 3.0 6.0 3.0ZM15.552 12.504Q15.336 12.312 15.036000000000001 12.324Q14.736 12.336 14.52 12.528L11.592 15.48Q10.92 16.128 9.996 16.128Q9.072000000000001 16.128 8.4 15.48L7.5360000000000005 14.592Q7.32 14.376 7.008 14.376Q6.696 14.376 6.48 14.592L4.5120000000000005 16.56V18.0Q4.5120000000000005 18.624 4.944000000000001 19.067999999999998Q5.376 19.512 6.0 19.512V19.488H18.0Q18.624 19.488 19.067999999999998 19.055999999999997Q19.512 18.624 19.488 18.0V16.056ZM18.0 4.4879999999999995H6.0Q5.376 4.4879999999999995 4.944000000000001 4.932Q4.5120000000000005 5.376000000000001 4.5120000000000005 6.0V14.448L5.4 13.536Q6.072 12.863999999999999 6.996 12.863999999999999Q7.92 12.863999999999999 8.592 13.536L9.48 14.4Q9.696 14.64 10.008 14.64Q10.32 14.64 10.536 14.4L13.464 11.472Q14.088000000000001 10.847999999999999 14.988 10.823999999999998Q15.888 10.799999999999999 16.56 11.4L19.512 14.04V6.0Q19.512 5.376000000000001 19.067999999999998 4.932Q18.624 4.4879999999999995 18.0 4.4879999999999995ZM8.496 7.007999999999999Q9.120000000000001 7.007999999999999 9.564 7.4399999999999995Q10.008000000000001 7.872 10.008000000000001 8.495999999999999Q10.008000000000001 9.12 9.564 9.564Q9.120000000000001 10.008 8.496 10.008Q7.872 10.008 7.4399999999999995 9.564Q7.008 9.12 7.008 8.495999999999999Q7.008 7.872 7.4399999999999995 7.4399999999999995Q7.872 7.007999999999999 8.496 7.007999999999999Z'/%3E%3C/svg%3E") center / 24px 24px no-repeat !important; }
-[data-fmess-ui="composer"] div:has(> span [data-fmess-ui="gif"]) { order: 3; }
+[data-fmess-ui="composer"] [data-fmess-ui="composer-gif-wrap"] { order: 3; }
 [data-fmess-ui="composer"] [data-fmess-ui="gif"] svg { visibility: visible; }
 [data-fmess-ui="composer"] [data-fmess-ui="gif"] {  }
-[data-fmess-ui="composer"] div:has(> span [data-fmess-ui="voice-clip"]) { order: 4; }
+[data-fmess-ui="composer"] [data-fmess-ui="composer-voice-wrap"] { order: 4; }
 [data-fmess-ui="composer"] [data-fmess-ui="voice-clip"] svg { visibility: hidden; }
 [data-fmess-ui="composer"] [data-fmess-ui="voice-clip"] { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath fill='%23081b3a' d='M18.240000000000002 10.991999999999999Q18.528 10.991999999999999 18.744 11.184Q18.96 11.376 18.984 11.64L19.008 12.264Q19.008 13.991999999999999 18.168 15.528Q17.328 16.992 15.899999999999999 17.928Q14.472 18.864 12.744 18.984V21.264Q12.744 21.552 12.527999999999999 21.78Q12.312 22.008 12.012 22.008Q11.712 22.008 11.508 21.816Q11.304 21.624 11.256 21.36V18.984Q9.576 18.864 8.16 17.964Q6.744 17.064 5.904 15.623999999999999Q5.064 14.184 5.016 12.48L4.992 11.76Q4.992 11.448 5.220000000000001 11.219999999999999Q5.448 10.991999999999999 5.736000000000001 10.991999999999999Q6.024 10.991999999999999 6.24 11.184Q6.456 11.376 6.5040000000000004 11.64V12.264Q6.5040000000000004 13.632 7.176 14.82Q7.848 16.008 9.0 16.728Q10.152000000000001 17.448 11.544 17.496H12.24Q13.632 17.496 14.82 16.823999999999998Q16.008 16.152 16.728 15.0Q17.448 13.847999999999999 17.496 12.48V11.76Q17.496 11.448 17.712 11.219999999999999Q17.928 10.991999999999999 18.240000000000002 10.991999999999999ZM12.0 1.9920000000000009Q13.08 1.9920000000000009 14.004000000000001 2.532Q14.928 3.071999999999999 15.468 3.9959999999999987Q16.008 4.919999999999998 16.008 6.0V12.0Q16.008 13.08 15.468 14.004Q14.928 14.927999999999999 14.004000000000001 15.468Q13.08 16.008 12.0 16.008Q10.92 16.008 9.996 15.468Q9.072000000000001 14.927999999999999 8.532 14.004Q7.992 13.08 7.992 12.0V6.0Q7.992 4.919999999999998 8.532 3.9959999999999987Q9.072000000000001 3.071999999999999 9.996 2.532Q10.92 1.9920000000000009 12.0 1.9920000000000009ZM12.0 3.5040000000000013Q10.968 3.5040000000000013 10.236 4.236000000000001Q9.504 4.968 9.504 6.0V12.0Q9.504 13.032 10.236 13.764Q10.968 14.496 12.0 14.496Q13.032 14.496 13.764 13.764Q14.496 13.032 14.496 12.0V6.0Q14.496 4.968 13.764 4.236000000000001Q13.032 3.5040000000000013 12.0 3.5040000000000013Z'/%3E%3C/svg%3E") center / 24px 24px no-repeat !important; }
 [data-fmess-ui="composer"] [data-fmess-ui="emoji"] svg,
@@ -430,7 +427,7 @@ html[data-fmess-unread]::after {
 [role="main"] [data-fmess-ui="edit-box"] > div {
   align-items: center !important;
 }
-[role="main"] :is(div:has(> [data-fmess-ui="edit-field"]), [data-fmess-ui="edit-field"]) {
+[role="main"] :is([data-fmess-ui="edit-field-wrap"], [data-fmess-ui="edit-field"]) {
   margin: 0 !important;
   border-radius: 0 !important;
   background: transparent !important;
@@ -515,7 +512,7 @@ img[alt="👍"] { content: url("data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIG
   h1, h2, h3 {
     font-size: 16px !important;
   }
-  div:has(> [role="list"]) {
+  [data-fmess-ui="details"] div:has(> [role="list"]) {
     border-top: 8px solid var(--z-subtle) !important;
     padding-top: 0 !important;
   }
@@ -594,7 +591,7 @@ img[alt="👍"] { content: url("data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIG
   align-self: center !important;
   margin-block: auto !important;
 }
-[role="navigation"] label:has(input[type="search"]) {
+[data-fmess-list] label[data-fmess-list-search] {
   height: 32px !important;
 }
 [role="main"] [data-message-id] [dir="auto"] {
@@ -610,8 +607,8 @@ html[data-fmess-media]::after {
 }
 
 /* Replying: tools, then the quoted message in a grey box with a blue bar, then the message box. */
-[data-fmess-ui="composer"] > div:has(+ div [role="textbox"]) { order: 1; }
-[data-fmess-ui="composer"] > div:not(:has([role="textbox"])):not(:has(+ div [role="textbox"])) {
+[data-fmess-ui="composer"] > [data-fmess-ui="composer-tools"] { order: 1; }
+[data-fmess-ui="composer"] > div:not([data-fmess-ui="composer-field"]):not([data-fmess-ui="composer-tools"]) {
   /* What is inside the quote keys on this (see --z-details). */
   --z-quote-box: 1;
   order: 2;
@@ -630,7 +627,7 @@ html[data-fmess-media]::after {
     line-height: 18px !important;
   }
 }
-[data-fmess-ui="composer"] > div:has([role="textbox"]) { order: 3; }
+[data-fmess-ui="composer"] > [data-fmess-ui="composer-field"] { order: 3; }
 [data-fmess-ui="composer"] > span { order: 4; }
 
 /* Replying, as Zalo shows it: between the tools and the message box, a grey box with a 2px
@@ -641,7 +638,7 @@ html[data-fmess-media]::after {
    takes the place between them (order 2). The line above goes on the tools' row, not on
    the box around: if that box keeps this look a moment too long (WebKit did, once), the
    composer is back with its own line and there is still one line, not two. */
-div:has(> [data-fmess-ui="composer-bar"] + [data-fmess-ui="composer"]) {
+[role="main"] [data-fmess-composer-parent][data-fmess-has-composer-bar] {
   display: flex !important;
   flex-wrap: wrap !important;
   align-items: center !important;
@@ -650,7 +647,7 @@ div:has(> [data-fmess-ui="composer-bar"] + [data-fmess-ui="composer"]) {
 [data-fmess-ui="composer-bar"] + [data-fmess-ui="composer"] {
   display: contents !important;
 }
-[data-fmess-ui="composer-bar"] + [data-fmess-ui="composer"] > div:has(+ div [role="textbox"]) {
+[data-fmess-ui="composer-bar"] + [data-fmess-ui="composer"] > [data-fmess-ui="composer-tools"] {
   border-top: 1px solid var(--z-line) !important;
 }
 /* The like/send button's span has no box of its own either: its button keeps the end. */
