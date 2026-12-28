@@ -752,6 +752,12 @@ function buildGlobalVarBlock(mode: AccentMode, p: DerivedModePalette): string {
   ].join('\n');
 }
 
+const CHAT_HOST_DESCENDANTS = ['[style*="--chat-"]', '[style*="--mwp-"]'] as const;
+
+function expandChatHostSelector(base: string): string[] {
+  return [base, ...CHAT_HOST_DESCENDANTS.map((d) => `${base} ${d}`)];
+}
+
 function buildChatHostRules(
   mode: AccentMode,
   p: DerivedModePalette,
@@ -761,13 +767,14 @@ function buildChatHostRules(
     mode === 'dark'
       ? `html[${ATTR_DARK}], .__fb-dark-mode:root, .__fb-dark-mode`
       : '';
-  const scope = (sel: string): string =>
-    prefix
-      ? prefix
-          .split(', ')
-          .map((root) => `${root} ${sel}`)
-          .join(', ')
-      : sel;
+  const scope = (base: string): string => {
+    const expanded = expandChatHostSelector(base);
+    if (!prefix) return expanded.join(', ');
+    return prefix
+      .split(', ')
+      .flatMap((root) => expanded.map((sel) => `${root} ${sel}`))
+      .join(', ');
+  };
 
   const chromeVars = [
     `  --chat-composer-accent-color: ${p.composerButtonColor} !important;`,
@@ -907,8 +914,24 @@ export function classifyChatThemeHost(el: HTMLElement): 'default' | 'custom' {
 }
 
 const CHAT_HOST_SELECTOR = '[style*="--chat-"], [style*="--mwp-"]';
+const CHAT_THEME_SELECTOR = `[${ATTR_CHAT_THEME}]`;
 const IGNORED_SUBTREE_SELECTOR =
   '[data-fmess-list], [role="navigation"], [role="textbox"], #fmess-account-menu, #fmess-shortcut-modal, #fmess-mru-switcher, #fmess-action-toast, #fmess-shortcut-badges, #fmess-scroll-indicator';
+const LEAF_SKIP_TAGS = new Set([
+  'IMG', 'SVG', 'PATH', 'CIRCLE', 'RECT', 'LINE', 'POLYLINE', 'POLYGON', 'G', 'DEFS', 'USE',
+  'VIDEO', 'AUDIO', 'CANVAS', 'PICTURE', 'SOURCE', 'BR', 'HR', 'INPUT', 'TEXTAREA', 'SCRIPT', 'STYLE', 'LINK', 'META',
+]);
+
+// Matches inline declarations only (not `var(--mwp-...)` references on e.g. <svg>).
+export function hasDefinedChatThemeVar(el: Element | null | undefined): boolean {
+  const style = (el as HTMLElement | null | undefined)?.style;
+  if (!style || typeof style.length !== 'number') return false;
+  for (let i = 0; i < style.length; i += 1) {
+    const prop = style[i];
+    if (prop && (prop.startsWith('--chat-') || prop.startsWith('--mwp-'))) return true;
+  }
+  return false;
+}
 
 export function installAccent(
   rt: Runtime,
@@ -932,10 +955,74 @@ export function installAccent(
     return Boolean(el.closest?.(IGNORED_SUBTREE_SELECTOR));
   };
 
+  const hasStampedAncestor = (el: Element | null | undefined): boolean => {
+    const parent = el?.parentElement;
+    if (!parent) return false;
+    return Boolean(parent.closest?.(CHAT_THEME_SELECTOR));
+  };
+
+  const hasThemeStyleHint = (el: Element | null | undefined): boolean => {
+    const styleAttr = el?.getAttribute?.('style') || '';
+    return styleAttr.includes('--chat-') || styleAttr.includes('--mwp-');
+  };
+
+  const isSkippableAddedNode = (el: Element): boolean => {
+    const tag = el.tagName ? el.tagName.toUpperCase() : '';
+    if (tag && LEAF_SKIP_TAGS.has(tag)) return true;
+    if (el.firstElementChild === null && !hasThemeStyleHint(el)) return true;
+    return false;
+  };
+
   const applyClassification = (el: HTMLElement): void => {
     const kind = classifyChatThemeHost(el);
     if (el.getAttribute(ATTR_CHAT_THEME) !== kind) {
       el.setAttribute(ATTR_CHAT_THEME, kind);
+    }
+  };
+
+  const clearDescendantStamps = (root: Element): void => {
+    if (typeof root.querySelectorAll !== 'function') return;
+    for (const el of root.querySelectorAll(CHAT_THEME_SELECTOR)) {
+      el.removeAttribute(ATTR_CHAT_THEME);
+    }
+  };
+
+  const classifyOutermostInSubtree = (root: Element, includeRoot: boolean): void => {
+    if (includeRoot && !isIgnoredElement(root) && hasDefinedChatThemeVar(root)) {
+      const wasStamped = root.hasAttribute?.(ATTR_CHAT_THEME) ?? false;
+      applyClassification(root as HTMLElement);
+      if (!wasStamped) clearDescendantStamps(root);
+      return;
+    }
+    if (typeof root.querySelectorAll !== 'function') return;
+    const matches = root.querySelectorAll<HTMLElement>(CHAT_HOST_SELECTOR);
+    if (matches.length === 0) return;
+
+    const candidates: HTMLElement[] = [];
+    for (const el of matches) {
+      if (isIgnoredElement(el)) continue;
+      if (!hasDefinedChatThemeVar(el)) continue;
+      candidates.push(el);
+    }
+    if (candidates.length === 0) return;
+
+    const candidateSet = new Set<Element>(candidates);
+    for (const el of candidates) {
+      let hasCandidateAncestor = false;
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        if (p === root) break;
+        if (candidateSet.has(p)) {
+          hasCandidateAncestor = true;
+          break;
+        }
+      }
+      if (hasCandidateAncestor || hasStampedAncestor(el)) {
+        if (el.hasAttribute?.(ATTR_CHAT_THEME)) el.removeAttribute(ATTR_CHAT_THEME);
+        continue;
+      }
+      const wasStamped = el.hasAttribute?.(ATTR_CHAT_THEME) ?? false;
+      applyClassification(el);
+      if (!wasStamped) clearDescendantStamps(el);
     }
   };
 
@@ -946,8 +1033,29 @@ export function installAccent(
     if (!active) return;
     const root = rt.doc.documentElement;
     if (!root) return;
-    const hosts = rt.doc.querySelectorAll<HTMLElement>(CHAT_HOST_SELECTOR);
-    for (const el of hosts) {
+    const matches = rt.doc.querySelectorAll<HTMLElement>(CHAT_HOST_SELECTOR);
+    const candidates: HTMLElement[] = [];
+    for (const el of matches) {
+      if (isIgnoredElement(el)) continue;
+      if (!hasDefinedChatThemeVar(el)) continue;
+      candidates.push(el);
+    }
+    const candidateSet = new Set<Element>(candidates);
+    const outermost = new Set<HTMLElement>();
+    for (const el of candidates) {
+      let nested = false;
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        if (candidateSet.has(p)) {
+          nested = true;
+          break;
+        }
+      }
+      if (!nested) outermost.add(el);
+    }
+    for (const el of rt.doc.querySelectorAll(CHAT_THEME_SELECTOR)) {
+      if (!outermost.has(el as HTMLElement)) el.removeAttribute(ATTR_CHAT_THEME);
+    }
+    for (const el of outermost) {
       applyClassification(el);
     }
   };
@@ -967,11 +1075,21 @@ export function installAccent(
     }
     for (const el of pendingEls) {
       if (el.isConnected === false) continue;
-      const styleAttr = el.getAttribute?.('style') || '';
-      if (styleAttr.includes('--chat-') || styleAttr.includes('--mwp-')) {
+      if (isIgnoredElement(el)) {
+        if (el.hasAttribute?.(ATTR_CHAT_THEME)) el.removeAttribute(ATTR_CHAT_THEME);
+        continue;
+      }
+      if (hasDefinedChatThemeVar(el)) {
+        if (hasStampedAncestor(el)) {
+          if (el.hasAttribute?.(ATTR_CHAT_THEME)) el.removeAttribute(ATTR_CHAT_THEME);
+          continue;
+        }
+        const wasStamped = el.hasAttribute?.(ATTR_CHAT_THEME) ?? false;
         applyClassification(el);
+        if (!wasStamped) clearDescendantStamps(el);
       } else if (el.hasAttribute?.(ATTR_CHAT_THEME)) {
         el.removeAttribute(ATTR_CHAT_THEME);
+        classifyOutermostInSubtree(el, false);
       }
     }
     const roots = [...pendingSubtrees].filter((root) => root.isConnected !== false);
@@ -987,16 +1105,8 @@ export function installAccent(
       if (!nested && !root.parentElement && roots.length > 1) {
         nested = roots.some((other) => other !== root && Boolean(other.contains?.(root)));
       }
-      if (nested) continue;
-      const rootStyle = root.getAttribute?.('style') || '';
-      if (rootStyle.includes('--chat-') || rootStyle.includes('--mwp-')) {
-        applyClassification(root as HTMLElement);
-      }
-      if (typeof root.querySelectorAll === 'function') {
-        for (const el of root.querySelectorAll<HTMLElement>(CHAT_HOST_SELECTOR)) {
-          applyClassification(el);
-        }
-      }
+      if (nested || hasStampedAncestor(root)) continue;
+      classifyOutermostInSubtree(root, true);
     }
     pendingEls.clear();
     pendingSubtrees.clear();
@@ -1013,19 +1123,22 @@ export function installAccent(
     for (const rec of records) {
       if (rec.type === 'attributes') {
         const el = rec.target as Element;
+        const isStamped = Boolean(el.hasAttribute?.(ATTR_CHAT_THEME));
+        if (!isStamped && !hasThemeStyleHint(el)) continue;
         if (isIgnoredElement(el)) continue;
-        const styleAttr = el.getAttribute?.('style') || '';
-        if (el.hasAttribute?.(ATTR_CHAT_THEME) || styleAttr.includes('--chat-') || styleAttr.includes('--mwp-')) {
-          pendingEls.add(el as HTMLElement);
-          queued = true;
-        }
+        if (!isStamped && hasStampedAncestor(el)) continue;
+        pendingEls.add(el as HTMLElement);
+        queued = true;
       } else if (rec.type === 'childList') {
         const targetEl = rec.target as Element | null;
-        if (targetEl && isIgnoredElement(targetEl)) continue;
+        if (targetEl) {
+          if (targetEl.closest?.(CHAT_THEME_SELECTOR)) continue;
+          if (isIgnoredElement(targetEl)) continue;
+        }
         for (const node of rec.addedNodes) {
           if (node.nodeType !== 1) continue;
           const el = node as Element;
-          if (isIgnoredElement(el)) continue;
+          if (isSkippableAddedNode(el) || isIgnoredElement(el)) continue;
           pendingSubtrees.add(el);
           queued = true;
         }
