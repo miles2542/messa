@@ -9,6 +9,7 @@ import {
   deriveAccentTokens,
   deriveModePalette,
   hasActiveAccent,
+  hasDefinedChatThemeVar,
   hexToOklch,
   installAccent,
   normalizeHex,
@@ -173,17 +174,36 @@ test('solid-only custom bubbles and zero neutral-chrome overrides in generated s
   }
 });
 
-test('bubbleScope modes emit expected selectors and custom-chat link protection', () => {
+test('bubbleScope modes emit descendant selectors and custom-chat link protection', () => {
   const defCss = buildAccentStylesheet({ baseHex: '#4f46e5', bubbleScope: 'default-chats' });
-  assert.ok(defCss.includes('[data-fmess-chat-theme="default"]'));
-  assert.ok(defCss.includes('[data-fmess-chat-theme="custom"]'));
+  assert.ok(
+    defCss.includes(
+      '[data-fmess-chat-theme="default"], [data-fmess-chat-theme="default"] [style*="--chat-"], [data-fmess-chat-theme="default"] [style*="--mwp-"]',
+    ),
+  );
+  assert.ok(
+    defCss.includes(
+      'html[data-fmess-dark] [data-fmess-chat-theme="default"], html[data-fmess-dark] [data-fmess-chat-theme="default"] [style*="--chat-"], html[data-fmess-dark] [data-fmess-chat-theme="default"] [style*="--mwp-"]',
+    ),
+  );
+  assert.ok(
+    defCss.includes(
+      '.__fb-dark-mode [data-fmess-chat-theme="default"], .__fb-dark-mode [data-fmess-chat-theme="default"] [style*="--chat-"], .__fb-dark-mode [data-fmess-chat-theme="default"] [style*="--mwp-"]',
+    ),
+  );
+  assert.ok(
+    defCss.includes(
+      '[data-fmess-chat-theme="custom"], [data-fmess-chat-theme="custom"] [style*="--chat-"], [data-fmess-chat-theme="custom"] [style*="--mwp-"]',
+    ),
+  );
   assert.ok(defCss.includes('--blue-link: #0064d1;'));
   assert.ok(defCss.includes('--blue-link: #5aa7ff;'));
 
   const allCss = buildAccentStylesheet({ baseHex: '#4f46e5', bubbleScope: 'all-chats' });
-  assert.ok(allCss.includes('[data-fmess-chat-theme="default"]'));
-  assert.ok(allCss.includes('[data-fmess-chat-theme="custom"]'));
+  assert.ok(allCss.includes('[data-fmess-chat-theme="default"] [style*="--chat-"]'));
+  assert.ok(allCss.includes('[data-fmess-chat-theme="custom"] [style*="--mwp-"]'));
   assert.ok(!allCss.includes('--blue-link: #0064d1;'));
+  assert.ok(!allCss.includes('--blue-link: #5aa7ff;'));
 
   const offCss = buildAccentStylesheet({ baseHex: '#4f46e5', bubbleScope: 'off' });
   assert.ok(!offCss.includes('--chat-outgoing-message-bubble-background-color'));
@@ -191,6 +211,30 @@ test('bubbleScope modes emit expected selectors and custom-chat link protection'
   assert.ok(!offCss.includes('--chat-message-text-color'));
   assert.ok(offCss.includes('--chat-composer-accent-color'));
   assert.ok(offCss.includes('--blue-link: #0064d1;'));
+  assert.ok(offCss.includes('--blue-link: #5aa7ff;'));
+});
+
+test('hasDefinedChatThemeVar accepts declarations and rejects reference-only styles', () => {
+  const makeStyleEl = (props) => {
+    const keys = Object.keys(props);
+    const style = {
+      length: keys.length,
+      getPropertyValue(k) {
+        return props[k] || '';
+      },
+    };
+    keys.forEach((k, i) => {
+      style[i] = k;
+    });
+    return { style };
+  };
+
+  assert.equal(hasDefinedChatThemeVar(makeStyleEl({ '--mwp-primary-theme-color': '#4e4bf5' })), true);
+  assert.equal(hasDefinedChatThemeVar(makeStyleEl({ '--chat-outgoing-message-bubble-background-color': '#0084ff' })), true);
+  assert.equal(hasDefinedChatThemeVar(makeStyleEl({ '--x-color': 'var(--mwp-header-button-color)' })), false);
+  assert.equal(hasDefinedChatThemeVar(makeStyleEl({ color: 'var(--chat-message-text-color)' })), false);
+  assert.equal(hasDefinedChatThemeVar(makeStyleEl({})), false);
+  assert.equal(hasDefinedChatThemeVar({ style: null }), false);
 });
 
 test('applyToMessaMenus controls Messa overlay rules', () => {
@@ -268,19 +312,50 @@ test('classifyChatThemeHost distinguishes stock default chats from custom-themed
 });
 
 test('installAccent lifecycle enforces zero-bleed on Default, themes, and popups', () => {
+  function makeFakeStyle(props = {}) {
+    const entries = { ...props };
+    const sync = () => {
+      for (const k of Object.keys(style)) {
+        if (/^\d+$/.test(k)) delete style[k];
+      }
+      const keys = Object.keys(entries);
+      style.length = keys.length;
+      keys.forEach((k, i) => {
+        style[i] = k;
+      });
+    };
+    const style = {
+      length: 0,
+      getPropertyValue(k) {
+        return entries[k] || '';
+      },
+      _replace(nextProps) {
+        for (const k of Object.keys(entries)) delete entries[k];
+        Object.assign(entries, nextProps);
+        sync();
+      },
+    };
+    sync();
+    return style;
+  }
+
   function makeEnv({ opener = null } = {}) {
     const styles = new Map();
     const hosts = [
       {
         attrs: new Map(),
-        style: { getPropertyValue: (k) => (k === '--mwp-primary-theme-color' ? '#4e4bf5' : '') },
+        parentElement: null,
+        style: makeFakeStyle({ '--mwp-primary-theme-color': '#4e4bf5' }),
+        hasAttribute(k) { return this.attrs.has(k); },
         getAttribute(k) { return this.attrs.get(k) ?? null; },
         setAttribute(k, v) { this.attrs.set(k, v); },
         removeAttribute(k) { this.attrs.delete(k); },
       },
       {
         attrs: new Map(),
-        style: { getPropertyValue: (k) => (k === '--mwp-primary-theme-color' ? '#ff2e93' : '') },
+        parentElement: null,
+        style: makeFakeStyle({ '--mwp-primary-theme-color': '#ff2e93' }),
+        hasAttribute(k) { return this.attrs.has(k); },
         getAttribute(k) { return this.attrs.get(k) ?? null; },
         setAttribute(k, v) { this.attrs.set(k, v); },
         removeAttribute(k) { this.attrs.delete(k); },
@@ -376,7 +451,7 @@ test('switchThumbInk keeps white thumbs on medium-dark tracks and dark thumbs on
   assert.equal(graphiteTokens.dark.settingsSwitchThumbOn, '#09090b');
 });
 
-test('MutationObserver classifies incrementally and ignores chat-list / Messa UI churn', () => {
+test('MutationObserver classifies outermost wrappers only and ignores inner/leaf churn', () => {
   const prevMO = globalThis.MutationObserver;
   let capturedCb = null;
   let docQsaCalls = 0;
@@ -390,23 +465,91 @@ test('MutationObserver classifies incrementally and ignores chat-list / Messa UI
   }
   globalThis.MutationObserver = FakeMutationObserver;
   try {
-    const makeNode = ({ id = '', styleText = '', props = {}, ignoredAncestor = null, children = [] } = {}) => {
+    const parseStyleText = (styleText) => {
+      const props = {};
+      if (!styleText) return props;
+      for (const decl of styleText.split(';')) {
+        const idx = decl.indexOf(':');
+        if (idx === -1) continue;
+        const k = decl.slice(0, idx).trim();
+        const v = decl.slice(idx + 1).trim();
+        if (k) props[k] = v;
+      }
+      return props;
+    };
+
+    const syncStyleObj = (styleObj, props) => {
+      for (const k of Object.keys(styleObj)) {
+        if (/^\d+$/.test(k)) delete styleObj[k];
+      }
+      const keys = Object.keys(props);
+      styleObj.length = keys.length;
+      keys.forEach((k, i) => {
+        styleObj[i] = k;
+      });
+    };
+
+    const makeNode = ({
+      id = '',
+      tagName = 'DIV',
+      styleText = '',
+      props = null,
+      ignoredAncestor = null,
+      children = [],
+      hasRealChildrenProp = false,
+    } = {}) => {
       const attrs = new Map();
       if (styleText) attrs.set('style', styleText);
+      let currentProps = props ? { ...props } : parseStyleText(styleText);
       let setAttrCalls = 0;
+      const style = {
+        length: 0,
+        getPropertyValue(k) {
+          return currentProps[k] || '';
+        },
+      };
+      syncStyleObj(style, currentProps);
+
+      const matchesSimple = (el, sel) => {
+        if (sel === '[data-fmess-chat-theme]') return el.attrs.has('data-fmess-chat-theme');
+        if (ignoredAncestor && sel.includes(ignoredAncestor)) return true;
+        return false;
+      };
+
+      const collectDescendants = (el, pred, out = []) => {
+        for (const c of el.children) {
+          if (pred(c)) out.push(c);
+          collectDescendants(c, pred, out);
+        }
+        return out;
+      };
+
       const node = {
         nodeType: 1,
+        tagName,
         id,
         isConnected: true,
+        parentElement: null,
         attrs,
-        children,
+        children: [],
+        get firstElementChild() {
+          if (!hasRealChildrenProp && this.children.length === 0) return undefined;
+          return this.children[0] ?? null;
+        },
         get setAttrCalls() {
           return setAttrCalls;
         },
-        style: {
-          getPropertyValue(k) {
-            return props[k] || '';
-          },
+        style,
+        setStyle(nextText, nextProps = null) {
+          if (nextText) attrs.set('style', nextText);
+          else attrs.delete('style');
+          currentProps = nextProps ? { ...nextProps } : parseStyleText(nextText);
+          syncStyleObj(style, currentProps);
+        },
+        appendChild(child) {
+          child.parentElement = this;
+          this.children.push(child);
+          return child;
         },
         hasAttribute(k) {
           return attrs.has(k);
@@ -422,26 +565,36 @@ test('MutationObserver classifies incrementally and ignores chat-list / Messa UI
           attrs.delete(k);
         },
         closest(sel) {
-          if (ignoredAncestor && sel.includes(ignoredAncestor)) return {};
+          let cur = this;
+          while (cur) {
+            if (matchesSimple(cur, sel)) return cur;
+            cur = cur.parentElement;
+          }
           return null;
         },
         contains(other) {
-          return other === this || this.children.includes(other);
+          if (other === this) return true;
+          return this.children.some((c) => c.contains(other));
         },
         querySelectorAll(sel) {
           if (sel.includes('[style*=')) {
             subtreeQsaCalls += 1;
-            return this.children.filter((c) => {
+            return collectDescendants(this, (c) => {
               const s = c.getAttribute('style') || '';
               return s.includes('--chat-') || s.includes('--mwp-');
             });
           }
+          if (sel === '[data-fmess-chat-theme]') {
+            return collectDescendants(this, (c) => c.attrs.has('data-fmess-chat-theme'));
+          }
           return [];
         },
       };
+      for (const child of children) node.appendChild(child);
       return node;
     };
 
+    let initialHosts = [];
     const styles = new Map();
     const doc = {
       documentElement: {},
@@ -449,7 +602,13 @@ test('MutationObserver classifies incrementally and ignores chat-list / Messa UI
       createElement() { return { id: '', textContent: '', remove() { styles.delete(this.id); } }; },
       getElementById(id) { return styles.get(id) ?? null; },
       querySelectorAll(sel) {
-        if (sel.includes('[style*=')) docQsaCalls += 1;
+        if (sel.includes('[style*=')) {
+          docQsaCalls += 1;
+          return initialHosts;
+        }
+        if (sel === '[data-fmess-chat-theme]') {
+          return initialHosts.filter((h) => h.attrs.has('data-fmess-chat-theme'));
+        }
         return [];
       },
     };
@@ -460,16 +619,37 @@ test('MutationObserver classifies incrementally and ignores chat-list / Messa UI
       requestAnimationFrame(fn) { fn(); return 1; },
     };
 
-    installAccent(rt, { stockAccent: { baseHex: '#f6a68c' } }, { hasTheme: false });
+    // Initial install stamps outermost wrapper only (nested articles and reference-only <svg> skipped).
+    const bootArticle = makeNode({
+      styleText: '--chat-outgoing-message-bubble-background-color: #4e4bf5;',
+    });
+    const bootSvg = makeNode({
+      tagName: 'SVG',
+      styleText: '--x-color: var(--mwp-header-button-color);',
+    });
+    const bootWrapper = makeNode({
+      styleText: '--mwp-primary-theme-color: #4e4bf5;',
+      children: [bootArticle, bootSvg],
+    });
+    const looseSvg = makeNode({
+      tagName: 'SVG',
+      styleText: '--x-color: var(--mwp-header-button-color);',
+    });
+    initialHosts = [bootWrapper, bootArticle, bootSvg, looseSvg];
+
+    const ctrl = installAccent(rt, { stockAccent: { baseHex: '#f6a68c' } }, { hasTheme: false });
     assert.equal(docQsaCalls, 1, 'initial install runs one full-document scan');
     assert.ok(typeof capturedCb === 'function', 'observer callback registered');
+    assert.equal(bootWrapper.getAttribute('data-fmess-chat-theme'), 'default');
+    assert.equal(bootArticle.getAttribute('data-fmess-chat-theme'), null, 'nested article must not be stamped');
+    assert.equal(bootSvg.getAttribute('data-fmess-chat-theme'), null, 'nested reference-only <svg> must not be stamped');
+    assert.equal(looseSvg.getAttribute('data-fmess-chat-theme'), null, 'standalone reference-only <svg> must not be stamped');
 
     // Chat-list ([data-fmess-list]) row churn triggers 0 querySelectorAll calls and 0 attribute writes.
     const listTarget = makeNode({ ignoredAncestor: '[data-fmess-list]' });
     const listRow = makeNode({
       ignoredAncestor: '[data-fmess-list]',
       styleText: '--mwp-primary-theme-color: #4e4bf5;',
-      props: { '--mwp-primary-theme-color': '#4e4bf5' },
     });
     capturedCb([{ type: 'childList', target: listTarget, addedNodes: [listRow] }]);
     capturedCb([{ type: 'attributes', target: listRow, addedNodes: [] }]);
@@ -483,38 +663,88 @@ test('MutationObserver classifies incrementally and ignores chat-list / Messa UI
     assert.equal(subtreeQsaCalls, 0, 'Messa UI insertion must not trigger subtree querySelectorAll');
     assert.equal(toast.setAttrCalls, 0, 'Messa UI element must not be classified');
 
-    // Unrelated style mutation & text-only childList mutation must be ignored.
+    // Unrelated style mutation, text nodes, IMG/SVG, and childless non-theme DIVs must be ignored.
     const plain = makeNode({ styleText: 'transform: translateY(10px);' });
+    const imgNode = makeNode({ tagName: 'IMG', hasRealChildrenProp: true });
+    const svgNode = makeNode({ tagName: 'SVG', styleText: '--mwp-primary-theme-color: #4e4bf5;', hasRealChildrenProp: true });
+    const emptyDiv = makeNode({ tagName: 'DIV', hasRealChildrenProp: true });
     capturedCb([{ type: 'attributes', target: plain, addedNodes: [] }]);
-    capturedCb([{ type: 'childList', target: makeNode(), addedNodes: [{ nodeType: 3 }] }]);
+    capturedCb([
+      { type: 'childList', target: makeNode(), addedNodes: [{ nodeType: 3 }, imgNode, svgNode, emptyDiv] },
+    ]);
     assert.equal(docQsaCalls, 1);
     assert.equal(subtreeQsaCalls, 0);
     assert.equal(plain.setAttrCalls, 0);
+    assert.equal(svgNode.setAttrCalls, 0);
 
-    // Inline --mwp- style mutation classifies the element directly with 0 querySelectorAll calls.
-    const chatHost = makeNode({
-      styleText: '--mwp-primary-theme-color: #4e4bf5;',
-      props: { '--mwp-primary-theme-color': '#4e4bf5' },
+    // Virtualized article scroll churn inside already-stamped wrapper triggers 0 scans and 0 writes.
+    const logNode = makeNode();
+    bootWrapper.appendChild(logNode);
+    const scrolledArticle = makeNode({
+      styleText: '--chat-outgoing-message-bubble-background-color: #4e4bf5;',
     });
+    logNode.appendChild(scrolledArticle);
+    capturedCb([{ type: 'childList', target: logNode, addedNodes: [scrolledArticle] }]);
+    capturedCb([{ type: 'attributes', target: scrolledArticle, addedNodes: [] }]);
+    assert.equal(docQsaCalls, 1, 'logScroll inside stamped wrapper must not trigger document scan');
+    assert.equal(subtreeQsaCalls, 0, 'logScroll inside stamped wrapper must not trigger subtree scan');
+    assert.equal(scrolledArticle.setAttrCalls, 0, 'logScroll article must not be stamped');
+
+    // Switching wrapper's inline theme vars default -> custom -> default updates classification cleanly.
+    bootWrapper.setStyle('--mwp-primary-theme-color: #ff2e93; --mwp-header-background-color: #2b1a3d;');
+    capturedCb([{ type: 'attributes', target: bootWrapper, addedNodes: [] }]);
+    assert.equal(bootWrapper.getAttribute('data-fmess-chat-theme'), 'custom');
+    bootWrapper.setStyle('--mwp-primary-theme-color: #4e4bf5;');
+    capturedCb([{ type: 'attributes', target: bootWrapper, addedNodes: [] }]);
+    assert.equal(bootWrapper.getAttribute('data-fmess-chat-theme'), 'default');
+
+    // Clearing wrapper's inline style removes its stamp and promotes remaining themed descendant.
+    bootWrapper.setStyle('color: inherit;');
+    capturedCb([{ type: 'attributes', target: bootWrapper, addedNodes: [] }]);
+    assert.equal(bootWrapper.getAttribute('data-fmess-chat-theme'), null);
+    assert.equal(bootArticle.getAttribute('data-fmess-chat-theme'), 'custom');
+
+    // Restoring wrapper's inline style re-stamps wrapper and clears descendant stamp.
+    bootWrapper.setStyle('--mwp-primary-theme-color: #4e4bf5;');
+    capturedCb([{ type: 'attributes', target: bootWrapper, addedNodes: [] }]);
+    assert.equal(bootWrapper.getAttribute('data-fmess-chat-theme'), 'default');
+    assert.equal(bootArticle.getAttribute('data-fmess-chat-theme'), null);
+
+    // Inline --mwp- style mutation on a standalone host classifies directly with 0 querySelectorAll calls.
+    const qsaBeforeStandalone = subtreeQsaCalls;
+    const chatHost = makeNode({ styleText: '--mwp-primary-theme-color: #4e4bf5;' });
     capturedCb([{ type: 'attributes', target: chatHost, addedNodes: [] }]);
     assert.equal(docQsaCalls, 1, 'attribute mutation must not trigger document querySelectorAll');
+    assert.equal(subtreeQsaCalls, qsaBeforeStandalone);
     assert.equal(chatHost.getAttribute('data-fmess-chat-theme'), 'default');
 
     // Clearing --mwp- style removes data-fmess-chat-theme.
-    chatHost.attrs.set('style', 'color: inherit;');
+    chatHost.setStyle('color: inherit;');
     capturedCb([{ type: 'attributes', target: chatHost, addedNodes: [] }]);
     assert.equal(chatHost.getAttribute('data-fmess-chat-theme'), null);
 
-    // New [role="main"] subtree insertion scans only the inserted subtree and classifies its chat host.
-    const nestedCustomHost = makeNode({
-      styleText: '--mwp-primary-theme-color: #ff2e93;',
-      props: { '--mwp-primary-theme-color': '#ff2e93' },
+    // Independent portal/dialog subtree insertion classifies its outermost theme host only.
+    const nestedPortalArticle = makeNode({
+      styleText: '--chat-outgoing-message-bubble-background-color: #ff2e93;',
     });
-    const mainPane = makeNode({ children: [nestedCustomHost] });
-    capturedCb([{ type: 'childList', target: makeNode(), addedNodes: [mainPane] }]);
+    const portalWrapper = makeNode({
+      styleText: '--mwp-primary-theme-color: #ff2e93;',
+      children: [nestedPortalArticle],
+    });
+    const portalDialog = makeNode({ children: [portalWrapper] });
+    const qsaBeforePortal = subtreeQsaCalls;
+    capturedCb([{ type: 'childList', target: makeNode(), addedNodes: [portalDialog] }]);
     assert.equal(docQsaCalls, 1, 'subtree insertion must not trigger document querySelectorAll');
-    assert.equal(subtreeQsaCalls, 1, 'subtree insertion scans only the inserted subtree');
-    assert.equal(nestedCustomHost.getAttribute('data-fmess-chat-theme'), 'custom');
+    assert.equal(subtreeQsaCalls, qsaBeforePortal + 1, 'subtree insertion scans only the inserted subtree');
+    assert.equal(portalWrapper.getAttribute('data-fmess-chat-theme'), 'custom');
+    assert.equal(nestedPortalArticle.getAttribute('data-fmess-chat-theme'), null, 'nested portal bubble must not be stamped');
+
+    // Full teardown clears remaining stamps.
+    initialHosts = [bootWrapper, bootArticle, portalWrapper];
+    ctrl.apply(null);
+    assert.equal(ctrl.isActive(), false);
+    assert.equal(bootWrapper.getAttribute('data-fmess-chat-theme'), null);
+    assert.equal(portalWrapper.getAttribute('data-fmess-chat-theme'), null);
   } finally {
     globalThis.MutationObserver = prevMO;
   }
