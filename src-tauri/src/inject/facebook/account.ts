@@ -1,5 +1,5 @@
 import { int64Key, type Runtime } from '../runtime.ts';
-import { CSS_AVATAR, ID_ACCOUNT } from '../theme/contract.ts';
+import { ATTR_LIST_PANE, ATTR_UI, CSS_AVATAR, ID_ACCOUNT } from '../theme/contract.ts';
 import {
   ALL_QUICK_TOGGLES,
   computeDurationMs,
@@ -837,17 +837,48 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
   `;
   rt.withRoot((root) => root.append(accountStyle));
 
+  const AVATAR_REFRESH_MS = 10 * 60 * 1000;
   let contactPicture: string | null = null;
+  let appliedAvatarUrl: string | null = null;
+  let appliedAccountName: string | null = null;
+  let lastAvatarRefreshAt = 0;
+  let avatarRefreshPending = false;
+  let avatarRefreshInFlight = false;
   const readContactPicture = async (): Promise<void> => {
+    if (doc.hidden) {
+      avatarRefreshPending = true;
+      return;
+    }
+    if (avatarRefreshInFlight) return;
     const me = rt.currentUserId();
     if (!me) return;
-    await rt.loadModules(['LSDatabaseSingleton']);
-    const db = await win.require?.('LSDatabaseSingleton').LSDatabaseSingleton;
-    contactPicture = (await db.tables.contacts.get(int64Key(me)))?.profilePictureUrl || contactPicture;
-    const root = doc.documentElement;
-    if (contactPicture) root.style.setProperty(CSS_AVATAR, `url("${contactPicture}")`);
-    deps.setAccountName(win.require?.('CurrentUserInitialData')?.NAME || '');
-    syncButton(true);
+    avatarRefreshInFlight = true;
+    try {
+      lastAvatarRefreshAt = Date.now();
+      avatarRefreshPending = false;
+      await rt.loadModules(['LSDatabaseSingleton']);
+      const db = await win.require?.('LSDatabaseSingleton').LSDatabaseSingleton;
+      const nextPicture =
+        (await db.tables.contacts.get(int64Key(me)))?.profilePictureUrl || contactPicture;
+      const pictureChanged = nextPicture !== appliedAvatarUrl;
+      contactPicture = nextPicture;
+      const root = doc.documentElement;
+      if (contactPicture && pictureChanged) {
+        appliedAvatarUrl = contactPicture;
+        root.style.setProperty(CSS_AVATAR, `url("${contactPicture}")`);
+      }
+      const nextName = win.require?.('CurrentUserInitialData')?.NAME || '';
+      const nameChanged = nextName !== appliedAccountName;
+      if (nameChanged) {
+        appliedAccountName = nextName;
+        deps.setAccountName(nextName);
+      }
+      if (pictureChanged || nameChanged) {
+        syncButton(true);
+      }
+    } finally {
+      avatarRefreshInFlight = false;
+    }
   };
 
   const currentAccount = (): AccountInfo | null => {
@@ -873,7 +904,18 @@ export function installAccount(rt: Runtime, deps: AccountDeps): AccountHandle {
 
   if (!win.opener) {
     win.addEventListener('load', () => rt.setTimeout(() => readContactPicture().catch(() => {}), 2000));
-    rt.setInterval(() => readContactPicture().catch(() => {}), 10 * 60 * 1000);
+    rt.setInterval(() => readContactPicture().catch(() => {}), AVATAR_REFRESH_MS);
+    doc.addEventListener(
+      'visibilitychange',
+      () => {
+        if (doc.hidden) return;
+        const overdue =
+          avatarRefreshPending ||
+          (lastAvatarRefreshAt > 0 && Date.now() - lastAvatarRefreshAt >= AVATAR_REFRESH_MS);
+        if (overdue) readContactPicture().catch(() => {});
+      },
+      { passive: true },
+    );
   }
 
   const resolveInitialToggles = (): QuickToggleId[] => {
@@ -2109,12 +2151,23 @@ function isTopLeftChatsMenu(menu: Element, doc: Document): boolean {
   );
 }
 
+const RELEVANT_MENU_TARGET_SELECTOR = `[role="menu"], [role="main"], [role="log"], [${ATTR_LIST_PANE}], [role="grid"], [role="textbox"]`;
+const MENU_TRIGGER_SELECTOR = `[aria-haspopup="menu"], [aria-haspopup="true"], [${ATTR_UI}="list-menu"]`;
+
 function installThreeDotMenuEntry(rt: Runtime): void {
   const { doc } = rt;
   let injectedNodes = new Set<HTMLElement>();
   let syncing = false;
 
+  const hasDisconnectedInjected = (): boolean => {
+    for (const node of injectedNodes) {
+      if (!node.isConnected) return true;
+    }
+    return false;
+  };
+
   const cleanupStale = (): void => {
+    if (injectedNodes.size === 0) return;
     for (const node of [...injectedNodes]) {
       const menu = node.closest('[role="menu"]');
       if (!node.isConnected || !menu || !isTopLeftChatsMenu(menu, doc)) {
@@ -2180,6 +2233,40 @@ function installThreeDotMenuEntry(rt: Runtime): void {
     }
   };
 
+  const shouldSyncForMutations = (mutations: MutationRecord[]): boolean => {
+    if (injectedNodes.size > 0 && hasDisconnectedInjected()) return true;
+    let lastTarget: Node | null = null;
+    let lastTargetExcluded = false;
+    for (const m of mutations) {
+      if (m.target !== lastTarget) {
+        lastTarget = m.target;
+        const targetEl = m.target.nodeType === 1 ? (m.target as Element) : m.target.parentElement;
+        const hit = targetEl?.closest?.(RELEVANT_MENU_TARGET_SELECTOR) ?? null;
+        if (hit) {
+          if (hit.getAttribute?.('role') === 'menu' && hit.id !== ID_ACCOUNT_MENU) {
+            return true;
+          }
+          lastTargetExcluded = true;
+        } else {
+          lastTargetExcluded = false;
+        }
+      }
+      if (lastTargetExcluded || m.addedNodes.length === 0) continue;
+      for (const node of m.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        const el = node as Element;
+        if (el.id === ID_ACCOUNT_MENU) continue;
+        if (el.getAttribute?.('role') === 'menu') return true;
+        const hasChildren =
+          typeof el.childElementCount === 'number'
+            ? el.childElementCount > 0
+            : Boolean(el.children && el.children.length > 0);
+        if (hasChildren && el.querySelector?.('[role="menu"]')) return true;
+      }
+    }
+    return false;
+  };
+
   rt.withRoot((root) => {
     let scheduled = false;
     const schedule = (): void => {
@@ -2190,13 +2277,26 @@ function installThreeDotMenuEntry(rt: Runtime): void {
         syncMenus();
       }, 0);
     };
-    const observer = new MutationObserver(schedule);
+    const observer = new MutationObserver((mutations) => {
+      if (shouldSyncForMutations(mutations)) schedule();
+    });
     observer.observe(root, { childList: true, subtree: true });
-    doc.addEventListener('click', schedule, { passive: true, capture: true });
+    doc.addEventListener(
+      'click',
+      (e) => {
+        if (injectedNodes.size > 0) {
+          schedule();
+          return;
+        }
+        const target = e.target as Element | null;
+        if (target?.closest?.(MENU_TRIGGER_SELECTOR)) schedule();
+      },
+      { passive: true, capture: true },
+    );
     doc.addEventListener(
       'keydown',
       (e) => {
-        if (e.key === 'Escape') schedule();
+        if (e.key === 'Escape' && injectedNodes.size > 0) schedule();
       },
       { passive: true },
     );
